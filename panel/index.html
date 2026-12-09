@@ -85,6 +85,7 @@ async function loadProjects(){
     if(apps.some(a=>a.d==='A05')) devs['A05']=3800;
     const m=$('modo');if(m)m.textContent='Backend real • online • '+st.hostname;
     draw();
+    loadEditorProjects();
   }catch(e){backendOnline=false;offline();draw();}
 }
 function draw(){
@@ -129,7 +130,9 @@ async function loadFileList(){
   const sel=$('arq');if(!curProj){sel.innerHTML='';$('code').value='';return}
   try{
     const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/files');
-    sel.innerHTML=d.files.map(f=>`<option>${f}</option>`).join('')||'<option value="">(sem arquivos)</option>';
+    // Projeto vazio: oferece os arquivos padrão para criar, senão o usuário fica travado sem nada para editar
+    const files=(d.files&&d.files.length?d.files:['server-app.js','package.json']);
+    sel.innerHTML=files.map(f=>`<option>${f}</option>`).join('');
     curFile=sel.value||'';
     if(curFile) loadFile();
   }catch(e){offline()}
@@ -137,16 +140,21 @@ async function loadFileList(){
 async function loadFile(){
   if(!curProj||!curFile)return;
   try{const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/file?path='+encodeURIComponent(curFile));$('code').value=d.content;}
-  catch(e){$('code').value='';aviso(e.message||'Falha ao abrir o arquivo')}
+  catch(e){
+    // Arquivo ainda não existe: deixa o editor vazio (ou com modelo) para criar, sem erro
+    if(curFile==='server-app.js') $('code').value='console.log("teste VPS online");\nsetInterval(() => console.log("vivo"), 5000);\n';
+    else if(curFile==='package.json') $('code').value='{\n  "name": "'+curProj+'",\n  "scripts": { "start": "node server-app.js" }\n}\n';
+    else $('code').value='';
+  }
 }
 $('proj').onchange=()=>{curProj=$('proj').value;loadFileList()};
 $('arq').onchange=()=>{curFile=$('arq').value;loadFile()};
 $('gh').onclick=()=>aviso('GitHub: conecte o repositório ao criar o projeto (link do GitHub)');
 $('env').onclick=async ()=>{
   if(!curProj||!curFile){aviso('Escolha um projeto e um arquivo');return}
-  if(!$('msg').value.trim()){aviso('Escreva o que mudou');return}
+  const msg=$('msg').value.trim()||'atualização';
   try{
-    await api('/api/projects/'+encodeURIComponent(curProj)+'/file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:curFile,content:$('code').value,message:$('msg').value.trim()})});
+    await api('/api/projects/'+encodeURIComponent(curProj)+'/file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:curFile,content:$('code').value,message:msg})});
     $('msg').value='';aviso('Alterações salvas em '+curFile);
   }catch(e){offline();aviso(e.message||'Falha ao salvar')}
 };
