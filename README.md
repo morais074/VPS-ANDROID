@@ -2,7 +2,7 @@
 
 VPS completa no Android, via Termux. Baixa o repositório, roda o instalador e pronto: o aparelho vira uma VPS profissional, que só desliga quando você quiser.
 
-Painel web em `panel/index.html` servido pelo backend real `server.js` (Node, só módulos built-in, sem npm install): Início, Projetos, Editor, Terminal, IA, Banco, Registros e Ajustes — todos funcionam de verdade. Se o backend estiver desligado, o painel mostra os dados de exemplo e o aviso "Backend offline — rode node server.js".
+Painel web em `panel/index.html` servido pelo backend real `server.js` (Node, só módulos built-in, sem npm install): Início, Projetos, Editor, Terminal, IA, Banco, Registros e Ajustes — todos funcionam de verdade. Se o backend estiver desligado, o painel mostra "Backend offline — rode node server.js" (sem dados falsos).
 
 ## Aparelhos de exemplo no painel
 
@@ -56,12 +56,37 @@ Coloque cada projeto em `projects/<nome-do-projeto>/`. Pode ser bot, site, API, 
 
 - **Início** — projetos online, memória livre e uso por aparelho (dados reais de `/api/status` e `/api/projects`).
 - **Projetos** — lista os projetos de `projects/`. O interruptor liga/para de verdade (roda `start.sh`, `npm start`, `node server-app.js` ou `python main.py`, com log em `logs/<projeto>.log`). O menu de aparelho grava a escolha em `.vps/projects.json`. "Adicionar projeto" cria a pasta e, se colar um link do GitHub, faz `git clone`.
-- **Editor** — escolhe o projeto, lista os arquivos de verdade, abre, edita e salva (`POST /api/projects/:nome/file`). O botão "Conectar GitHub" por enquanto só mostra um aviso — o GitHub é conectado ao criar o projeto, com o link.
+- **Editor** — escolhe o projeto, lista os arquivos de verdade, abre, edita e salva (`POST /api/projects/:nome/file`). Projeto vazio já oferece `server-app.js` e `package.json` para criar. O botão "Conectar GitHub" mostra o status real: conectado, mostra o login; desconectado, leva para Ajustes > Conexões.
 - **Terminal** — roda comandos de verdade no servidor (`POST /api/exec`, 10 s de limite). `pm2 list` mostra os projetos, `ajuda` mostra os comandos, `limpar` limpa a tela.
 - **IA** — pergunta de verdade para a IA do provedor escolhido (OpenRouter, Google Gemini ou NVIDIA NIM), usando a chave guardada em Ajustes. Sem chave, avisa para adicionar uma.
 - **Banco** — guarda valores em `data/vps-data.json` (chave_api, meta_do_mes, estado_bot e outras). Os valores nunca aparecem na tela, só "••••••••".
 - **Registros** — mostra as últimas 200 linhas de `logs/*.log`, com filtro "Ver só erros".
 - **Ajustes** — guarda as chaves de IA em `data/keys.json` (permissão 600, nunca voltam para a tela). Tema, cor e tamanho da letra ficam no navegador.
+- **Conexões** (em Ajustes) — GitHub e Stripe, que ficam conectados mesmo depois de reiniciar a VPS. Veja a seção abaixo.
+
+## Conexões (GitHub e Stripe)
+
+Em **Ajustes > Conexões** há um cartão para cada um. Cole o token/chave no campo (tipo senha) e toque em **Conectar**. O painel mostra um ponto verde com o login (GitHub) ou o nome da conta (Stripe) quando conectado, e um botão **Desconectar** para remover.
+
+- **GitHub** — crie um token em `github.com/settings/tokens` (clássico, escopo `repo`). O token é validado na hora (`GET https://api.github.com/user`) e guardado em `data/github.json` (permissão 600). Ele nunca aparece na tela, nos logs ou nas respostas. Com ele conectado, a VPS consegue clonar até repositórios **privados** ao criar um projeto com o link do GitHub.
+- **Stripe** — Dashboard > Developers > API keys > Secret key. Use `sk_test_` para testes. A chave é validada na hora (`GET https://api.stripe.com/v1/account`) e guardada em `data/stripe.json` (permissão 600). Se conectar uma chave `sk_live_`, o painel avisa que é **modo LIVE (pagamentos reais)**. A chave guardada é usada como fallback para criar checkouts (`POST /api/stripe/checkout`) quando não há `STRIPE_TEST_SECRET` no ambiente.
+
+## Animações e correções (v2.2)
+
+O painel mantém o mesmo visual, mas agora é fluido: troca de aba com fade + leve subida, botões com elevação no hover e escala ao tocar, interruptor com deslize suave, toast que sobe e some com fade, cartões com entrada suave, dialog com zoom/fade, e respeito a `prefers-reduced-motion` (sem animações para quem desativa).
+
+Bugs corrigidos nesta versão:
+- Dados de exemplo não aparecem mais como se fossem reais quando o backend está offline.
+- A lista de projetos não é mais reconstruída a cada 15 s — só quando algo muda (não rouba mais o foco nem fecha o select de aparelho).
+- O interruptor liga/desliga atualiza na hora e não aceita duplo clique.
+- "Adicionar projeto" valida o nome no painel, fecha ao clicar fora e limpa os campos.
+- Terminal com botão Enviar (teclado de celular), sem travar com dois comandos ao mesmo tempo.
+- IA sem chave mostra uma mensagem no chat com link direto para Ajustes; a ordem dos provedores agora é salva de verdade.
+- Registros rolam para o fim ao atualizar.
+- Tamanho da letra agora afeta o painel inteiro, incluindo a barra inferior.
+- Memória do Início mostra a memória livre real (`MemAvailable`), e o aparelho local aparece como "Este aparelho" (não mais "localhost").
+- Projetos filhos não recebem mais a porta 8080 do painel (usam 3000) e parar um projeto mata o grupo inteiro de processos (antes o `npm start` deixava o node órfão).
+- `git clone` sem injeção de comando e com erro de verdade quando o link falha (antes criava pasta vazia como se tivesse dado certo).
 
 ## API do backend (`server.js`)
 
@@ -81,6 +106,14 @@ Node com só módulos built-in (`http`, `fs`, `child_process`, `path`, `url`), p
 | `GET/POST /api/db` | guarda valores (só os nomes das chaves voltam) |
 | `GET/POST/DELETE /api/keys` | guarda chaves de IA (nunca voltam para a tela) |
 | `POST /api/ai` | pergunta à IA (OpenRouter, Gemini ou NVIDIA NIM) |
+| `GET /api/connections` | status combinado de GitHub e Stripe |
+| `POST /api/github/connect` | valida e guarda o token do GitHub (nunca devolve o token) |
+| `GET /api/github/status` | `{connected, login}` (cache de 60 s) |
+| `POST /api/github/disconnect` | remove o token guardado |
+| `POST /api/stripe/connect` | valida e guarda a chave da Stripe (avisa se for `sk_live_`) |
+| `GET /api/stripe/status` | `{connected, name, livemode}` (cache de 60 s) |
+| `POST /api/stripe/disconnect` | remove a chave guardada |
+| `POST /api/stripe/checkout` | cria uma sessão de Checkout (usa a chave guardada ou `STRIPE_TEST_SECRET`) |
 
 ## Limite da v2 (um aparelho só)
 

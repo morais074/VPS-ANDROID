@@ -19,20 +19,20 @@ h1{font-size:34px;font-weight:600;letter-spacing:-.025em;line-height:1.15}h2{fon
 .mem i{background:var(--k);transition:width .25s cubic-bezier(.2,0,0,1)}.mem i:nth-child(2n){opacity:.65}.mem i:nth-child(3n){opacity:.4}
 .row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--ln);flex-wrap:wrap}.row:first-child{border:0;padding-top:0}.row:last-child{padding-bottom:0}.grow{flex:1;min-width:130px}
 button,select,input,textarea{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:9px 14px}
-button{border-radius:999px;font-weight:500;cursor:pointer;transition:transform .12s}button:active{transform:scale(.97)}
+button{border-radius:999px;font-weight:500;cursor:pointer;transition:transform .18s ease,box-shadow .18s ease,background-color .18s ease,opacity .18s ease}button:active{transform:scale(.96)}button:disabled{opacity:.55;cursor:default;transform:none}@media(hover:hover){button:hover{transform:translateY(-1px)}button.p:hover{box-shadow:0 4px 14px #0002}}
 button.p{background:var(--k);color:var(--on);border-color:var(--k)}
-.sw{width:46px;height:28px;padding:2px;border:0;background:var(--t);flex:none}.sw:before{content:"";display:block;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:translate .2s}
+.sw{width:46px;height:28px;padding:2px;border:0;background:var(--t);flex:none;transition:background .2s ease}.sw:before{content:"";display:block;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:translate .2s cubic-bezier(.2,0,0,1),background .2s ease}
 .sw[aria-checked=true]{background:var(--k)}.sw[aria-checked=true]:before{translate:18px;background:var(--on)}
 :focus-visible{outline:2px solid var(--k);outline-offset:2px}
 pre,textarea{font:12px/1.8 ui-monospace,Menlo,monospace}pre{background:#141414;color:#f5f5f4;border-radius:16px;padding:16px;overflow:auto;height:240px;white-space:pre-wrap}
 textarea,.full{width:100%}textarea{height:240px;margin:10px 0;border-radius:16px}
-section{display:none}section.on{display:block}
+section{display:none}section.on{display:block;animation:fadeSlide .22s ease both}
 nav{position:fixed;z-index:5;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:620px;margin:auto;display:flex;padding:6px;background:var(--card);border:1px solid var(--ln);border-radius:30px;box-shadow:0 6px 18px #0000001f}
 nav a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:24px;color:var(--mu);text-decoration:none;font-size:11px;font-weight:500}
 nav a.on{background:var(--k);color:var(--on)}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,calc(100% - 32px));border:1px solid var(--ln);border-radius:28px;background:var(--card);color:var(--tx);padding:22px}dialog::backdrop{background:#0005;backdrop-filter:blur(4px)}dialog input{width:100%;margin-top:10px}
-#toast{position:fixed;left:50%;translate:-50%;bottom:92px;background:var(--k);color:var(--on);padding:9px 18px;border-radius:999px;white-space:nowrap}#toast:empty{display:none}
+#toast{position:fixed;left:50%;translate:-50% 8px;bottom:92px;background:var(--k);color:var(--on);padding:9px 18px;border-radius:999px;white-space:normal;text-align:center;max-width:88vw;opacity:0;pointer-events:none;transition:opacity .25s ease,translate .25s ease;box-shadow:0 8px 24px #0003}#toast.show{opacity:1;translate:-50% 0}#toast:empty{display:none}
 @media(max-width:700px),(max-height:620px){main{padding:16px 12px}h1{font-size:26px}.box{padding:14px;border-radius:18px}pre,textarea{height:180px}}
 #chat{height:280px;overflow:auto;display:flex;flex-direction:column;gap:8px}.msg{align-self:flex-start;max-width:85%;padding:10px 14px;border-radius:18px 18px 18px 6px;background:var(--bg)}.msg.eu{align-self:flex-end;background:var(--k);color:var(--on);border-radius:18px 18px 6px 18px}
 .sug{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
@@ -40,15 +40,33 @@ dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,cal
 .cor{width:30px;height:30px;padding:0;margin-left:8px;border:2px solid var(--card)}.cor[aria-pressed=true]{outline:2px solid var(--tx)}
 @media(max-width:480px){nav{left:4px;right:4px;padding:4px}nav a{font-size:8.5px;min-width:0}}
 @media(max-height:620px){#chat{height:200px}}
+@keyframes fadeSlide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes cardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes popIn{from{opacity:0;transform:scale(.96) translateY(6px)}to{opacity:1;transform:none}}
+section.on .box{animation:cardIn .28s ease both}
+section.on .box:nth-child(2){animation-delay:.04s}
+.row{border-radius:12px;transition:background .18s ease}
+.row:hover{background:var(--sub)}
+nav a{transition:background .2s ease,color .2s ease,transform .18s ease}
+nav a:active{transform:scale(.95)}
+dialog[open]{animation:popIn .2s ease both}
+dialog::backdrop{animation:fadeSlide .2s ease both}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#b5b0aa;flex:none}
+.dot.on{background:#2f9e5f;box-shadow:0 0 0 3px #2f9e5f33}
+.conn{display:grid;grid-template-columns:1fr;gap:10px}
+.conn .card{border:1px solid var(--ln);border-radius:16px;padding:14px;background:var(--sub)}
+.conn .card h3{font-size:14px;display:flex;align-items:center;gap:8px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style></head><body><main>
 <section id="geral"><div class="head"><div><h1>Seus servidores</h1><p class="mu" id="resumo"></p></div><span class="mu" id="modo">Conectando…</span></div><div class="two" id="devs"></div></section>
 <section id="apps"><div class="head"><h1>Projetos</h1><button class="p" id="novo">Adicionar projeto</button></div><div class="box" id="lista"></div></section>
 <section id="editor"><div class="head"><h1>Editor</h1><button id="gh">Conectar GitHub</button></div><div class="box"><select id="proj" class="full" aria-label="Projeto"></select><select id="arq" class="full" aria-label="Arquivo"><option>server-app.js</option><option>package.json</option></select><textarea id="code" spellcheck="false" aria-label="Código"></textarea><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="msg" class="grow" placeholder="O que você mudou?" aria-label="O que mudou"><button class="p" id="env">Enviar alterações</button></div></div></section>
-<section id="terminal"><div class="head"><h1>Terminal</h1><span class="mu">Digite ajuda</span></div><pre id="out">$ </pre><input id="cmd" class="full" style="margin-top:10px" placeholder="Comando e Enter" aria-label="Comando"></section>
+<section id="terminal"><div class="head"><h1>Terminal</h1><span class="mu">Digite ajuda</span></div><pre id="out">$ </pre><div style="display:flex;gap:8px;margin-top:10px"><input id="cmd" class="grow" placeholder="Comando e Enter" aria-label="Comando" enterkeyhint="go"><button class="p" id="enviar">Enviar</button></div></section>
 <section id="ia"><div class="head"><div><h1>Assistente</h1><p class="mu" id="usa"></p></div><button id="nova">Nova conversa</button></div><div class="box"><div id="chat" aria-live="polite"></div><div class="sug"><button>Explique o erro do bot-vendas</button><button>Revise o server-app.js</button></div><div style="display:flex;gap:8px"><input id="perg" class="grow" placeholder="Escreva seu pedido" aria-label="Pedido"><button class="p" id="perguntar">Enviar</button></div></div></section>
 <section id="ajustes"><div class="head"><h1>Ajustes</h1></div>
 <div class="box"><h2>Aparência</h2><div class="row"><span class="grow">Tema</span><div class="seg" id="tema"><button data-v="">Automático</button><button data-v="light">Branco</button><button data-v="dark">Preto</button></div></div><div class="row"><span class="grow">Cor de destaque</span><div id="cores"></div></div><div class="row"><span class="grow">Tamanho da letra</span><div class="seg" id="fonte"><button data-v="0.9">Pequena</button><button data-v="1">Normal</button><button data-v="1.15">Grande</button></div></div></div>
-<div class="box"><h2>Chaves</h2><p class="mu">A IA usa de cima para baixo. As chaves ficam guardadas no aparelho (data/keys.json).</p><div id="keys"></div><div class="row"><select id="kp" aria-label="Serviço"><option>NVIDIA NIM</option><option>Google</option><option>OpenRouter</option></select><input id="kv" type="password" class="grow" placeholder="Cole a chave" aria-label="Chave"><button class="p" id="kadd">Adicionar chave</button></div></div></section>
+<div class="box"><h2>Chaves</h2><p class="mu">A IA usa de cima para baixo. As chaves ficam guardadas no aparelho (data/keys.json).</p><div id="keys"></div><div class="row"><select id="kp" aria-label="Serviço"><option>NVIDIA NIM</option><option>Google</option><option>OpenRouter</option></select><input id="kv" type="password" class="grow" placeholder="Cole a chave" aria-label="Chave"><button class="p" id="kadd">Adicionar chave</button></div></div>
+<div class="box"><h2>Conexões</h2><p class="mu">Ficam guardadas no aparelho e continuam conectadas depois de reiniciar a VPS. O token e a chave nunca aparecem na tela.</p><div class="conn" id="conns"></div></div></section>
 <section id="banco"><div class="head"><div><h1>Banco de dados</h1><p class="mu">Guardado no aparelho (data/vps-data.json)</p></div></div><div class="box" id="db"></div></section>
 <section id="logs"><div class="head"><h1>Registros</h1><button id="erros" aria-pressed="false">Ver só erros</button></div><pre id="log"></pre></section>
 </main>
@@ -58,12 +76,12 @@ dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,cal
 const $=id=>document.getElementById(id);
 const tabs=[['geral','Início','M4 11l8-7 8 7v9H4z'],['apps','Projetos','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],['editor','Editor','M9 7l-5 5 5 5M15 7l5 5-5 5'],['terminal','Terminal','M5 7l5 5-5 5M12 17h7'],['ia','IA','M5 5h14v11H10l-5 4z'],['banco','Banco','M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6'],['logs','Registros','M5 6h14M5 12h14M5 18h9'],['ajustes','Ajustes','M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6']];
 $('nav').innerHTML=tabs.map(t=>`<a href="#${t[0]}"><svg viewBox="0 0 24 24"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
-// Dados de exemplo — só aparecem se o backend estiver offline.
-const EXEMPLO=[{n:'studio-backend',m:190,on:true,d:'Tablet M10'},{n:'bot-vendas',m:120,on:true,d:'Tablet M10'},{n:'9router',m:150,on:false,d:'A05'}];
-let apps=EXEMPLO.map(a=>({...a}));
-let devs={'Tablet M10':1800,'A05':3800};
+const KNOWN_DEVICES=['Tablet M10','A05'];
+let apps=[];
+let devs={};
+let lastStatus={freeMB:null,totalMB:null};
 let backendOnline=false, lastOfflineToast=0;
-let tm;function aviso(t){$('toast').textContent=t;clearTimeout(tm);tm=setTimeout(()=>$('toast').textContent='',2600)}
+let tm;function aviso(t){const el=$('toast');el.textContent=t;el.classList.add('show');clearTimeout(tm);tm=setTimeout(()=>{el.classList.remove('show');setTimeout(()=>{if(!el.classList.contains('show'))el.textContent=''},250)},2600)}
 async function api(p,opt){
   const r=await fetch(p,opt);
   const j=await r.json().catch(()=>({}));
@@ -79,41 +97,58 @@ async function loadProjects(){
     const st=await api('/api/status');
     const d=await api('/api/projects');
     backendOnline=true;
+    lastStatus={freeMB:st.freeMB,totalMB:st.totalMB};
     apps=d.projects.map(p=>({n:p.name,m:p.memoryMB,on:p.online,d:p.device}));
-    devs={};
-    devs[st.hostname==='android'?'Tablet M10':st.hostname]=st.totalMB||1800;
-    if(apps.some(a=>a.d==='A05')) devs['A05']=3800;
+    devs={'Este aparelho':st.totalMB||1800};
+    for(const a of apps){if(a.d==='Tablet M10')devs['Tablet M10']=1800;if(a.d==='A05')devs['A05']=3800;}
     const m=$('modo');if(m)m.textContent='Backend real • online • '+st.hostname;
     draw();
     loadEditorProjects();
-  }catch(e){backendOnline=false;offline();draw();}
+  }catch(e){backendOnline=false;offline();draw();loadEditorProjects();}
 }
-function draw(){
+let lastDrawKey='';
+function draw(force){
+const key=JSON.stringify({apps,devs,free:lastStatus.freeMB,total:lastStatus.totalMB});
+if(!force&&key===lastDrawKey)return;lastDrawKey=key;
 $('resumo').textContent=apps.filter(a=>a.on).length+' de '+apps.length+' projetos online';
-$('devs').innerHTML=Object.entries(devs).map(([d,t])=>{const l=apps.filter(a=>a.on&&a.d===d),u=l.reduce((s,a)=>s+a.m,0);return`<div class="box"><h2>${d}</h2><p><span class="big">${t-u}</span> <span class="mu">MB livres para projetos</span></p><div class="mem" title="Memória usada">${l.map(a=>`<i style="width:${a.m/t*100}%" title="${a.n}"></i>`).join('')}</div>${l.map(a=>`<div class="row"><span class="grow">${a.n}</span><span class="mu">${a.m} MB</span></div>`).join('')||'<p class="mu">Nenhum projeto aqui. Escolha este aparelho em Projetos.</p>'}</div>`}).join('');
-$('lista').innerHTML=apps.map((a,i)=>`<div class="row"><div class="grow"><h2>${a.n}</h2><span class="mu">${a.on?'Online':'Parado'}, ${a.m} MB</span></div><select data-i="${i}" aria-label="Aparelho de ${a.n}">${Object.keys(devs).map(d=>`<option${d===a.d?' selected':''}>${d}</option>`).join('')}</select><button class="sw" role="switch" aria-checked="${a.on}" aria-label="Ligar ${a.n}" data-i="${i}"></button></div>`).join('')||'<p class="mu" style="padding:12px 0">Nenhum projeto ainda. Toque em Adicionar projeto.</p>';
+if(!Object.keys(devs).length){$('devs').innerHTML='<div class="box"><h2>Backend offline</h2><p class="mu">Rode node server.js no Termux para ligar a VPS.</p></div>';}
+else $('devs').innerHTML=Object.entries(devs).map(([d,t])=>{
+  const l=apps.filter(a=>a.on&&a.d===d),u=l.reduce((s,a)=>s+a.m,0);
+  const free=d==='Este aparelho'&&lastStatus.freeMB!=null?lastStatus.freeMB:Math.max(0,t-u);
+  const usedPct=t?Math.min(100,Math.round((t-free)/t*100)):0;
+  return`<div class="box"><h2>${d}</h2><p><span class="big">${free}</span> <span class="mu">MB livres para projetos</span></p><div class="mem" title="Memória usada"><i style="width:${usedPct}%"></i></div>${l.map(a=>`<div class="row"><span class="grow">${a.n}</span><span class="mu">${a.m} MB</span></div>`).join('')||'<p class="mu">Nenhum projeto aqui. Escolha este aparelho em Projetos.</p>'}</div>`}).join('');
+const deviceOpts=a=>{const opts=[...new Set(['Este aparelho',...KNOWN_DEVICES,...Object.keys(devs),a.d])];return opts.map(d=>`<option${d===a.d?' selected':''}>${d}</option>`).join('')};
+$('lista').innerHTML=apps.map((a,i)=>`<div class="row"><div class="grow"><h2>${a.n}</h2><span class="mu">${a.on?'Online':'Parado'}, ${a.m} MB</span></div><select data-i="${i}" aria-label="Aparelho de ${a.n}">${deviceOpts(a)}</select><button class="sw" role="switch" aria-checked="${a.on}" aria-label="Ligar ${a.n}" data-i="${i}"></button></div>`).join('')||'<p class="mu" style="padding:12px 0">Nenhum projeto ainda. Toque em Adicionar projeto.</p>';
 }
+const toggling=new Set();
 $('lista').onclick=async e=>{
   const b=e.target.closest('.sw');if(!b)return;
-  const a=apps[+b.dataset.i];if(!a)return;
+  const a=apps[+b.dataset.i];if(!a||toggling.has(a.n))return;
+  toggling.add(a.n);
+  a.on=!a.on;draw(true);
   try{
-    if(a.on){await api('/api/projects/'+encodeURIComponent(a.n)+'/stop',{method:'POST'});aviso(a.n+' parado')}
-    else{await api('/api/projects/'+encodeURIComponent(a.n)+'/start',{method:'POST'});aviso(a.n+' ligado')}
-    loadProjects();
-  }catch(err){offline();aviso(err.message||'Falha ao ligar/parar')}
+    if(a.on){await api('/api/projects/'+encodeURIComponent(a.n)+'/start',{method:'POST'});aviso(a.n+' ligado')}
+    else{await api('/api/projects/'+encodeURIComponent(a.n)+'/stop',{method:'POST'});aviso(a.n+' parado')}
+  }catch(err){a.on=!a.on;draw(true);aviso(err.message||'Falha ao ligar/parar')}
+  toggling.delete(a.n);
+  loadProjects();
 };
 $('lista').onchange=async e=>{
   const a=apps[+e.target.dataset.i];if(!a)return;
   try{await api('/api/projects/'+encodeURIComponent(a.n)+'/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:e.target.value})});aviso(a.n+' movido para '+e.target.value);loadProjects();}
   catch(err){offline();aviso(err.message||'Falha ao mover')}
 };
-$('novo').onclick=()=>$('folha').showModal();$('fechar').onclick=()=>$('folha').close();
+$('novo').onclick=()=>{const f=$('folha');if(!f.open)f.showModal()};
+$('fechar').onclick=()=>$('folha').close();
+$('folha').addEventListener('click',e=>{if(e.target===$('folha'))$('folha').close()});
+$('folha').addEventListener('close',()=>{$('nome').value='';$('repo').value=''});
 $('add').onclick=async ()=>{
-  const n=$('nome').value.trim().replace(/[<>&"]/g,'');if(!n){$('nome').focus();return}
+  const n=$('nome').value.trim();
+  if(!/^[A-Za-z0-9._-]+$/.test(n)){aviso('Nome inválido: use letras, números, - e _');$('nome').focus();return}
   const repo=$('repo').value.trim();
   try{
     await api('/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,repo})});
-    $('nome').value=$('repo').value='';$('folha').close();aviso('Projeto adicionado');loadProjects();loadEditorProjects();
+    $('folha').close();aviso('Projeto adicionado');await loadProjects();
   }catch(err){aviso(err.message||'Falha ao adicionar')}
 };
 // --- Editor (arquivos de verdade) ---
@@ -132,8 +167,9 @@ async function loadFileList(){
     const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/files');
     // Projeto vazio: oferece os arquivos padrão para criar, senão o usuário fica travado sem nada para editar
     const files=(d.files&&d.files.length?d.files:['server-app.js','package.json']);
-    sel.innerHTML=files.map(f=>`<option>${f}</option>`).join('');
-    curFile=sel.value||'';
+    const keepFile=files.includes(curFile)?curFile:files[0];
+    sel.innerHTML=files.map(f=>`<option${f===keepFile?' selected':''}>${f}</option>`).join('');
+    curFile=keepFile||'';
     if(curFile) loadFile();
   }catch(e){offline()}
 }
@@ -149,28 +185,32 @@ async function loadFile(){
 }
 $('proj').onchange=()=>{curProj=$('proj').value;loadFileList()};
 $('arq').onchange=()=>{curFile=$('arq').value;loadFile()};
-$('gh').onclick=()=>aviso('GitHub: conecte o repositório ao criar o projeto (link do GitHub)');
+// O botão do GitHub é atualizado por updateGhButton() (veja Conexões).
 $('env').onclick=async ()=>{
   if(!curProj||!curFile){aviso('Escolha um projeto e um arquivo');return}
   const msg=$('msg').value.trim()||'atualização';
   try{
     await api('/api/projects/'+encodeURIComponent(curProj)+'/file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:curFile,content:$('code').value,message:msg})});
-    $('msg').value='';aviso('Alterações salvas em '+curFile);
+    $('msg').value='';aviso('Alterações salvas em '+curFile);loadFileList();
   }catch(e){offline();aviso(e.message||'Falha ao salvar')}
 };
 // --- Terminal (de verdade) ---
-$('cmd').onkeydown=async e=>{
-  if(e.key!=='Enter')return;
-  const c=$('cmd').value.trim(),o=$('out');$('cmd').value='';
+let cmdBusy=false;
+async function rodaCmd(){
+  if(cmdBusy)return;
+  const c=$('cmd').value.trim(),o=$('out');if(!c)return;$('cmd').value='';
   if(c==='limpar'){o.textContent='$ ';return}
-  if(!backendOnline){o.textContent+='\nBackend offline — rode node server.js\n$ ';o.scrollTop=1e6;return}
-  o.textContent+=c+'\n';o.scrollTop=1e6;
+  if(!backendOnline){o.textContent+='\nBackend offline — rode node server.js\n$ ';o.scrollTop=o.scrollHeight;return}
+  cmdBusy=true;$('cmd').disabled=true;const btn=$('enviar');if(btn)btn.disabled=true;
+  o.textContent+=c+'\n';o.scrollTop=o.scrollHeight;
   try{
     const d=await api('/api/exec',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});
     o.textContent+=(d.output||'')+'\n$ ';
   }catch(err){o.textContent+='Erro: '+(err.message||err)+'\n$ '}
-  o.scrollTop=1e6;
-};
+  o.scrollTop=o.scrollHeight;cmdBusy=false;$('cmd').disabled=false;if(btn)btn.disabled=false;$('cmd').focus();
+}
+$('cmd').onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13){e.preventDefault();rodaCmd()}};
+$('enviar').onclick=rodaCmd;
 // --- Banco de dados (de verdade) ---
 const DB_KEYS=['chave_api','meta_do_mes','estado_bot'];
 async function loadDb(){
@@ -191,7 +231,7 @@ $('db').onclick=async e=>{
 // --- Registros (de verdade) ---
 let so=false;
 async function loadLogs(){
-  try{const d=await api('/api/logs?errors_only='+(so?1:0));$('log').textContent=d.logs||'(sem registros ainda)';}
+  try{const d=await api('/api/logs?errors_only='+(so?1:0));$('log').textContent=d.logs||'(sem registros ainda)';$('log').scrollTop=$('log').scrollHeight;}
   catch(e){offline();$('log').textContent='Backend offline — rode node server.js';}
 }
 $('erros').onclick=()=>{so=!so;$('erros').textContent=so?'Ver tudo':'Ver só erros';$('erros').setAttribute('aria-pressed',so);loadLogs()};
@@ -203,7 +243,7 @@ async function loadKeys(){
     const d=await api('/api/keys');
     keyState=d.keys;
     const order=[...keyOrder.filter(p=>keyState.some(k=>k.provider===p)),...keyState.map(k=>k.provider).filter(p=>!keyOrder.includes(p))];
-    keyOrder=order;
+    keyOrder=order;try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(x){}
     $('keys').innerHTML=keyState.map(k=>{
       const i=order.indexOf(k.provider);
       return `<div class="row"><div class="grow"><h2>${i+1}. ${k.provider}</h2><span class="mu">${k.has_key?'•••• guardada':'sem chave'}</span></div>${i?`<button data-s="${k.provider}">Subir</button>`:''}<button data-r="${k.provider}">Remover</button></div>`;
@@ -227,34 +267,82 @@ $('keys').onclick=async e=>{
   catch(err){offline()}
 };
 // --- IA (de verdade) ---
-function bolha(t,eu){const d=document.createElement('div');d.className='msg'+(eu?' eu':'');d.textContent=t;$('chat').append(d);$('chat').scrollTop=1e6}
+function bolha(t,eu){const d=document.createElement('div');d.className='msg'+(eu?' eu':'');d.textContent=t;$('chat').append(d);$('chat').scrollTop=1e6;return d}
+function bolhaLink(html){const d=document.createElement('div');d.className='msg';d.innerHTML=html;$('chat').append(d);$('chat').scrollTop=1e6;return d}
 function limpa(){$('chat').textContent='';bolha('Olá. O que vamos ajustar no seu projeto?')}
 async function envia(q){
   if(!q)return;
   const prov=(keyOrder.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key)||{}).provider;
-  if(!prov){aviso('Adicione uma chave em Ajustes');return}
+  if(!prov){bolha(q,1);$('perg').value='';bolhaLink('Sem chave de IA. <a href="#ajustes" style="color:inherit;text-decoration:underline">Adicione uma em Ajustes</a>.');return}
   bolha(q,1);$('perg').value='';
-  bolha('Pensando…');
+  const pensando=bolha('Pensando…');
   try{
     const d=await api('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:q,provider:prov})});
-    const last=$('chat').lastChild;if(last)last.remove();
-    if(d.error==='no_key'){aviso('Adicione uma chave em Ajustes');bolha('Sem chave para '+prov+'. Adicione uma em Ajustes.')}
+    pensando.remove();
+    if(d.error==='no_key'){bolhaLink('Sem chave para '+prov+'. <a href="#ajustes" style="color:inherit;text-decoration:underline">Adicione uma em Ajustes</a>.')}
     else if(d.error){bolha('Erro: '+d.error)}
     else bolha(d.answer||'Sem resposta.');
-  }catch(e){const last=$('chat').lastChild;if(last)last.remove();offline();bolha('Backend offline — rode node server.js')}
+  }catch(e){pensando.remove();offline();bolha('Backend offline — rode node server.js')}
 }
 $('perguntar').onclick=()=>envia($('perg').value.trim());$('perg').onkeydown=e=>{if(e.key==='Enter')$('perguntar').click()};
 $('nova').onclick=limpa;document.querySelector('.sug').onclick=e=>{if(e.target.tagName==='BUTTON')envia(e.target.textContent)};
+// --- Conexões (GitHub / Stripe, persistentes no servidor) ---
+let conns={github:{connected:false},stripe:{connected:false}};
+async function loadConnections(){
+  try{conns=await api('/api/connections');}catch(e){conns={github:{connected:false},stripe:{connected:false}};}
+  renderConns();updateGhButton();
+}
+function renderConns(){
+  const el=$('conns');if(!el)return;
+  const card=(id,titulo,ajuda)=>{
+    const c=conns[id]||{};
+    const st=c.connected?`<span class="dot on"></span> Conectado${c.login?' como <b>'+c.login+'</b>':''}${c.name?' — '+c.name:''}${c.livemode?' • <b style="color:#b3261e">MODO LIVE</b>':''}`:'<span class="dot"></span> Desconectado';
+    return `<div class="card"><h3>${titulo}</h3><p class="mu">${st}</p><p class="mu" style="font-size:12px">${ajuda}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="${id}-token" type="password" class="grow" placeholder="${id==='github'?'Token do GitHub (ghp_...)':'Chave da Stripe (sk_test_...)'}"><button class="p" data-conn="${id}">Conectar</button>${c.connected?`<button data-disc="${id}">Desconectar</button>`:''}</div></div>`;
+  };
+  el.innerHTML=card('github','GitHub','Crie um token em github.com/settings/tokens (clássico, escopo repo). Com ele, a VPS clona até repositórios privados.')+card('stripe','Stripe','Dashboard &gt; Developers &gt; API keys &gt; Secret key. Use sk_test_ para testes. Nunca compartilhe a chave.');
+}
+$('conns').addEventListener('click',async e=>{
+  const cb=e.target.closest('[data-conn]');
+  const db=e.target.closest('[data-disc]');
+  if(cb){
+    const id=cb.dataset.conn;
+    const input=$(id+'-token');
+    const v=input?input.value.trim():'';
+    if(!v){aviso(id==='github'?'Cole o token do GitHub':'Cole a chave da Stripe');if(input)input.focus();return}
+    cb.disabled=true;
+    try{
+      const d=await api('/api/'+id+'/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id==='github'?{token:v}:{key:v})});
+      if(input)input.value='';
+      aviso(d.livemode?'Stripe conectada — ATENÇÃO: modo LIVE (pagamentos reais)!':(id==='github'?'GitHub conectado como '+(d.login||''):'Stripe conectada'));
+    }catch(err){aviso(err.message||'Falha ao conectar')}
+    cb.disabled=false;loadConnections();
+  }
+  if(db){
+    const id=db.dataset.disc;
+    try{await api('/api/'+id+'/disconnect',{method:'POST'});aviso(id==='github'?'GitHub desconectado':'Stripe desconectada');}
+    catch(err){aviso(err.message||'Falha ao desconectar')}
+    loadConnections();
+  }
+});
+function updateGhButton(){
+  const b=$('gh');if(!b)return;
+  const g=conns.github||{};
+  if(g.connected){b.textContent='GitHub: '+(g.login||'conectado');b.style.borderColor='#2f9e5f';}
+  else{b.textContent='Conectar GitHub';b.style.borderColor='';}
+}
+$('gh').onclick=()=>{
+  if((conns.github||{}).connected){aviso('GitHub já conectado como '+((conns.github||{}).login||''));return}
+  location.hash='ajustes';setTimeout(()=>{const i=$('github-token');if(i)i.focus()},300);
+};
 // --- Aparência (igual antes, só local) ---
 const cor={Preto:'',Azul:'#2f5d8a',Verde:'#3d6b4f',Vinho:'#8a3346'};let pref={t:'',c:'Preto',f:'1'};try{Object.assign(pref,JSON.parse(localStorage.getItem('pref')))}catch(e){}
 $('cores').innerHTML=Object.keys(cor).map(n=>`<button class="cor" data-v="${n}" aria-label="${n}" style="background:${cor[n]||'#141414'}"></button>`).join('');
-function aplica(){const s=document.documentElement;pref.t?s.dataset.theme=pref.t:delete s.dataset.theme;const c=cor[pref.c];c?(s.style.setProperty('--k',c),s.style.setProperty('--on','#fff')):(s.style.removeProperty('--k'),s.style.removeProperty('--on'));document.querySelector('main').style.zoom=pref.f;for(const[id,v]of[['tema',pref.t],['cores',pref.c],['fonte',pref.f]])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v))}
+function aplica(){const s=document.documentElement;pref.t?s.dataset.theme=pref.t:delete s.dataset.theme;const c=cor[pref.c];c?(s.style.setProperty('--k',c),s.style.setProperty('--on','#fff')):(s.style.removeProperty('--k'),s.style.removeProperty('--on'));document.documentElement.style.zoom=pref.f;for(const[id,v]of[['tema',pref.t],['cores',pref.c],['fonte',pref.f]])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v))}
 for(const[id,k]of[['tema','t'],['cores','c'],['fonte','f']])$(id).onclick=e=>{const v=e.target.dataset.v;if(v===undefined)return;pref[k]=v;aplica();try{localStorage.setItem('pref',JSON.stringify(pref))}catch(x){}};
 limpa();aplica();
-function go(){const h=location.hash.slice(1)||'geral';document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h));document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+h))}
+function go(){const h=location.hash.slice(1)||'geral';document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h));document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+h));if(h==='editor')loadEditorProjects();if(h==='logs')loadLogs();if(h==='ajustes')loadConnections();}
 onhashchange=go;draw();go();
-loadProjects();loadKeys();loadDb();loadLogs();
-loadEditorProjects();
+loadProjects();loadKeys();loadDb();loadLogs();loadConnections();
 setInterval(loadProjects,15000);
 setInterval(loadLogs,15000);
 

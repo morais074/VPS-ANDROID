@@ -18,6 +18,10 @@ const DATA_DIR = path.join(ROOT, 'data');
 const KEYS_FILE = path.join(DATA_DIR, 'keys.json');
 const DB_FILE = path.join(DATA_DIR, 'vps-data.json');
 const DEVICES_FILE = path.join(VPS_DIR, 'projects.json');
+const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
+const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
+let ghStatusCache = { at: 0, data: null };
+let stripeStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
 
 const PROVIDERS = ['NVIDIA NIM', 'Google', 'OpenRouter'];
@@ -55,6 +59,20 @@ function writeJsonFile(file, obj, mode) {
   fs.writeFileSync(file, JSON.stringify(obj, null, 2), 'utf8');
   if (mode) { try { fs.chmodSync(file, mode); } catch (e) {} }
 }
+function getGithubToken() {
+  const g = readJsonFile(GITHUB_FILE, {});
+  return g.token || null;
+}
+function getStripeKey() {
+  // A chave guardada no painel tem prioridade; a variável de ambiente é o fallback.
+  const s = readJsonFile(STRIPE_FILE, {});
+  return s.key || process.env.STRIPE_TEST_SECRET || '';
+}
+function githubCloneUrl(repo, token) {
+  const m = repo.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
+  if (!m) return null;
+  return token ? 'https://' + token + '@github.com/' + m[1] + '.git' : repo;
+}
 function validName(name) {
   return typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name) && name !== '.' && name !== '..';
 }
@@ -69,7 +87,7 @@ function readPid(name) {
 function projectDeviceMap() { return readJsonFile(DEVICES_FILE, {}); }
 function saveProjectDevice(name, device) {
   const m = projectDeviceMap();
-  m[name] = { device: device || 'Tablet M10' };
+  m[name] = { device: device || 'Este aparelho' };
   writeJsonFile(DEVICES_FILE, m);
 }
 function dirSizeMB(dir) {
@@ -105,7 +123,7 @@ function listProjects() {
       online,
       pid: online ? pid : null,
       memoryMB: dirSizeMB(path.join(PROJECTS_DIR, name)),
-      device: (map[name] && map[name].device) || 'Tablet M10',
+      device: (map[name] && map[name].device) || 'Este aparelho',
     };
   });
 }
@@ -183,6 +201,38 @@ async function callAI(providerRaw, prompt) {
   }
 }
 
+// ---------- conexões (GitHub / Stripe) ----------
+async function githubStatus() {
+  const token = getGithubToken();
+  if (!token) return { connected: false };
+  if (Date.now() - ghStatusCache.at < 60000 && ghStatusCache.data) return ghStatusCache.data;
+  try {
+    const r = await fetch('https://api.github.com/user', { headers: { Authorization: 'Bearer ' + token, 'User-Agent': 'VPS-ANDROID', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(25000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { connected: false, error: r.status === 401 ? 'Token inválido ou expirado' : 'GitHub: HTTP ' + r.status };
+    const data = { connected: true, login: j.login, name: j.name || j.login };
+    ghStatusCache = { at: Date.now(), data };
+    return data;
+  } catch (e) {
+    return { connected: false, error: 'Falha ao falar com o GitHub: ' + e.message };
+  }
+}
+async function stripeStatus() {
+  const key = getStripeKey();
+  if (!key) return { connected: false };
+  if (Date.now() - stripeStatusCache.at < 60000 && stripeStatusCache.data) return stripeStatusCache.data;
+  try {
+    const r = await fetch('https://api.stripe.com/v1/account', { headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64') }, signal: AbortSignal.timeout(25000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { connected: false, error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) };
+    const data = { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null };
+    stripeStatusCache = { at: Date.now(), data };
+    return data;
+  } catch (e) {
+    return { connected: false, error: 'Falha ao falar com a Stripe: ' + e.message };
+  }
+}
+
 // ---------- start de projeto ----------
 function startProject(name) {
   const dir = path.join(PROJECTS_DIR, name);
@@ -206,7 +256,7 @@ function startProject(name) {
   const logPath = path.join(LOGS_DIR, name + '.log');
   ensureDir(LOGS_DIR);
   const logFd = fs.openSync(logPath, 'a');
-  const child = spawn(cmd, args, { cwd: dir, detached: true, stdio: ['ignore', logFd, logFd], env: { ...process.env, PORT: process.env.PORT || '3000' } });
+  const child = spawn(cmd, args, { cwd: dir, detached: true, stdio: ['ignore', logFd, logFd], env: { ...process.env, PORT: '3000' } });
   child.unref();
   fs.closeSync(logFd);
   ensureDir(VPS_DIR);
@@ -253,19 +303,35 @@ const server = http.createServer(async (req, res) => {
       const dir = path.join(PROJECTS_DIR, name);
       if (fs.existsSync(dir)) return send(res, 400, { error: 'Projeto já existe' });
       const repo = (body.repo || '').trim();
-      if (repo && /^https?:\/\/github\.com\/[\w.-]+\/[\w.-]+/.test(repo)) {
-        await new Promise((resolve) => {
-          exec('git clone "' + repo.replace(/"/g, '') + '" "' + dir + '"', { timeout: 120000 }, (err) => {
-            if (err) { try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {} }
-            resolve();
+      if (repo) {
+        if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(repo)) {
+          return send(res, 400, { error: 'Link do GitHub inválido (use https://github.com/dono/repo)' });
+        }
+        const token = getGithubToken();
+        const cloneUrl = githubCloneUrl(repo, token);
+        // spawn com argumentos (sem shell): o link não pode injetar comandos.
+        const errMsg = await new Promise((resolve) => {
+          const child = spawn('git', ['clone', cloneUrl, dir], { timeout: 120000 });
+          let errOut = '';
+          child.stderr.on('data', (d) => { errOut += d; });
+          child.on('error', (e) => resolve('Falha ao rodar git: ' + e.message));
+          child.on('close', (code) => {
+            if (code === 0) return resolve(null);
+            let msg = errOut.split('\n').find((l) => l.includes('fatal') || l.includes('error')) || 'verifique o link e a conexão';
+            if (token) msg = msg.split(token).join('***'); // o token nunca aparece numa resposta
+            resolve('Falha ao clonar: ' + msg.trim());
           });
         });
+        if (errMsg) {
+          try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+          return send(res, 400, { error: errMsg });
+        }
       } else {
         fs.mkdirSync(dir, { recursive: true });
       }
       if (body.device) saveProjectDevice(name, body.device);
       const created = listProjects().find((p) => p.name === name);
-      return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Tablet M10' } });
+      return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' } });
     }
 
     const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file)$/);
@@ -285,7 +351,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (action === 'stop' && req.method === 'POST') {
         const pid = readPid(name);
-        if (pid && isAlive(pid)) { try { process.kill(pid, 'SIGTERM'); } catch (e) {} }
+        if (pid && isAlive(pid)) {
+          // Mata o grupo inteiro (o filho foi criado com detached:true);
+          // só o PID deixaria filhos órfãos (ex: npm start deixa o node vivo).
+          try { process.kill(-pid, 'SIGTERM'); } catch (e) { try { process.kill(pid, 'SIGTERM'); } catch (e2) {} }
+          setTimeout(() => { try { if (isAlive(pid)) process.kill(-pid, 'SIGKILL'); } catch (e) {} }, 1500);
+        }
         try { fs.unlinkSync(pidFile(name)); } catch (e) {}
         ensureDir(LOGS_DIR);
         fs.appendFileSync(path.join(LOGS_DIR, name + '.log'), '\n[' + new Date().toISOString() + '] ' + name + ' parado\n');
@@ -293,8 +364,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (action === 'move' && req.method === 'POST') {
         const body = await readBody(req);
-        saveProjectDevice(name, body.device || 'Tablet M10');
-        return send(res, 200, { ok: true, name, device: body.device || 'Tablet M10' });
+        saveProjectDevice(name, body.device || 'Este aparelho');
+        return send(res, 200, { ok: true, name, device: body.device || 'Este aparelho' });
       }
       if (action === 'files' && req.method === 'GET') {
         return send(res, 200, { files: listFilesRecursive(dir, dir) });
@@ -304,6 +375,7 @@ const server = http.createServer(async (req, res) => {
         const target = resolveProjectPath(name, rel);
         if (!target) return send(res, 400, { error: 'Caminho inválido' });
         if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return send(res, 404, { error: 'Arquivo não encontrado' });
+        if (fs.statSync(target).size > 1024 * 1024) return send(res, 400, { error: 'Arquivo muito grande para editar no painel (mais de 1 MB)' });
         return send(res, 200, { path: rel, content: fs.readFileSync(target, 'utf8') });
       }
       if (action === 'file' && req.method === 'POST') {
@@ -395,6 +467,92 @@ const server = http.createServer(async (req, res) => {
       const result = await callAI(body.provider || 'OpenRouter', prompt);
       if (result.error) return send(res, 200, result);
       return send(res, 200, { answer: result.answer });
+    }
+
+    // --- conexões GitHub / Stripe (persistentes em data/, chmod 600) ---
+    if (pathname === '/api/connections' && req.method === 'GET') {
+      const [github, stripe] = await Promise.all([githubStatus(), stripeStatus()]);
+      return send(res, 200, { github, stripe });
+    }
+    if (pathname === '/api/github/status' && req.method === 'GET') {
+      return send(res, 200, await githubStatus());
+    }
+    if (pathname === '/api/github/connect' && req.method === 'POST') {
+      const body = await readBody(req);
+      const token = (body.token || '').trim();
+      if (!token) return send(res, 400, { error: 'Cole o token do GitHub' });
+      try {
+        const r = await fetch('https://api.github.com/user', { headers: { Authorization: 'Bearer ' + token, 'User-Agent': 'VPS-ANDROID', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(25000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return send(res, 400, { error: r.status === 401 ? 'Token inválido — verifique o token e o escopo repo' : 'GitHub: HTTP ' + r.status });
+        writeJsonFile(GITHUB_FILE, { token, login: j.login, name: j.name || j.login }, 0o600);
+        ghStatusCache = { at: Date.now(), data: { connected: true, login: j.login, name: j.name || j.login } };
+        return send(res, 200, { connected: true, login: j.login, name: j.name || j.login });
+      } catch (e) {
+        return send(res, 400, { error: 'Falha ao falar com o GitHub: ' + e.message });
+      }
+    }
+    if (pathname === '/api/github/disconnect' && req.method === 'POST') {
+      try { fs.unlinkSync(GITHUB_FILE); } catch (e) {}
+      ghStatusCache = { at: 0, data: null };
+      return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/stripe/status' && req.method === 'GET') {
+      return send(res, 200, await stripeStatus());
+    }
+    if (pathname === '/api/stripe/connect' && req.method === 'POST') {
+      const body = await readBody(req);
+      const key = (body.key || '').trim();
+      if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) {
+        return send(res, 400, { error: 'Chave inválida — use uma Secret key sk_test_ (testes) ou sk_live_' });
+      }
+      try {
+        const r = await fetch('https://api.stripe.com/v1/account', { headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64') }, signal: AbortSignal.timeout(25000) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return send(res, 400, { error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) });
+        writeJsonFile(STRIPE_FILE, { key, livemode: !!j.livemode, name: j.display_name || j.id }, 0o600);
+        stripeStatusCache = { at: Date.now(), data: { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null } };
+        return send(res, 200, { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null, warning: j.livemode ? 'ATENÇÃO: chave LIVE — pagamentos reais!' : null });
+      } catch (e) {
+        return send(res, 400, { error: 'Falha ao falar com a Stripe: ' + e.message });
+      }
+    }
+    if (pathname === '/api/stripe/disconnect' && req.method === 'POST') {
+      try { fs.unlinkSync(STRIPE_FILE); } catch (e) {}
+      stripeStatusCache = { at: 0, data: null };
+      return send(res, 200, { ok: true });
+    }
+    if (pathname === '/api/stripe/checkout' && req.method === 'POST') {
+      const body = await readBody(req);
+      const key = getStripeKey();
+      if (!key) return send(res, 400, { error: 'Stripe não conectada — conecte uma chave em Ajustes > Conexões' });
+      const amount = Math.round(Number(body.amount));
+      const currency = String(body.currency || 'brl').toLowerCase();
+      const method = body.method === 'pix' ? 'pix' : body.method === 'boleto' ? 'boleto' : 'card';
+      if (!amount || amount <= 0) return send(res, 400, { error: 'Valor inválido (em centavos)' });
+      const params = new URLSearchParams({
+        mode: 'payment',
+        'payment_method_types[0]': method,
+        'line_items[0][price_data][currency]': currency,
+        'line_items[0][price_data][unit_amount]': String(amount),
+        'line_items[0][price_data][product_data][name]': String(body.product || 'Produto MORAIS STORE'),
+        'line_items[0][quantity]': '1',
+        success_url: 'https://example.com/success?session_id={CHECKOUT_SESSION_ID}',
+        cancel_url: 'https://example.com/cancelled',
+      });
+      try {
+        const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: params.toString(),
+          signal: AbortSignal.timeout(20000),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) return send(res, 400, { error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) });
+        return send(res, 200, { url: j.url, id: j.id });
+      } catch (e) {
+        return send(res, 400, { error: 'Falha ao falar com a Stripe: ' + e.message });
+      }
     }
 
     res.writeHead(404, { 'Content-Type': 'application/json' });
