@@ -5,4 +5,9 @@ set -e
 cd "$(dirname "$0")/.."
 echo "Painel da VPS em: http://localhost:8080"
 echo "Abra no navegador do celular. Ctrl+C para parar."
-python3 -m http.server 8080 --directory panel
+if command -v node >/dev/null 2>&1; then
+  node server.js
+else
+  echo "Node não encontrado. Rode bash install.sh primeiro."
+  exit 1
+fi

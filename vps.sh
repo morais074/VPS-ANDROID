@@ -8,14 +8,25 @@ start() {
   echo "Ligando a VPS..."
   termux-wake-lock 2>/dev/null || echo "termux-wake-lock não disponível (rode no Termux)"
   sv-enable sshd 2>/dev/null || sshd 2>/dev/null || true
-  mkdir -p logs projects
+  mkdir -p logs projects data .vps
+  if [ -f server.js ] && command -v node >/dev/null 2>&1; then
+    if pgrep -f "node server.js" >/dev/null 2>&1; then
+      echo "Servidor do painel já está rodando."
+    else
+      nohup node server.js >> logs/server.log 2>&1 &
+      echo "Servidor do painel ligado em http://localhost:8080 (log em logs/server.log)"
+    fi
+  else
+    echo "server.js ou node não encontrado — rode bash install.sh"
+  fi
   echo "VPS online. Ela só desliga com: bash vps.sh stop"
-  echo "Painel: bash scripts/serve-panel.sh  -> http://localhost:8080"
+  echo "Painel: http://localhost:8080"
 }
 
 stop() {
   echo "Desligando a VPS..."
   termux-wake-unlock 2>/dev/null || true
+  pkill -f "node server.js" 2>/dev/null || true
   pkill -f "serve-panel" 2>/dev/null || true
   echo "VPS desligada."
 }

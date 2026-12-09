@@ -1,7 +1,7 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Painel VPS</title>
-<meta name="claude:search" content="Protótipo de painel e editor para uma VPS em aparelhos Android, com dados de exemplo. Permite ligar projetos, dividi-los entre aparelhos, editar código e ver registros. Visual neutro quente com barra de botões embaixo.">
+<meta name="claude:search" content="Painel real da VPS em aparelhos Android. Liga projetos, divide entre aparelhos, edita código, roda terminal e IA, e vê registros. Visual neutro quente com barra de botões embaixo.">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#f3eeea;--card:#fff;--sub:#faf8f6;--ln:#e6e4e0;--tx:#111;--mu:#6f6b66;--on:#fff;--k:#141414;--t:#e4e1dc;color-scheme:light}
@@ -41,15 +41,15 @@ dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,cal
 @media(max-width:480px){nav{left:4px;right:4px;padding:4px}nav a{font-size:8.5px;min-width:0}}
 @media(max-height:620px){#chat{height:200px}}
 </style></head><body><main>
-<section id="geral"><div class="head"><div><h1>Seus servidores</h1><p class="mu" id="resumo"></p></div><span class="mu">Dados de exemplo</span></div><div class="two" id="devs"></div></section>
+<section id="geral"><div class="head"><div><h1>Seus servidores</h1><p class="mu" id="resumo"></p></div><span class="mu" id="modo">Conectando…</span></div><div class="two" id="devs"></div></section>
 <section id="apps"><div class="head"><h1>Projetos</h1><button class="p" id="novo">Adicionar projeto</button></div><div class="box" id="lista"></div></section>
-<section id="editor"><div class="head"><h1>Editor</h1><button id="gh">Conectar GitHub</button></div><div class="box"><select id="arq" class="full" aria-label="Arquivo"><option>server-app.js</option><option>package.json</option></select><textarea id="code" spellcheck="false" aria-label="Código"></textarea><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="msg" class="grow" placeholder="O que você mudou?" aria-label="O que mudou"><button class="p" id="env">Enviar alterações</button></div></div></section>
+<section id="editor"><div class="head"><h1>Editor</h1><button id="gh">Conectar GitHub</button></div><div class="box"><select id="proj" class="full" aria-label="Projeto"></select><select id="arq" class="full" aria-label="Arquivo"><option>server-app.js</option><option>package.json</option></select><textarea id="code" spellcheck="false" aria-label="Código"></textarea><div style="display:flex;gap:8px;flex-wrap:wrap"><input id="msg" class="grow" placeholder="O que você mudou?" aria-label="O que mudou"><button class="p" id="env">Enviar alterações</button></div></div></section>
 <section id="terminal"><div class="head"><h1>Terminal</h1><span class="mu">Digite ajuda</span></div><pre id="out">$ </pre><input id="cmd" class="full" style="margin-top:10px" placeholder="Comando e Enter" aria-label="Comando"></section>
 <section id="ia"><div class="head"><div><h1>Assistente</h1><p class="mu" id="usa"></p></div><button id="nova">Nova conversa</button></div><div class="box"><div id="chat" aria-live="polite"></div><div class="sug"><button>Explique o erro do bot-vendas</button><button>Revise o server-app.js</button></div><div style="display:flex;gap:8px"><input id="perg" class="grow" placeholder="Escreva seu pedido" aria-label="Pedido"><button class="p" id="perguntar">Enviar</button></div></div></section>
 <section id="ajustes"><div class="head"><h1>Ajustes</h1></div>
 <div class="box"><h2>Aparência</h2><div class="row"><span class="grow">Tema</span><div class="seg" id="tema"><button data-v="">Automático</button><button data-v="light">Branco</button><button data-v="dark">Preto</button></div></div><div class="row"><span class="grow">Cor de destaque</span><div id="cores"></div></div><div class="row"><span class="grow">Tamanho da letra</span><div class="seg" id="fonte"><button data-v="0.9">Pequena</button><button data-v="1">Normal</button><button data-v="1.15">Grande</button></div></div></div>
-<div class="box"><h2>Chaves</h2><p class="mu">A IA usa de cima para baixo. Simulação: não cole chave de verdade.</p><div id="keys"></div><div class="row"><select id="kp" aria-label="Serviço"><option>NVIDIA NIM</option><option>Google</option><option>OpenRouter</option></select><input id="kv" type="password" class="grow" placeholder="Cole a chave" aria-label="Chave"><button class="p" id="kadd">Adicionar chave</button></div></div></section>
-<section id="banco"><div class="head"><div><h1>Banco de dados</h1><p class="mu">SQLite guardado no Tablet M10</p></div></div><div class="box" id="db"></div></section>
+<div class="box"><h2>Chaves</h2><p class="mu">A IA usa de cima para baixo. As chaves ficam guardadas no aparelho (data/keys.json).</p><div id="keys"></div><div class="row"><select id="kp" aria-label="Serviço"><option>NVIDIA NIM</option><option>Google</option><option>OpenRouter</option></select><input id="kv" type="password" class="grow" placeholder="Cole a chave" aria-label="Chave"><button class="p" id="kadd">Adicionar chave</button></div></div></section>
+<section id="banco"><div class="head"><div><h1>Banco de dados</h1><p class="mu">Guardado no aparelho (data/vps-data.json)</p></div></div><div class="box" id="db"></div></section>
 <section id="logs"><div class="head"><h1>Registros</h1><button id="erros" aria-pressed="false">Ver só erros</button></div><pre id="log"></pre></section>
 </main>
 <nav id="nav"></nav><div id="toast" role="status"></div>
@@ -58,43 +58,196 @@ dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,cal
 const $=id=>document.getElementById(id);
 const tabs=[['geral','Início','M4 11l8-7 8 7v9H4z'],['apps','Projetos','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],['editor','Editor','M9 7l-5 5 5 5M15 7l5 5-5 5'],['terminal','Terminal','M5 7l5 5-5 5M12 17h7'],['ia','IA','M5 5h14v11H10l-5 4z'],['banco','Banco','M5 6c0-4 14-4 14 0s-14 4-14 0v12c0 4 14 4 14 0V6'],['logs','Registros','M5 6h14M5 12h14M5 18h9'],['ajustes','Ajustes','M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6']];
 $('nav').innerHTML=tabs.map(t=>`<a href="#${t[0]}"><svg viewBox="0 0 24 24"><path d="${t[2]}"/></svg>${t[1]}</a>`).join('');
-const apps=[{n:'studio-backend',m:190,on:true,d:'Tablet M10'},{n:'bot-vendas',m:120,on:true,d:'Tablet M10'},{n:'9router',m:150,on:false,d:'A05'}];
-const devs={'Tablet M10':1800,'A05':3800};
-let tm;function aviso(t){$('toast').textContent=t;clearTimeout(tm);tm=setTimeout(()=>$('toast').textContent='',2200)}
+// Dados de exemplo — só aparecem se o backend estiver offline.
+const EXEMPLO=[{n:'studio-backend',m:190,on:true,d:'Tablet M10'},{n:'bot-vendas',m:120,on:true,d:'Tablet M10'},{n:'9router',m:150,on:false,d:'A05'}];
+let apps=EXEMPLO.map(a=>({...a}));
+let devs={'Tablet M10':1800,'A05':3800};
+let backendOnline=false, lastOfflineToast=0;
+let tm;function aviso(t){$('toast').textContent=t;clearTimeout(tm);tm=setTimeout(()=>$('toast').textContent='',2600)}
+async function api(p,opt){
+  const r=await fetch(p,opt);
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
+function offline(){
+  if(Date.now()-lastOfflineToast>8000){lastOfflineToast=Date.now();aviso('Backend offline — rode node server.js')}
+  const m=$('modo');if(m)m.textContent='Backend offline — rode node server.js';
+}
+async function loadProjects(){
+  try{
+    const st=await api('/api/status');
+    const d=await api('/api/projects');
+    backendOnline=true;
+    apps=d.projects.map(p=>({n:p.name,m:p.memoryMB,on:p.online,d:p.device}));
+    devs={};
+    devs[st.hostname==='android'?'Tablet M10':st.hostname]=st.totalMB||1800;
+    if(apps.some(a=>a.d==='A05')) devs['A05']=3800;
+    const m=$('modo');if(m)m.textContent='Backend real • online • '+st.hostname;
+    draw();
+  }catch(e){backendOnline=false;offline();draw();}
+}
 function draw(){
 $('resumo').textContent=apps.filter(a=>a.on).length+' de '+apps.length+' projetos online';
 $('devs').innerHTML=Object.entries(devs).map(([d,t])=>{const l=apps.filter(a=>a.on&&a.d===d),u=l.reduce((s,a)=>s+a.m,0);return`<div class="box"><h2>${d}</h2><p><span class="big">${t-u}</span> <span class="mu">MB livres para projetos</span></p><div class="mem" title="Memória usada">${l.map(a=>`<i style="width:${a.m/t*100}%" title="${a.n}"></i>`).join('')}</div>${l.map(a=>`<div class="row"><span class="grow">${a.n}</span><span class="mu">${a.m} MB</span></div>`).join('')||'<p class="mu">Nenhum projeto aqui. Escolha este aparelho em Projetos.</p>'}</div>`}).join('');
-$('lista').innerHTML=apps.map((a,i)=>`<div class="row"><div class="grow"><h2>${a.n}</h2><span class="mu">${a.on?'Online':'Parado'}, ${a.m} MB</span></div><select data-i="${i}" aria-label="Aparelho de ${a.n}">${Object.keys(devs).map(d=>`<option${d===a.d?' selected':''}>${d}</option>`).join('')}</select><button class="sw" role="switch" aria-checked="${a.on}" aria-label="Ligar ${a.n}" data-i="${i}"></button></div>`).join('')}
-$('lista').onclick=e=>{const b=e.target.closest('.sw');if(!b)return;const a=apps[b.dataset.i];a.on=!a.on;draw();aviso(a.n+(a.on?' ligado':' parado'))};
-$('lista').onchange=e=>{const a=apps[e.target.dataset.i];a.d=e.target.value;draw();aviso(a.n+' movido para '+a.d)};
+$('lista').innerHTML=apps.map((a,i)=>`<div class="row"><div class="grow"><h2>${a.n}</h2><span class="mu">${a.on?'Online':'Parado'}, ${a.m} MB</span></div><select data-i="${i}" aria-label="Aparelho de ${a.n}">${Object.keys(devs).map(d=>`<option${d===a.d?' selected':''}>${d}</option>`).join('')}</select><button class="sw" role="switch" aria-checked="${a.on}" aria-label="Ligar ${a.n}" data-i="${i}"></button></div>`).join('')||'<p class="mu" style="padding:12px 0">Nenhum projeto ainda. Toque em Adicionar projeto.</p>';
+}
+$('lista').onclick=async e=>{
+  const b=e.target.closest('.sw');if(!b)return;
+  const a=apps[+b.dataset.i];if(!a)return;
+  try{
+    if(a.on){await api('/api/projects/'+encodeURIComponent(a.n)+'/stop',{method:'POST'});aviso(a.n+' parado')}
+    else{await api('/api/projects/'+encodeURIComponent(a.n)+'/start',{method:'POST'});aviso(a.n+' ligado')}
+    loadProjects();
+  }catch(err){offline();aviso(err.message||'Falha ao ligar/parar')}
+};
+$('lista').onchange=async e=>{
+  const a=apps[+e.target.dataset.i];if(!a)return;
+  try{await api('/api/projects/'+encodeURIComponent(a.n)+'/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:e.target.value})});aviso(a.n+' movido para '+e.target.value);loadProjects();}
+  catch(err){offline();aviso(err.message||'Falha ao mover')}
+};
 $('novo').onclick=()=>$('folha').showModal();$('fechar').onclick=()=>$('folha').close();
-$('add').onclick=()=>{const n=$('nome').value.trim().replace(/[<>&"]/g,'');if(!n){$('nome').focus();return}apps.push({n,m:100,on:false,d:'Tablet M10'});$('nome').value=$('repo').value='';$('folha').close();draw();aviso('Projeto adicionado')};
-const files={'server-app.js':"const express = require('express');\nconst app = express();\napp.listen(3000);",'package.json':'{\n  "name": "studio"\n}'};
-let cur='server-app.js',con=false;$('code').value=files[cur];
-$('arq').onchange=()=>{files[cur]=$('code').value;cur=$('arq').value;$('code').value=files[cur]};
-$('gh').onclick=()=>{con=true;$('gh').textContent='GitHub conectado';aviso('Login salvo (simulação)')};
-$('env').onclick=()=>aviso(!con?'Conecte o GitHub primeiro':!$('msg').value.trim()?'Escreva o que mudou':'Alterações enviadas (simulação)');
-const r={ajuda:'comandos: ajuda, pm2 list, limpar'};
-$('cmd').onkeydown=e=>{if(e.key!=='Enter')return;const c=$('cmd').value.trim(),o=$('out');o.textContent=c==='limpar'?'$ ':o.textContent+c+'\n'+(c==='pm2 list'?apps.map(a=>a.n+'  '+(a.on?'online':'parado')).join('\n'):r[c]||'Comando fora da simulação')+'\n$ ';$('cmd').value='';o.scrollTop=1e6};
-$('db').innerHTML=['chave_api','meta_do_mes','estado_bot'].map(k=>`<div class="row"><span class="grow">${k}</span><span class="mu">••••••••</span><button>Mostrar</button></div>`).join('');
-$('db').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.textContent==='Mostrar';b.previousElementSibling.textContent=v?'valor-de-exemplo':'••••••••';b.textContent=v?'Esconder':'Mostrar'};
-const logs=['23:31 studio-backend  ouvindo na porta 3000','23:40 bot-vendas      erro: sem resposta','23:41 bot-vendas      conectado de novo'];
-let so=false;const pl=()=>$('log').textContent=logs.filter(l=>!so||l.includes('erro')).join('\n');
-$('erros').onclick=()=>{so=!so;$('erros').textContent=so?'Ver tudo':'Ver só erros';$('erros').setAttribute('aria-pressed',so);pl()};
-const keys=[];
-function dk(){$('keys').innerHTML=keys.map((k,i)=>`<div class="row"><div class="grow"><h2>${i+1}. ${k.p}</h2><span class="mu">••••${k.f}</span></div>${i?`<button data-s="${i}">Subir</button>`:''}<button data-r="${i}">Remover</button></div>`).join('')||'<p class="mu" style="padding:12px 0">Nenhuma chave ainda. Adicione a primeira abaixo.</p>';$('usa').innerHTML=keys.length?'Usando '+keys[0].p+(keys.length>1?', com '+(keys.length-1)+' reserva(s)':''):'Sem chave. <a href="#ajustes" style="color:inherit">Adicionar em Ajustes</a>'}
-$('kadd').onclick=()=>{const v=$('kv').value.trim();if(!v){$('kv').focus();return}keys.push({p:$('kp').value,f:v.slice(-4).replace(/[<>&"]/g,'')});$('kv').value='';dk();aviso('Chave adicionada')};
-$('keys').onclick=e=>{const b=e.target.closest('button');if(!b)return;const{s,r}=b.dataset;if(s)[keys[s-1],keys[s]]=[keys[s],keys[s-1]];else keys.splice(r,1);dk()};
+$('add').onclick=async ()=>{
+  const n=$('nome').value.trim().replace(/[<>&"]/g,'');if(!n){$('nome').focus();return}
+  const repo=$('repo').value.trim();
+  try{
+    await api('/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,repo})});
+    $('nome').value=$('repo').value='';$('folha').close();aviso('Projeto adicionado');loadProjects();loadEditorProjects();
+  }catch(err){aviso(err.message||'Falha ao adicionar')}
+};
+// --- Editor (arquivos de verdade) ---
+let curProj='', curFile='';
+async function loadEditorProjects(){
+  const sel=$('proj');if(!sel)return;
+  const keep=sel.value;
+  sel.innerHTML=apps.map(a=>`<option>${a.n}</option>`).join('')||'<option value="">(nenhum projeto)</option>';
+  if(keep&&apps.some(a=>a.n===keep)) sel.value=keep;
+  curProj=sel.value||'';
+  loadFileList();
+}
+async function loadFileList(){
+  const sel=$('arq');if(!curProj){sel.innerHTML='';$('code').value='';return}
+  try{
+    const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/files');
+    sel.innerHTML=d.files.map(f=>`<option>${f}</option>`).join('')||'<option value="">(sem arquivos)</option>';
+    curFile=sel.value||'';
+    if(curFile) loadFile();
+  }catch(e){offline()}
+}
+async function loadFile(){
+  if(!curProj||!curFile)return;
+  try{const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/file?path='+encodeURIComponent(curFile));$('code').value=d.content;}
+  catch(e){$('code').value='';aviso(e.message||'Falha ao abrir o arquivo')}
+}
+$('proj').onchange=()=>{curProj=$('proj').value;loadFileList()};
+$('arq').onchange=()=>{curFile=$('arq').value;loadFile()};
+$('gh').onclick=()=>aviso('GitHub: conecte o repositório ao criar o projeto (link do GitHub)');
+$('env').onclick=async ()=>{
+  if(!curProj||!curFile){aviso('Escolha um projeto e um arquivo');return}
+  if(!$('msg').value.trim()){aviso('Escreva o que mudou');return}
+  try{
+    await api('/api/projects/'+encodeURIComponent(curProj)+'/file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:curFile,content:$('code').value,message:$('msg').value.trim()})});
+    $('msg').value='';aviso('Alterações salvas em '+curFile);
+  }catch(e){offline();aviso(e.message||'Falha ao salvar')}
+};
+// --- Terminal (de verdade) ---
+$('cmd').onkeydown=async e=>{
+  if(e.key!=='Enter')return;
+  const c=$('cmd').value.trim(),o=$('out');$('cmd').value='';
+  if(c==='limpar'){o.textContent='$ ';return}
+  if(!backendOnline){o.textContent+='\nBackend offline — rode node server.js\n$ ';o.scrollTop=1e6;return}
+  o.textContent+=c+'\n';o.scrollTop=1e6;
+  try{
+    const d=await api('/api/exec',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});
+    o.textContent+=(d.output||'')+'\n$ ';
+  }catch(err){o.textContent+='Erro: '+(err.message||err)+'\n$ '}
+  o.scrollTop=1e6;
+};
+// --- Banco de dados (de verdade) ---
+const DB_KEYS=['chave_api','meta_do_mes','estado_bot'];
+async function loadDb(){
+  let stored=[];
+  try{const d=await api('/api/db');stored=d.keys.map(k=>k.key);}catch(e){offline()}
+  const all=[...new Set([...DB_KEYS,...stored])];
+  $('db').innerHTML=all.map(k=>`<div class="row"><span class="grow">${k}</span><span class="mu">••••••••</span><input data-k="${k}" placeholder="Novo valor" aria-label="Novo valor para ${k}"><button data-k="${k}">Salvar</button></div>`).join('');
+}
+$('db').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const k=b.dataset.k;
+  const input=document.querySelector('input[data-k="'+k+'"]');
+  const v=input?input.value.trim():'';
+  if(!v){aviso('Digite um valor para '+k);return}
+  try{await api('/api/db',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:k,value:v})});if(input)input.value='';aviso(k+' salvo');}
+  catch(err){offline();aviso(err.message||'Falha ao salvar')}
+};
+// --- Registros (de verdade) ---
+let so=false;
+async function loadLogs(){
+  try{const d=await api('/api/logs?errors_only='+(so?1:0));$('log').textContent=d.logs||'(sem registros ainda)';}
+  catch(e){offline();$('log').textContent='Backend offline — rode node server.js';}
+}
+$('erros').onclick=()=>{so=!so;$('erros').textContent=so?'Ver tudo':'Ver só erros';$('erros').setAttribute('aria-pressed',so);loadLogs()};
+// --- Chaves da IA (de verdade) ---
+let keyOrder=[];try{keyOrder=JSON.parse(localStorage.getItem('keyOrder'))||[]}catch(e){}
+let keyState=[];
+async function loadKeys(){
+  try{
+    const d=await api('/api/keys');
+    keyState=d.keys;
+    const order=[...keyOrder.filter(p=>keyState.some(k=>k.provider===p)),...keyState.map(k=>k.provider).filter(p=>!keyOrder.includes(p))];
+    keyOrder=order;
+    $('keys').innerHTML=keyState.map(k=>{
+      const i=order.indexOf(k.provider);
+      return `<div class="row"><div class="grow"><h2>${i+1}. ${k.provider}</h2><span class="mu">${k.has_key?'•••• guardada':'sem chave'}</span></div>${i?`<button data-s="${k.provider}">Subir</button>`:''}<button data-r="${k.provider}">Remover</button></div>`;
+    }).join('')||'<p class="mu" style="padding:12px 0">Nenhuma chave ainda. Adicione a primeira abaixo.</p>';
+    $('usa').innerHTML=keyState.some(k=>k.has_key)?'Usando '+(order.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key)||{}).provider:'Sem chave. <a href="#ajustes" style="color:inherit">Adicionar em Ajustes</a>';
+  }catch(e){offline()}
+}
+$('kadd').onclick=async ()=>{
+  const v=$('kv').value.trim();if(!v){$('kv').focus();return}
+  try{await api('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:$('kp').value,key:v})});$('kv').value='';aviso('Chave adicionada');loadKeys();}
+  catch(err){offline();aviso(err.message||'Falha ao salvar a chave')}
+};
+$('keys').onclick=async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const p=b.dataset.s||b.dataset.r;
+  if(b.dataset.s){
+    const i=keyOrder.indexOf(p);if(i>0){[keyOrder[i-1],keyOrder[i]]=[keyOrder[i],keyOrder[i-1]];try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(x){}loadKeys();}
+    return;
+  }
+  try{await fetch('/api/keys?provider='+encodeURIComponent(p),{method:'DELETE'});aviso('Chave removida');loadKeys();}
+  catch(err){offline()}
+};
+// --- IA (de verdade) ---
 function bolha(t,eu){const d=document.createElement('div');d.className='msg'+(eu?' eu':'');d.textContent=t;$('chat').append(d);$('chat').scrollTop=1e6}
 function limpa(){$('chat').textContent='';bolha('Olá. O que vamos ajustar no seu projeto?')}
-function envia(q){if(!q)return;if(!keys.length){aviso('Adicione uma chave em Ajustes');return}bolha(q,1);bolha('Resposta de exemplo, por '+keys[0].p+'.');$('perg').value=''}
+async function envia(q){
+  if(!q)return;
+  const prov=(keyOrder.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key)||{}).provider;
+  if(!prov){aviso('Adicione uma chave em Ajustes');return}
+  bolha(q,1);$('perg').value='';
+  bolha('Pensando…');
+  try{
+    const d=await api('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:q,provider:prov})});
+    const last=$('chat').lastChild;if(last)last.remove();
+    if(d.error==='no_key'){aviso('Adicione uma chave em Ajustes');bolha('Sem chave para '+prov+'. Adicione uma em Ajustes.')}
+    else if(d.error){bolha('Erro: '+d.error)}
+    else bolha(d.answer||'Sem resposta.');
+  }catch(e){const last=$('chat').lastChild;if(last)last.remove();offline();bolha('Backend offline — rode node server.js')}
+}
 $('perguntar').onclick=()=>envia($('perg').value.trim());$('perg').onkeydown=e=>{if(e.key==='Enter')$('perguntar').click()};
 $('nova').onclick=limpa;document.querySelector('.sug').onclick=e=>{if(e.target.tagName==='BUTTON')envia(e.target.textContent)};
+// --- Aparência (igual antes, só local) ---
 const cor={Preto:'',Azul:'#2f5d8a',Verde:'#3d6b4f',Vinho:'#8a3346'};let pref={t:'',c:'Preto',f:'1'};try{Object.assign(pref,JSON.parse(localStorage.getItem('pref')))}catch(e){}
 $('cores').innerHTML=Object.keys(cor).map(n=>`<button class="cor" data-v="${n}" aria-label="${n}" style="background:${cor[n]||'#141414'}"></button>`).join('');
 function aplica(){const s=document.documentElement;pref.t?s.dataset.theme=pref.t:delete s.dataset.theme;const c=cor[pref.c];c?(s.style.setProperty('--k',c),s.style.setProperty('--on','#fff')):(s.style.removeProperty('--k'),s.style.removeProperty('--on'));document.querySelector('main').style.zoom=pref.f;for(const[id,v]of[['tema',pref.t],['cores',pref.c],['fonte',pref.f]])$(id).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v))}
 for(const[id,k]of[['tema','t'],['cores','c'],['fonte','f']])$(id).onclick=e=>{const v=e.target.dataset.v;if(v===undefined)return;pref[k]=v;aplica();try{localStorage.setItem('pref',JSON.stringify(pref))}catch(x){}};
-dk();limpa();aplica();
+limpa();aplica();
 function go(){const h=location.hash.slice(1)||'geral';document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===h));document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.hash==='#'+h))}
-onhashchange=go;draw();pl();go();
+onhashchange=go;draw();go();
+loadProjects();loadKeys();loadDb();loadLogs();
+loadEditorProjects();
+setInterval(loadProjects,15000);
+setInterval(loadLogs,15000);
+
 </script></body></html>
