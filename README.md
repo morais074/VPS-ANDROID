@@ -115,6 +115,32 @@ Node com só módulos built-in (`http`, `fs`, `child_process`, `path`, `url`), p
 | `POST /api/stripe/disconnect` | remove a chave guardada |
 | `POST /api/stripe/checkout` | cria uma sessão de Checkout (usa a chave guardada ou `STRIPE_TEST_SECRET`) |
 
+## Segurança (v4-secure)
+
+Backend com proteções de verdade (nível AWS/Supabase), sem nenhuma dependência nova — só módulos built-in do Node (`node:sqlite`, `crypto`, `http`).
+
+- **Banco real (SQLite)** — `data/vps.db` (permissão `600`), schema versionado (`meta.schema_version`), tabelas `users`, `sessions`, `projects`, `files_meta`, `keys_meta`, `db_data`, `audit_log`, `policies`. Na primeira inicialização ele importa os dados que já existiam (projetos de `projects/` + `.vps/projects.json` e chaves de `data/vps-data.json`, com dono = primeiro admin) e **nunca apaga os arquivos antigos**. `keys_meta` guarda só "tem chave?" por provedor — os valores continuam em `data/keys.json` etc. (`600`).
+- **Autenticação real** — primeiro acesso: `POST /api/auth/setup` cria o primeiro admin (só funciona sem nenhum usuário; senha mín. 8 caracteres, com letra + número). `POST /api/auth/login` verifica a senha com `scrypt` + `timingSafeEqual` e devolve um token aleatório de 32 bytes (guardado com hash SHA-256 no banco, expiração 24 h), via `Authorization: Bearer` ou cookie `HttpOnly SameSite=Lax` (`vps_session`). Falha de login devolve sempre `401 "usuário ou senha inválidos"`, sem dizer o que errou. `POST /api/auth/logout` invalida a sessão; `GET /api/auth/me` devolve o usuário da sessão.
+- **Toda a API exige sessão** — sem token, qualquer `/api/*` devolve `401 {error:'auth_required'}` (o painel mostra a tela de login). Exceções: `/api/auth/status`, `/api/auth/setup`, `/api/auth/login`. Papéis: `admin` (tudo) e `user`. `/api/exec` (shell), gerenciamento de usuários/políticas e auditoria são só admin.
+- **RLS de verdade** — tabela `policies` com default-deny; padrão: admin pode tudo em todas as tabelas; user só `SELECT/INSERT/UPDATE` nas próprias linhas (`owner_id = user.id`) em `projects` e `db_data`, e não vê `audit_log`, `policies` nem outros usuários. `GET /api/projects` filtra por dono; abrir/iniciar/parar/editar projeto de outro usuário devolve `403 {error:'acesso negado pela política'}`.
+- **Anti-XSS / anti-injeção / headers** — toda resposta JSON tem CSP (`default-src 'self'`, `script-src 'self'` etc.), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` e `Permissions-Policy` sem câmera/microfone/geolocalização. Os arquivos estáticos do painel usam o mesmo conjunto, exceto que o CSP deles permite `script-src 'unsafe-inline'`, porque o painel usa `<script>` inline e `onclick` — o CSP estrito bloquearia o painel. Corpo máx. 1 MB; limites por campo (nome de projeto 64, prompt de IA 8000, comando 2000); valores só entram no SQL por prepared statements — nunca por concatenação. Path-traversal reforçado (rejeita NUL e `..` após decode). Nenhuma rota GET devolve valor de chave/token e nenhum valor de segredo vai para log.
+- **Rate limiting** — login: 5 falhas por IP em 15 min → `429`; API geral: 120 req/min por IP → `429` com `Retry-After`. Em memória, sem dependência.
+- **Log de auditoria** — toda ação relevante (login/logout/setup, criar/apagar usuário, mudar política, start/stop de projeto, escrita de arquivo, exec, salvar chave, conectar/desconectar GitHub/Stripe, acesso negado) grava em `audit_log` (quem, o quê, quando, alvo, resultado). Visível em `GET /api/audit-log` (admin, últimas 200) e na tela Registros do painel.
+- **Auditor de segurança** — `GET /api/security/audit` (admin) executa 9 verificações **ao vivo** no próprio servidor (401 sem token; RLS com usuário de teste criado e removido na hora; XSS com payload real; injeção com `' OR '1'='1`; headers reais; 6 logins falhos → 429; sessão inválida/expirada → 401; segredos ausentes das respostas; modo 600 dos arquivos) e devolve `{generatedAt, score, summary: {pass, fail, not_verified}, checks: [{id, name, status, evidence}]}`. O score é a fração de checks com `pass` e nunca chega a 100 se algum check ficar `not_verified`. O que não pôde ser verificado é reportado como `not_verified`, nunca inventado.
+- **Compatibilidade** — todas as rotas e formatos de resposta anteriores foram mantidos; `/api/status` ganhou `{auth_required: true, version: 'v4-secure'}`. O painel v3 passa a pedir login (esperado).
+
+| Rota nova | O que faz |
+|---|---|
+| `GET /api/auth/status` | `{setup_required, authenticated, user?}` |
+| `POST /api/auth/setup` | cria o primeiro admin (só sem usuários) |
+| `POST /api/auth/login` | login com scrypt, devolve token + cookie |
+| `POST /api/auth/logout` | invalida a sessão |
+| `GET /api/auth/me` | usuário da sessão ou 401 |
+| `GET/POST /api/users` · `DELETE /api/users/:id` | gerenciar usuários (admin; sem apagar a si mesmo nem o último admin) |
+| `GET/POST /api/security/policies` · `DELETE /api/security/policies/:id` | listar/criar/remover políticas RLS (admin) |
+| `GET /api/audit-log` | últimas 200 entradas de auditoria (admin) |
+| `GET /api/security/audit` | auditor de segurança ao vivo, com score e evidências (admin) |
+
 ## Limite da v2 (um aparelho só)
 
 Mover um projeto para outro aparelho (ex: do Tablet M10 para o A05) por enquanto só **grava a escolha** — o projeto continua rodando neste aparelho. Para executar de verdade num segundo Android, os dois aparelhos precisam estar ligados na mesma rede e com o servidor rodando, e isso ainda não está feito.

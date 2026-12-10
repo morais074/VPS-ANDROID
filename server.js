@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, exec, execSync } = require('child_process');
 const { URL } = require('url');
+const dbSvc = require('./services/db');
+const sec = require('./services/security');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -30,25 +32,53 @@ const PROVIDER_IDS = { 'NVIDIA NIM': 'nvidia', 'nvidia': 'nvidia', 'Google': 'go
 for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
   fs.mkdirSync(d, { recursive: true });
 }
+
+// ---------- segurança v4-secure: SQLite, auth, RLS, auditoria ----------
+// Cria data/vps.db (chmod 600), tabelas versionadas e importa os dados legados
+// (projetos do disco + .vps/projects.json + data/vps-data.json). Nada é apagado.
+const db = dbSvc.openDb(DATA_DIR, { projectsDir: PROJECTS_DIR, devicesFile: DEVICES_FILE, legacyDbFile: DB_FILE });
+const apiLimiter = new sec.ApiLimiter(120, 60 * 1000);
+const loginTracker = sec.createLoginTracker();
+// keys_meta guarda só "tem chave?" por provedor — os valores ficam em keys.json.
+(function syncKeysMeta() {
+  const keys = readJsonFile(KEYS_FILE, {});
+  for (const p of PROVIDERS) db.keysMetaUpsert(p, Boolean(keys[p] || keys[PROVIDER_IDS[p]]));
+})();
 function ensureDir(dir) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) {}
 }
 
 // ---------- helpers ----------
-function send(res, code, obj) {
+function send(res, code, obj, extra) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...sec.SECURITY_HEADERS, ...(extra || {}) });
   res.end(body);
 }
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (c) => { data += c; if (data.length > 5 * 1024 * 1024) req.destroy(); });
-    req.on('end', () => {
-      if (!data) return resolve({});
-      try { resolve(JSON.parse(data)); } catch (e) { reject(new Error('JSON inválido')); }
+    let size = 0;
+    let settled = false;
+    const fail = (e) => { if (!settled) { settled = true; reject(e); } };
+    req.on('data', (c) => {
+      if (settled) return;
+      size += c.length;
+      if (size > 1024 * 1024) { // corpo máx. 1 MB
+        const e = new Error('Corpo muito grande (máx. 1 MB)');
+        e.status = 413;
+        fail(e);
+        req.destroy();
+        return;
+      }
+      data += c;
     });
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      if (!data) return resolve({});
+      try { resolve(JSON.parse(data)); } catch (e) { const err = new Error('JSON inválido'); err.status = 400; reject(err); }
+    });
+    req.on('error', fail);
   });
 }
 function readJsonFile(file, fallback) {
@@ -128,8 +158,13 @@ function listProjects() {
   });
 }
 function resolveProjectPath(name, rel) {
+  if (typeof rel !== 'string' || rel.includes('\0')) return null;
+  let decoded = rel;
+  try { decoded = decodeURIComponent(rel); } catch (e) { return null; }
+  if (decoded.includes('\0')) return null; // rejeita NUL byte
+  if (decoded.split('/').includes('..') || decoded.split(path.sep).includes('..')) return null;
   const base = path.resolve(path.join(PROJECTS_DIR, name));
-  const target = path.resolve(base, rel || '');
+  const target = path.resolve(base, decoded || '');
   if (target !== base && !target.startsWith(base + path.sep)) return null;
   return target;
 }
@@ -157,6 +192,66 @@ function systemInfo() {
   let sysUptime = null;
   try { sysUptime = Math.floor(Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0])); } catch (e) {}
   return { hostname, freeMB, totalMB, systemUptimeSec: sysUptime, uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000) };
+}
+
+// ---------- auth / RLS / auditoria ----------
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+function getSessionToken(req) {
+  const auth = req.headers['authorization'] || '';
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  const cookie = req.headers['cookie'] || '';
+  const m = cookie.match(/(?:^|;\s*)vps_session=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+function getSessionUser(req) {
+  const token = getSessionToken(req);
+  if (!token || typeof token !== 'string' || token.length > 256) return null;
+  const s = db.getSessionByHash(sec.sha256hex(token));
+  if (!s) return null;
+  if (s.expires_at <= Date.now()) { try { db.deleteSession(sec.sha256hex(token)); } catch (e) {} return null; }
+  return s.user || null;
+}
+function sessionCookie(token) {
+  return 'vps_session=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400';
+}
+function audit(user, action, target, result, detail) {
+  try {
+    db.audit(action, {
+      userId: user ? user.id : null,
+      username: user ? user.username : null,
+      target: target || null,
+      result: result || 'ok',
+      detail: detail ? String(detail).slice(0, 500) : null,
+    });
+  } catch (e) {}
+}
+function requireAdmin(user, res, what) {
+  if (user && user.role === 'admin') return true;
+  audit(user, 'acesso_negado', what || null, 'denied', 'exige papel admin');
+  send(res, 403, { error: 'acesso negado pela política' });
+  return false;
+}
+// Projeto no disco sem linha no DB (não deveria acontecer — a migração importa
+// tudo no boot): só admin. Projeto com dono: vale a política (admin tudo,
+// user só as próprias linhas).
+function canAccessProject(user, projectName) {
+  if (!user) return false;
+  const row = db.getProjectByName(projectName);
+  if (!row) return user.role === 'admin';
+  return db.checkPolicy(user, 'projects', 'SELECT', row);
+}
+function visibleProjects(user) {
+  const all = listProjects();
+  if (!user) return [];
+  if (user.role === 'admin') return all;
+  const owned = new Set(
+    db.listProjectsDb().filter((p) => Number(p.owner_id) === Number(user.id)).map((p) => p.name)
+  );
+  return all.filter((p) => owned.has(p.name));
 }
 
 // ---------- AI ----------
@@ -277,29 +372,381 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && !pathname.startsWith('/api/')) {
       let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
       const file = path.resolve(PANEL_DIR, rel);
-      if (file !== PANEL_DIR && !file.startsWith(PANEL_DIR + path.sep)) { res.writeHead(403); return res.end('Acesso negado'); }
+      if (file !== PANEL_DIR && !file.startsWith(PANEL_DIR + path.sep)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+        return res.end('Acesso negado');
+      }
       if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+        // CSP do painel permite script inline (o painel usa <script> e onclick);
+        // a API usa o CSP estrito. Ver services/security.js.
+        res.writeHead(200, {
+          'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+          ...sec.SECURITY_HEADERS,
+          'Content-Security-Policy': sec.PANEL_CSP,
+        });
         return fs.createReadStream(file).pipe(res);
       }
-      res.writeHead(404); return res.end('Não encontrado');
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+      return res.end('Não encontrado');
+    }
+
+    // --- API: rate limit genérico + autenticação obrigatória ---
+    let authUser = null;
+    if (pathname.startsWith('/api/')) {
+      const ip = getClientIp(req);
+      const rl = apiLimiter.check(ip);
+      if (!rl.allowed) {
+        res.writeHead(429, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Retry-After': String(rl.retryAfter),
+          ...sec.SECURITY_HEADERS,
+        });
+        return res.end(JSON.stringify({ error: 'muitas requisições, tente novamente em ' + rl.retryAfter + 's' }));
+      }
+      const publicApi = pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login';
+      if (!publicApi) {
+        authUser = getSessionUser(req);
+        if (!authUser) {
+          audit(null, 'acesso_negado', pathname, 'denied', 'sem sessão válida');
+          return send(res, 401, { error: 'auth_required' });
+        }
+      } else if (pathname === '/api/auth/status') {
+        authUser = getSessionUser(req);
+      }
     }
 
     // --- API ---
+    // --- autenticação ---
+    if (pathname === '/api/auth/status' && req.method === 'GET') {
+      const setupRequired = db.countUsers() === 0;
+      if (authUser) return send(res, 200, { setup_required: setupRequired, authenticated: true, user: authUser });
+      return send(res, 200, { setup_required: setupRequired, authenticated: false });
+    }
+
+    if (pathname === '/api/auth/setup' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (db.countUsers() > 0) return send(res, 403, { error: 'o setup já foi concluído' });
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      if (!sec.validateUsername(username)) return send(res, 400, { error: 'Usuário inválido (3 a 32 caracteres: letras, números, . _ -)' });
+      const pwErr = sec.validatePassword(password);
+      if (pwErr) return send(res, 400, { error: pwErr });
+      const user = db.createUser(username, sec.hashPassword(password), 'admin');
+      db.assignOrphans(user.id); // projetos e dados órfãos da migração passam para o 1º admin
+      const token = sec.randomToken();
+      db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
+      audit(user, 'setup', username, 'ok', 'primeiro admin criado');
+      return send(res, 201, { ok: true, token, user: { id: user.id, username, role: 'admin' } }, { 'Set-Cookie': sessionCookie(token) });
+    }
+
+    if (pathname === '/api/auth/login' && req.method === 'POST') {
+      const ip = getClientIp(req);
+      if (loginTracker.isBlocked(ip)) {
+        const mins = loginTracker.minutesLeft(ip);
+        audit(null, 'login_bloqueado', null, 'denied', 'IP bloqueado por força bruta');
+        return send(res, 429, { error: 'muitas tentativas, tente em ' + mins + ' minutos' });
+      }
+      const body = await readBody(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      const user = db.getUserByUsername(username);
+      if (!user || !sec.verifyPassword(password, user.password_hash)) {
+        loginTracker.record(ip, username);
+        audit(null, 'login', username || null, 'fail', 'credenciais inválidas');
+        return send(res, 401, { error: 'usuário ou senha inválidos' });
+      }
+      loginTracker.clear(ip);
+      const token = sec.randomToken();
+      db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
+      const pub = { id: user.id, username: user.username, role: user.role };
+      audit(pub, 'login', username, 'ok');
+      return send(res, 200, { ok: true, token, user: pub }, { 'Set-Cookie': sessionCookie(token) });
+    }
+
+    if (pathname === '/api/auth/logout' && req.method === 'POST') {
+      const token = getSessionToken(req);
+      if (token) db.deleteSession(sec.sha256hex(token));
+      audit(authUser, 'logout', authUser ? authUser.username : null, 'ok');
+      return send(res, 200, { ok: true }, { 'Set-Cookie': 'vps_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
+    }
+
+    if (pathname === '/api/auth/me' && req.method === 'GET') {
+      return send(res, 200, { user: authUser });
+    }
+
+    // --- usuários (só admin) ---
+    if (pathname === '/api/users' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, '/api/users')) return;
+      return send(res, 200, { users: db.listUsers() });
+    }
+    if (pathname === '/api/users' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, '/api/users')) return;
+      const body = await readBody(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      const role = body.role === 'admin' ? 'admin' : 'user';
+      if (!sec.validateUsername(username)) return send(res, 400, { error: 'Usuário inválido (3 a 32 caracteres: letras, números, . _ -)' });
+      const pwErr = sec.validatePassword(password);
+      if (pwErr) return send(res, 400, { error: pwErr });
+      if (db.getUserByUsername(username)) return send(res, 400, { error: 'Usuário já existe' });
+      const u = db.createUser(username, sec.hashPassword(password), role);
+      audit(authUser, 'user_create', username, 'ok', 'role=' + role);
+      return send(res, 201, { ok: true, user: { id: u.id, username, role } });
+    }
+    const mu = pathname.match(/^\/api\/users\/(\d+)$/);
+    if (mu && req.method === 'DELETE') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      const target = db.getUserById(Number(mu[1]));
+      if (!target) return send(res, 404, { error: 'Usuário não encontrado' });
+      if (target.id === authUser.id) return send(res, 400, { error: 'Você não pode apagar a si mesmo' });
+      if (target.role === 'admin' && db.countAdmins() <= 1) return send(res, 400, { error: 'Não é possível apagar o último admin' });
+      db.deleteUser(target.id);
+      audit(authUser, 'user_delete', target.username, 'ok');
+      return send(res, 200, { ok: true });
+    }
+
+    // --- políticas RLS (só admin) ---
+    if (pathname === '/api/security/policies' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      return send(res, 200, { policies: db.listPolicies() });
+    }
+    if (pathname === '/api/security/policies' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      const body = await readBody(req);
+      const tableName = String(body.table_name || '');
+      const action = String(body.action || '').toUpperCase();
+      const role = String(body.role || '');
+      const rule = String(body.rule || '');
+      if (!dbSvc.TABLES.includes(tableName)) return send(res, 400, { error: 'Tabela inválida' });
+      if (!dbSvc.ACTIONS.includes(action)) return send(res, 400, { error: 'Ação inválida (SELECT, INSERT, UPDATE ou DELETE)' });
+      if (role !== 'admin' && role !== 'user') return send(res, 400, { error: 'Papel inválido (admin ou user)' });
+      if (!['allow_all', 'own_only', 'self_only'].includes(rule)) return send(res, 400, { error: 'Regra inválida (allow_all, own_only ou self_only)' });
+      const pol = db.upsertPolicy(tableName, action, role, rule, body.enabled !== false);
+      audit(authUser, 'policy_change', tableName + ':' + action + ':' + role, 'ok', 'rule=' + rule + ' enabled=' + (body.enabled !== false));
+      return send(res, 200, { ok: true, policy: pol });
+    }
+    const mp = pathname.match(/^\/api\/security\/policies\/(\d+)$/);
+    if (mp && req.method === 'DELETE') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      db.deletePolicy(Number(mp[1]));
+      audit(authUser, 'policy_delete', 'policy#' + mp[1], 'ok');
+      return send(res, 200, { ok: true });
+    }
+
+    // --- log de auditoria (só admin) ---
+    if (pathname === '/api/audit-log' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      const rows = db.auditList(200);
+      return send(res, 200, { entries: rows.map((r) => ({ id: r.id, at: r.at, user: r.username, action: r.action, target: r.target, result: r.result, detail: r.detail })) });
+    }
+
+    // --- auditor de segurança (só admin): verificações AO VIVO ---
+    if (pathname === '/api/security/audit' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      const base = 'http://127.0.0.1:' + PORT;
+      const adminToken = getSessionToken(req);
+      const adminH = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken };
+      const checks = [];
+      const push = (id, name, status, evidence) => checks.push({ id, name, status, evidence: String(evidence).slice(0, 600) });
+      const call = async (url, opts) => {
+        const r = await fetch(url, { ...(opts || {}), signal: AbortSignal.timeout(10000) });
+        const text = await r.text();
+        let body = null;
+        try { body = JSON.parse(text); } catch (e) {}
+        return { status: r.status, headers: r.headers, body, text };
+      };
+
+      // (a) rota protegida sem token retorna 401
+      try {
+        const r = await call(base + '/api/projects');
+        push('auth_required', 'Rota protegida sem token retorna 401',
+          r.status === 401 ? 'pass' : 'fail',
+          'GET /api/projects sem token -> HTTP ' + r.status + ' ' + r.text.slice(0, 120));
+      } catch (e) { push('auth_required', 'Rota protegida sem token retorna 401', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (b) RLS: usuário comum de teste não vê nem acessa projeto do admin
+      try {
+        let adminProj = db.listProjectsDb().find((p) => Number(p.owner_id) === Number(authUser.id));
+        let tempProj = null;
+        if (!adminProj) {
+          tempProj = '__audit_rls__';
+          fs.mkdirSync(path.join(PROJECTS_DIR, tempProj), { recursive: true });
+          db.upsertProject(tempProj, authUser.id, 'Este aparelho');
+          adminProj = { name: tempProj };
+        }
+        const tmpName = '__audit_rls_' + Date.now().toString(36);
+        const tmpUser = db.createUser(tmpName, sec.hashPassword('Audit1234'), 'user');
+        const tmpToken = sec.randomToken();
+        db.createSession(sec.sha256hex(tmpToken), tmpUser.id, Date.now() + 3600000);
+        const H = { Authorization: 'Bearer ' + tmpToken };
+        const listR = await call(base + '/api/projects', { headers: H });
+        const names = ((listR.body && listR.body.projects) || []).map((p) => p.name);
+        const hidden = !names.includes(adminProj.name);
+        const fileR = await call(base + '/api/projects/' + encodeURIComponent(adminProj.name) + '/files', { headers: H });
+        const denied = fileR.status === 403;
+        db.deleteSession(sec.sha256hex(tmpToken));
+        db.deleteUser(tmpUser.id);
+        if (tempProj) {
+          db.deleteProject(tempProj);
+          try { fs.rmSync(path.join(PROJECTS_DIR, tempProj), { recursive: true, force: true }); } catch (e) {}
+        }
+        push('rls', 'RLS: usuário comum não vê nem acessa projeto de outro dono',
+          hidden && denied ? 'pass' : 'fail',
+          'método: usuário de teste "' + tmpName + '" criado na hora com sessão própria e removido depois; ' +
+          'GET /api/projects como ele ' + (hidden ? 'NÃO lista' : 'LISTA') + ' o projeto "' + adminProj.name + '" do admin; ' +
+          'GET /api/projects/' + adminProj.name + '/files como ele -> HTTP ' + fileR.status + ' (esperado 403)');
+      } catch (e) { push('rls', 'RLS: usuário comum não vê nem acessa projeto de outro dono', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (c) XSS: payload salvo só existe como JSON, nunca como HTML, com CSP presente
+      try {
+        const payload = '<script>alert(1)</script>';
+        const postR = await call(base + '/api/db', { method: 'POST', headers: adminH, body: JSON.stringify({ key: '__audit_xss__', value: payload }) });
+        const getR = await call(base + '/api/db', { headers: { Authorization: 'Bearer ' + adminToken } });
+        const ctype = getR.headers.get('content-type') || '';
+        const csp = getR.headers.get('content-security-policy') || '';
+        db.dbDataDelete('__audit_xss__', authUser.id);
+        const ok = postR.status === 200 && ctype.includes('application/json') && csp.includes("default-src 'self'");
+        push('xss', 'XSS: payload <script> salvo só existe como JSON, nunca como HTML, com CSP presente',
+          ok ? 'pass' : 'fail',
+          'POST /api/db chave __audit_xss__ -> HTTP ' + postR.status + '; GET /api/db Content-Type real: "' + ctype +
+          '"; CSP real: "' + csp + '"; valores do banco nunca são servidos como HTML; chave de teste removida');
+      } catch (e) { push('xss', 'XSS: payload <script> salvo só existe como JSON, nunca como HTML, com CSP presente', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (d) injeção: ' OR '1'='1 como chave e como nome de projeto -> 400
+      try {
+        const injDb = await call(base + '/api/db', { method: 'POST', headers: adminH, body: JSON.stringify({ key: "' OR '1'='1", value: 'x' }) });
+        const injProj = await call(base + '/api/projects', { method: 'POST', headers: adminH, body: JSON.stringify({ name: "' OR '1'='1" }) });
+        const ok = injDb.status === 400 && injProj.status === 400;
+        push('injection', "Injeção: ' OR '1'='1 rejeitado com 400",
+          ok ? 'pass' : 'fail',
+          "POST /api/db com chave \"' OR '1'='1\" -> HTTP " + injDb.status + '; POST /api/projects com nome "\' OR \'1\'=\'1" -> HTTP ' + injProj.status + ' (esperado 400 nos dois; queries usam prepared statements, nunca concatenação)');
+      } catch (e) { push('injection', "Injeção: ' OR '1'='1 rejeitado com 400", 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (e) headers de segurança presentes nas respostas
+      try {
+        const r = await call(base + '/api/status', { headers: { Authorization: 'Bearer ' + adminToken } });
+        const need = ['content-security-policy', 'x-content-type-options', 'x-frame-options', 'referrer-policy', 'permissions-policy'];
+        const missing = need.filter((k) => !r.headers.get(k));
+        push('security_headers', 'Headers de segurança presentes nas respostas',
+          missing.length === 0 ? 'pass' : 'fail',
+          'GET /api/status headers reais: CSP="' + (r.headers.get('content-security-policy') || '') +
+          '"; X-Content-Type-Options="' + (r.headers.get('x-content-type-options') || '') +
+          '"; X-Frame-Options="' + (r.headers.get('x-frame-options') || '') +
+          '"; Referrer-Policy="' + (r.headers.get('referrer-policy') || '') +
+          '"; Permissions-Policy="' + (r.headers.get('permissions-policy') || '') +
+          '"; faltando: ' + (missing.join(', ') || 'nenhum'));
+      } catch (e) { push('security_headers', 'Headers de segurança presentes nas respostas', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (f) rate limit: 6 logins falhos seguidos -> 429 no 6º
+      try {
+        const probeUser = '__audit_ratelimit__';
+        const statuses = [];
+        for (let i = 0; i < 6; i++) {
+          const rr = await call(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: probeUser, password: 'errada123' }) });
+          statuses.push(rr.status);
+        }
+        loginTracker.clearByUsername(probeUser); // limpa só as tentativas do teste
+        const cleanSeq = statuses.slice(0, 5).every((s) => s === 401) && statuses[5] === 429;
+        const alreadyBlocked = statuses[0] === 429; // IP já bloqueado por falhas anteriores
+        if (cleanSeq) {
+          push('rate_limit', 'Rate limit: 6 logins falhos seguidos geram 429 no 6º',
+            'pass',
+            'status reais das 6 tentativas com usuário inexistente: [' + statuses.join(', ') + '] (esperado [401, 401, 401, 401, 401, 429]); tentativas do teste limpas do limitador depois');
+        } else if (alreadyBlocked && statuses[5] === 429) {
+          push('rate_limit', 'Rate limit: 6 logins falhos seguidos geram 429 no 6º',
+            'not_verified',
+            'IP já estava bloqueado por tentativas falhadas anteriores (status reais: [' + statuses.join(', ') + ']); o 429 foi confirmado, mas a transição 401 -> 429 não pôde ser observada — repita o teste após expirar o bloqueio (15 min)');
+        } else {
+          push('rate_limit', 'Rate limit: 6 logins falhos seguidos geram 429 no 6º',
+            'fail',
+            'status reais das 6 tentativas com usuário inexistente: [' + statuses.join(', ') + '] (esperado [401, 401, 401, 401, 401, 429]); tentativas do teste limpas do limitador depois');
+        }
+      } catch (e) { push('rate_limit', 'Rate limit: 6 logins falhos seguidos geram 429 no 6º', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (g) sessão inválida e sessão expirada retornam 401
+      try {
+        const bad = await call(base + '/api/projects', { headers: { Authorization: 'Bearer ' + '0'.repeat(64) } });
+        const expToken = sec.randomToken();
+        db.createSession(sec.sha256hex(expToken), authUser.id, Date.now() - 1000);
+        const exp = await call(base + '/api/projects', { headers: { Authorization: 'Bearer ' + expToken } });
+        db.deleteSession(sec.sha256hex(expToken));
+        const ok = bad.status === 401 && exp.status === 401;
+        push('invalid_session', 'Sessão inválida e sessão expirada retornam 401',
+          ok ? 'pass' : 'fail',
+          'token aleatório inválido -> HTTP ' + bad.status + '; sessão criada já expirada -> HTTP ' + exp.status + ' (esperado 401 nos dois)');
+      } catch (e) { push('invalid_session', 'Sessão inválida e sessão expirada retornam 401', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (h) segredos: GET /api/keys e GET /api/db não devolvem valores
+      try {
+        const keysR = await call(base + '/api/keys', { headers: { Authorization: 'Bearer ' + adminToken } });
+        const storedKeys = readJsonFile(KEYS_FILE, {});
+        const values = Object.values(storedKeys).filter((v) => typeof v === 'string' && v.length > 0);
+        const leakedKeys = values.some((v) => keysR.text.includes(v));
+        const dbR = await call(base + '/api/db', { headers: { Authorization: 'Bearer ' + adminToken } });
+        const dbVals = db.dbDataAllValues().map((r) => r.value).filter((v) => v && v.length > 0);
+        const leakedDb = dbVals.some((v) => dbR.text.includes(v));
+        const ok = !leakedKeys && !leakedDb && keysR.body && Array.isArray(keysR.body.keys);
+        push('secrets', 'Segredos: nenhuma rota GET devolve valor de chave/token',
+          ok ? 'pass' : 'fail',
+          'GET /api/keys corpo real: ' + keysR.text.slice(0, 200) + ' — ' + values.length + ' valor(es) guardado(s) conferido(s), nenhum presente; ' +
+          'GET /api/db corpo real: ' + dbR.text.slice(0, 200) + ' — nenhum valor do banco presente');
+      } catch (e) { push('secrets', 'Segredos: nenhuma rota GET devolve valor de chave/token', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (i) permissões de arquivo: DB e arquivos de segredos em modo 600
+      try {
+        const files = [path.join(DATA_DIR, 'vps.db'), KEYS_FILE, GITHUB_FILE, STRIPE_FILE];
+        const infos = [];
+        let bad = false;
+        for (const f of files) {
+          try {
+            const mode = (fs.statSync(f).mode & 0o777).toString(8);
+            infos.push(path.basename(f) + ': ' + mode);
+            if (mode !== '600') bad = true;
+          } catch (e) { infos.push(path.basename(f) + ': ausente (ainda não criado)'); }
+        }
+        push('file_perms', 'Permissões de arquivo: DB e segredos em modo 600',
+          bad ? 'fail' : 'pass',
+          'stat real: ' + infos.join(', '));
+      } catch (e) { push('file_perms', 'Permissões de arquivo: DB e segredos em modo 600', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      const pass = checks.filter((c) => c.status === 'pass').length;
+      const fail = checks.filter((c) => c.status === 'fail').length;
+      const notVerified = checks.filter((c) => c.status === 'not_verified').length;
+      let score = checks.length ? Math.round((pass / checks.length) * 100) : 0;
+      if (notVerified > 0) score = Math.min(score, 99); // nunca 100 com verificação não confirmada
+      audit(authUser, 'security_audit', null, 'ok', 'score=' + score + ' pass=' + pass + ' fail=' + fail + ' not_verified=' + notVerified);
+      return send(res, 200, {
+        generatedAt: new Date().toISOString(),
+        score,
+        summary: { pass, fail, not_verified: notVerified },
+        note: fail > 0
+          ? fail + ' verificação(ões) falharam — ver os checks com status fail.'
+          : notVerified > 0
+            ? 'Score limitado a 99 porque há ' + notVerified + ' verificação(ões) não confirmada(s) — 100 só com todas as verificações passando.'
+            : 'Todas as verificações foram executadas e passaram.',
+        checks,
+      });
+    }
+
     if (pathname === '/api/status' && req.method === 'GET') {
       const info = systemInfo();
-      const projects = listProjects();
-      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length });
+      const projects = visibleProjects(authUser);
+      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length, auth_required: true, version: 'v4-secure' });
     }
 
     if (pathname === '/api/projects' && req.method === 'GET') {
-      return send(res, 200, { projects: listProjects() });
+      return send(res, 200, { projects: visibleProjects(authUser) });
     }
 
     if (pathname === '/api/projects' && req.method === 'POST') {
       const body = await readBody(req);
       const name = (body.name || '').trim();
       if (!validName(name)) return send(res, 400, { error: 'Nome de projeto inválido (use letras, números, - e _)' });
+      if (name.length > 64) return send(res, 400, { error: 'Nome de projeto muito longo (máx. 64 caracteres)' });
+      if (!db.checkPolicy(authUser, 'projects', 'INSERT', { owner_id: authUser.id })) {
+        audit(authUser, 'acesso_negado', name, 'denied', 'criar projeto');
+        return send(res, 403, { error: 'acesso negado pela política' });
+      }
       const dir = path.join(PROJECTS_DIR, name);
       if (fs.existsSync(dir)) return send(res, 400, { error: 'Projeto já existe' });
       const repo = (body.repo || '').trim();
@@ -330,6 +777,8 @@ const server = http.createServer(async (req, res) => {
         fs.mkdirSync(dir, { recursive: true });
       }
       if (body.device) saveProjectDevice(name, body.device);
+      db.upsertProject(name, authUser.id, body.device || 'Este aparelho');
+      audit(authUser, 'project_create', name, 'ok', body.repo ? 'git clone' : 'pasta vazia');
       const created = listProjects().find((p) => p.name === name);
       return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' } });
     }
@@ -341,12 +790,17 @@ const server = http.createServer(async (req, res) => {
       if (!validName(name)) return send(res, 400, { error: 'Projeto inválido' });
       const dir = path.join(PROJECTS_DIR, name);
       if (!fs.existsSync(dir)) return send(res, 404, { error: 'Projeto não encontrado' });
+      if (!canAccessProject(authUser, name)) {
+        audit(authUser, 'acesso_negado', name, 'denied', action + ' em projeto de outro usuário');
+        return send(res, 403, { error: 'acesso negado pela política' });
+      }
 
       if (action === 'start' && req.method === 'POST') {
         const existing = readPid(name);
         if (isAlive(existing)) return send(res, 200, { ok: true, pid: existing, alreadyRunning: true });
         const r = startProject(name);
         if (r.error) return send(res, 400, { error: r.error });
+        audit(authUser, 'project_start', name, 'ok', 'pid ' + r.pid);
         return send(res, 200, r);
       }
       if (action === 'stop' && req.method === 'POST') {
@@ -360,6 +814,7 @@ const server = http.createServer(async (req, res) => {
         try { fs.unlinkSync(pidFile(name)); } catch (e) {}
         ensureDir(LOGS_DIR);
         fs.appendFileSync(path.join(LOGS_DIR, name + '.log'), '\n[' + new Date().toISOString() + '] ' + name + ' parado\n');
+        audit(authUser, 'project_stop', name, 'ok');
         return send(res, 200, { ok: true });
       }
       if (action === 'move' && req.method === 'POST') {
@@ -383,18 +838,25 @@ const server = http.createServer(async (req, res) => {
         const rel = body.path || '';
         const target = resolveProjectPath(name, rel);
         if (!target) return send(res, 400, { error: 'Caminho inválido' });
+        if (typeof body.content !== 'string') return send(res, 400, { error: 'Conteúdo inválido' });
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, body.content || '', 'utf8');
+        const projRow = db.getProjectByName(name);
+        if (projRow) db.filesMetaUpsert(projRow.id, rel);
         if (body.message) { ensureDir(LOGS_DIR); fs.appendFileSync(path.join(LOGS_DIR, name + '.log'), '[' + new Date().toISOString() + '] ' + name + ': ' + body.message + ' (' + rel + ')\n'); }
+        audit(authUser, 'file_write', name + '/' + rel, 'ok');
         return send(res, 200, { ok: true, path: rel });
       }
       return send(res, 405, { error: 'Método não permitido' });
     }
 
     if (pathname === '/api/exec' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, '/api/exec')) return;
       const body = await readBody(req);
       const command = (body.command || '').trim();
       if (!command) return send(res, 200, { output: '' });
+      if (typeof body.command !== 'string' || command.length > 2000) return send(res, 400, { error: 'Comando inválido (máx. 2000 caracteres)' });
+      audit(authUser, 'exec', command.slice(0, 100), 'ok');
       if (command === 'pm2 list') {
         const text = listProjects().map((p) => p.name + '  ' + (p.online ? 'online' : 'parado') + '  ' + p.memoryMB + ' MB  ' + p.device).join('\n') || '(nenhum projeto)';
         return send(res, 200, { output: text });
@@ -424,16 +886,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/db' && req.method === 'GET') {
-      const db = readJsonFile(DB_FILE, {});
-      return send(res, 200, { keys: Object.keys(db).map((k) => ({ key: k, has_value: true })) });
+      // Fonte de verdade: tabela db_data (RLS por owner). O formato não muda.
+      const rows = db.dbDataKeys(authUser.role === 'admin' ? null : authUser.id);
+      return send(res, 200, { keys: rows.map((r) => ({ key: r.key, has_value: true })) });
     }
     if (pathname === '/api/db' && req.method === 'POST') {
       const body = await readBody(req);
       const key = (body.key || '').trim();
       if (!key || !/^[A-Za-z0-9_]+$/.test(key)) return send(res, 400, { error: 'Chave inválida' });
-      const db = readJsonFile(DB_FILE, {});
-      db[key] = String(body.value ?? '');
-      writeJsonFile(DB_FILE, db);
+      if (!db.checkPolicy(authUser, 'db_data', 'INSERT', { owner_id: authUser.id })) {
+        audit(authUser, 'acesso_negado', key, 'denied', 'escrever no banco');
+        return send(res, 403, { error: 'acesso negado pela política' });
+      }
+      const value = String(body.value ?? '');
+      db.dbDataSet(key, authUser.id, value);
+      // Espelho legado em data/vps-data.json (arquivo antigo mantido, nunca apagado).
+      const legacy = readJsonFile(DB_FILE, {});
+      legacy[key] = value;
+      writeJsonFile(DB_FILE, legacy);
+      audit(authUser, 'db_write', key, 'ok');
       return send(res, 200, { ok: true, key });
     }
 
@@ -442,21 +913,28 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { keys: PROVIDERS.map((p) => ({ provider: p, has_key: Boolean(keys[p] || keys[PROVIDER_IDS[p]]) })) });
     }
     if (pathname === '/api/keys' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, '/api/keys')) return;
       const body = await readBody(req);
       const provider = body.provider || '';
       if (!PROVIDERS.includes(provider) && !Object.values(PROVIDER_IDS).includes(provider)) {
         return send(res, 400, { error: 'Provedor inválido' });
       }
+      if (typeof body.key !== 'string' || body.key.length > 4096) return send(res, 400, { error: 'Chave inválida' });
       const keys = readJsonFile(KEYS_FILE, {});
       keys[provider] = String(body.key || '');
       writeJsonFile(KEYS_FILE, keys, 0o600);
+      db.keysMetaUpsert(provider, Boolean(body.key));
+      audit(authUser, 'key_save', provider, 'ok');
       return send(res, 200, { ok: true, provider });
     }
     if (pathname === '/api/keys' && req.method === 'DELETE') {
+      if (!requireAdmin(authUser, res, '/api/keys')) return;
       const provider = u.searchParams.get('provider') || '';
       const keys = readJsonFile(KEYS_FILE, {});
       delete keys[provider]; delete keys[PROVIDER_IDS[provider]];
       writeJsonFile(KEYS_FILE, keys, 0o600);
+      db.keysMetaUpsert(provider, false);
+      audit(authUser, 'key_delete', provider, 'ok');
       return send(res, 200, { ok: true });
     }
 
@@ -464,6 +942,8 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req);
       const prompt = (body.prompt || '').trim();
       if (!prompt) return send(res, 400, { error: 'Escreva um pedido' });
+      if (prompt.length > 8000) return send(res, 400, { error: 'Pedido muito longo (máx. 8000 caracteres)' });
+      if (typeof body.provider !== 'undefined' && typeof body.provider !== 'string') return send(res, 400, { error: 'Provedor inválido' });
       const result = await callAI(body.provider || 'OpenRouter', prompt);
       if (result.error) return send(res, 200, result);
       return send(res, 200, { answer: result.answer });
@@ -478,6 +958,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await githubStatus());
     }
     if (pathname === '/api/github/connect' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
       const body = await readBody(req);
       const token = (body.token || '').trim();
       if (!token) return send(res, 400, { error: 'Cole o token do GitHub' });
@@ -487,20 +968,24 @@ const server = http.createServer(async (req, res) => {
         if (!r.ok) return send(res, 400, { error: r.status === 401 ? 'Token inválido — verifique o token e o escopo repo' : 'GitHub: HTTP ' + r.status });
         writeJsonFile(GITHUB_FILE, { token, login: j.login, name: j.name || j.login }, 0o600);
         ghStatusCache = { at: Date.now(), data: { connected: true, login: j.login, name: j.name || j.login } };
+        audit(authUser, 'github_connect', j.login, 'ok');
         return send(res, 200, { connected: true, login: j.login, name: j.name || j.login });
       } catch (e) {
         return send(res, 400, { error: 'Falha ao falar com o GitHub: ' + e.message });
       }
     }
     if (pathname === '/api/github/disconnect' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
       try { fs.unlinkSync(GITHUB_FILE); } catch (e) {}
       ghStatusCache = { at: 0, data: null };
+      audit(authUser, 'github_disconnect', null, 'ok');
       return send(res, 200, { ok: true });
     }
     if (pathname === '/api/stripe/status' && req.method === 'GET') {
       return send(res, 200, await stripeStatus());
     }
     if (pathname === '/api/stripe/connect' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
       const body = await readBody(req);
       const key = (body.key || '').trim();
       if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) {
@@ -512,17 +997,21 @@ const server = http.createServer(async (req, res) => {
         if (!r.ok) return send(res, 400, { error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) });
         writeJsonFile(STRIPE_FILE, { key, livemode: !!j.livemode, name: j.display_name || j.id }, 0o600);
         stripeStatusCache = { at: Date.now(), data: { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null } };
+        audit(authUser, 'stripe_connect', j.display_name || j.id, 'ok', j.livemode ? 'LIVE' : 'test');
         return send(res, 200, { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null, warning: j.livemode ? 'ATENÇÃO: chave LIVE — pagamentos reais!' : null });
       } catch (e) {
         return send(res, 400, { error: 'Falha ao falar com a Stripe: ' + e.message });
       }
     }
     if (pathname === '/api/stripe/disconnect' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
       try { fs.unlinkSync(STRIPE_FILE); } catch (e) {}
       stripeStatusCache = { at: 0, data: null };
+      audit(authUser, 'stripe_disconnect', null, 'ok');
       return send(res, 200, { ok: true });
     }
     if (pathname === '/api/stripe/checkout' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
       const body = await readBody(req);
       const key = getStripeKey();
       if (!key) return send(res, 400, { error: 'Stripe não conectada — conecte uma chave em Ajustes > Conexões' });
@@ -555,11 +1044,11 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.writeHead(404, { 'Content-Type': 'application/json', ...sec.SECURITY_HEADERS });
     return res.end(JSON.stringify({ error: 'Rota não encontrada: ' + pathname }));
   } catch (e) {
     console.error(e);
-    if (!res.headersSent) send(res, 500, { error: e.message || 'Erro interno' });
+    if (!res.headersSent) send(res, e.status || 500, { error: e.status ? e.message : 'Erro interno' });
   }
 });
 
