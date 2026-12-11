@@ -14,6 +14,7 @@ const workspaceSvc = require('./services/workspace');
 const gitopsSvc = require('./services/gitops');
 const dbviewerSvc = require('./services/dbviewer');
 const updateSvc = require('./services/update');
+const portabilitySvc = require('./services/portability');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -403,6 +404,7 @@ const extraRoutes = [
   gitopsSvc.createRoutes(routeCtx),
   dbviewerSvc.createRoutes(routeCtx),
   updateSvc.createRoutes(routeCtx),
+  portabilitySvc.createRoutes(routeCtx),
 ];
 
 // ---------- servidor ----------

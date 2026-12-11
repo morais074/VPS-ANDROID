@@ -1579,6 +1579,98 @@ LOADERS.backups=async()=>{
     act.appendChild(acts);tr.appendChild(act);return tr;
   }),true));
   box.appendChild(c);
+  /* ----- Portabilidade: mudar de provedor sem perder nada ----- */
+  let pd=null;
+  try{pd=await api('/api/portability')}catch(e){pd=null}
+  if(currentScreen!=='backups')return;
+  const pc=card('Mudar de provedor (exportar / importar)','Um pacote único com TODOS os dados: banco, projetos, uploads e configurações. Baixe aqui, suba na VPS nova (outro aparelho, AWS, qualquer Linux) e importe — sem perder nada. Segredos só entram criptografados com senha.');
+  if(!pd){
+    pc.appendChild(el('p','mu','Portabilidade indisponível neste backend — atualize o servidor.'));
+  }else{
+    const mkInput=(type,placeholder,label)=>{const i=document.createElement('input');i.type=type;i.placeholder=placeholder;i.setAttribute('aria-label',label);i.className='grow';return i};
+    const row1=el('div','toolbar');
+    const secretChk=document.createElement('input');secretChk.type='checkbox';secretChk.id='portSecrets';
+    const secretLbl=el('label','mu','Incluir segredos criptografados');secretLbl.htmlFor='portSecrets';
+    const passI=mkInput('password','Senha do pacote (mín. 8 caracteres)','Senha do pacote');
+    passI.style.display='none';
+    secretChk.addEventListener('change',()=>{passI.style.display=secretChk.checked?'':'none'});
+    row1.appendChild(secretChk);row1.appendChild(secretLbl);row1.appendChild(passI);
+    row1.appendChild(btn('Exportar tudo e baixar','btn-p',async()=>{
+      aviso('Gerando pacote com todos os dados…');
+      try{
+        const d=await postJson('/api/portability/export',{includeSecrets:secretChk.checked,passphrase:passI.value});
+        aviso('Pacote pronto: '+d.counts.files+' arquivos. Baixando…');
+        await apiDownload(d.download,d.name);
+        LOADERS.backups();
+      }catch(e){aviso(errText(e))}
+    }));
+    pc.appendChild(row1);
+    const exps=pd.exports||[];
+    if(exps.length){
+      pc.appendChild(tableWrap(['Pacote exportado','Tamanho','Criado em','Ações'],exps.map(b=>{
+        const tr=document.createElement('tr');
+        tr.appendChild(td(b.name,'mono'));
+        tr.appendChild(td(fmtMB(b.sizeMB),'num'));
+        tr.appendChild(td(fmtDate(b.createdAt)));
+        const act=document.createElement('td');const acts=el('div','toolbar');acts.style.margin='0';
+        acts.appendChild(btn('Baixar','btn-sm',async()=>{
+          try{await apiDownload('/api/portability/exports/'+encodeURIComponent(b.name)+'/download',b.name)}
+          catch(e){aviso(errText(e))}
+        }));
+        acts.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
+          if(!await confirmDlg('Excluir pacote','Excluir “'+b.name+'” para sempre?','Excluir'))return;
+          try{await api('/api/portability/exports/'+encodeURIComponent(b.name),{method:'DELETE'});aviso('Pacote excluído.');LOADERS.backups()}
+          catch(e){aviso(errText(e))}
+        }));
+        act.appendChild(acts);tr.appendChild(act);return tr;
+      }),true));
+    }
+    const row2=el('div','toolbar');
+    const fileI=document.createElement('input');fileI.type='file';fileI.accept='.gz,.tgz';fileI.setAttribute('aria-label','Arquivo do pacote para importar');
+    const impPass=mkInput('password','Senha do pacote (se tiver segredos)','Senha do pacote para importar');
+    row2.appendChild(fileI);row2.appendChild(impPass);
+    row2.appendChild(btn('Importar pacote','btn-danger',async()=>{
+      const f=fileI.files&&fileI.files[0];
+      if(!f){aviso('Escolha o arquivo do pacote primeiro.');return}
+      if(!await confirmDlg('Importar pacote','Importar substitui os dados atuais pelos do pacote. Um backup automático do estado atual é criado antes, e pacote corrompido é recusado sem mexer em nada.','Importar'))return;
+      aviso('Enviando e verificando o pacote…');
+      try{
+        const headers={'x-confirm-import':'true'};
+        if(impPass.value)headers['x-vps-passphrase']=impPass.value;
+        const d=await api('/api/portability/import',{method:'POST',headers:headers,body:f});
+        aviso(d.note||'Importação concluída.');
+      }catch(e){aviso(errText(e))}
+    }));
+    pc.appendChild(row2);
+    /* Backup automático agendado */
+    const ab=pd.autoBackup||{};
+    const ac=el('div');
+    ac.appendChild(el('h3',null,'Backup automático'));
+    ac.appendChild(el('p','mu','Gera o pacote sozinho na pasta abaixo (aponte para uma pasta sincronizada, ex.: Drive/Nextcloud, para ter cópia fora do aparelho). Nunca inclui segredos. Último: '+(ab.lastRunAt?fmtDate(ab.lastRunAt):'nunca')+(ab.lastError?' · último erro: '+ab.lastError:'')));
+    const row3=el('div','toolbar');
+    const enChk=document.createElement('input');enChk.type='checkbox';enChk.checked=ab.enabled!==false;enChk.id='autoBackupEnabled';
+    const enLbl=el('label','mu','Ligado');enLbl.htmlFor='autoBackupEnabled';
+    const hoursI=mkInput('number','Horas','Intervalo em horas');hoursI.value=ab.intervalHours||24;hoursI.min='1';hoursI.style.maxWidth='90px';
+    const keepI=mkInput('number','Manter','Quantos manter');keepI.value=ab.keep||7;keepI.min='1';keepI.style.maxWidth='90px';
+    const dirI=mkInput('text','Pasta (ex.: data/backups/auto)','Pasta do backup automático');dirI.value=ab.dir||'data/backups/auto';
+    row3.appendChild(enChk);row3.appendChild(enLbl);
+    row3.appendChild(el('span','mu','a cada'));row3.appendChild(hoursI);row3.appendChild(el('span','mu','horas, manter'));
+    row3.appendChild(keepI);row3.appendChild(dirI);
+    row3.appendChild(btn('Salvar','',async()=>{
+      try{
+        await postJson('/api/portability/auto-backup/config',{enabled:enChk.checked,intervalHours:Number(hoursI.value),keep:Number(keepI.value),dir:dirI.value});
+        aviso('Backup automático salvo.');LOADERS.backups();
+      }catch(e){aviso(errText(e))}
+    }));
+    row3.appendChild(btn('Rodar agora','',async()=>{
+      aviso('Criando backup automático…');
+      try{const d=await postJson('/api/portability/auto-backup/run',{});aviso('Backup automático criado: '+d.file);LOADERS.backups()}
+      catch(e){aviso(errText(e))}
+    }));
+    ac.appendChild(row3);
+    pc.appendChild(ac);
+  }
+  box.appendChild(pc);
 };
 
 /* ---------- SSH ---------- */

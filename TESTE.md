@@ -104,3 +104,11 @@ anterior. Você não precisa fazer nada nas atualizações.
    e chave no privado.
 6. Daí em diante: `vps start` liga a VPS **e o bot junto**; `vps stop`
    desliga os dois. Logs do bot: `projects/morais-store-bot/logs/`.
+
+
+## Parte 6 — Mudar de provedor (portabilidade)
+
+1. No painel: **Sistema → Backups → Mudar de provedor → Exportar tudo e baixar**. Você tem que ver o download de um arquivo `morais-vps-export-....tar.gz`.
+2. No Termux: `vps verify ~/Downloads/morais-vps-export-*.tar.gz` (ajuste o caminho). Tem que dizer **"Pacote ÍNTEGRO: todos os checksums conferem"** com a contagem de arquivos/projetos/usuários.
+3. Teste de verdade (emulador ou aparelho reserva): instale a VPS lá, crie o administrador, importe o pacote pelo painel (**Importar pacote**) ou com `vps import <arquivo> --yes`. A VPS reinicia sozinha; entre com seu usuário de sempre e confira projetos e dados — tem que estar tudo lá.
+4. Backup automático: em **Sistema → Backups**, confira "Backup automático" ligado e toque em **Rodar agora**. Tem que criar um `auto-....tar.gz` na pasta indicada.

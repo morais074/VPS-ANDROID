@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # VPS-ANDROID - controle da VPS
-# Uso: vps start | stop | status | restart   (ou bash vps.sh ...)
+# Uso: vps start | stop | status | restart | export | import | verify | backup-auto | backup-config
 set -e
 CMD="${1:-status}"
 # O instalador grava aqui a pasta da VPS no atalho $PREFIX/bin/vps.
@@ -95,5 +95,22 @@ case "$CMD" in
   stop) stop ;;
   restart) stop; sleep 1; start ;;
   status) status ;;
-  *) echo "Uso: vps start | stop | status | restart" ;;
+  export|verify|backup-auto|backup-config)
+    check_node || exit 1
+    shift
+    node scripts/portability.js "$CMD" "$@"
+    ;;
+  import)
+    # Importar troca data/projects/.vps: para a VPS, importa, liga de novo.
+    check_node || exit 1
+    shift
+    stop
+    if node scripts/portability.js import "$@"; then
+      start
+    else
+      echo "Importação não concluída. A VPS ficou parada; ligue com: vps start"
+      exit 1
+    fi
+    ;;
+  *) echo "Uso: vps start | stop | status | restart | export | import <pacote> --yes | verify <pacote> | backup-auto | backup-config" ;;
 esac

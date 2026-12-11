@@ -66,6 +66,7 @@ Coloque cada projeto em `projects/<nome-do-projeto>/`. Pode ser bot, site, API, 
 - **Pacotes** — pacotes instalados do Termux (`pkg`) e instalar/remover pelo painel. Só admin.
 - **Agendamentos** — tarefas com expressão cron executadas pelo próprio servidor (funciona sem crontab), com log de cada execução. Só admin.
 - **Backups** — criar, baixar, restaurar e excluir backup `.tar.gz` de `data/` + `projects/` + `.vps/`. Restaurar cria um snapshot antes. Só admin.
+- **Portabilidade (mudar de provedor)** — na tela Backups: **Exportar tudo** gera UM pacote com todos os dados (banco com snapshot consistente, projetos, uploads, configurações; manifesto com SHA-256 de cada arquivo) para baixar; **Importar pacote** na VPS nova verifica tudo, faz backup automático do estado atual e troca sem perder nada. Segredos só entram criptografados com senha. Backup automático agendado (padrão: diário, mantém 7) em pasta configurável/sincronizável. CLI: `vps export|verify|import|backup-auto|backup-config`. Guia completo (AWS, Linux, Supabase): [MIGRACAO.md](MIGRACAO.md).
 - **SSH** — estado do `sshd`, chaves autorizadas (adicionar/remover) e ligar/desligar. Só admin.
 - **Banco** — visualizador das tabelas do SQLite do painel (somente leitura, respeita o RLS e mascara senhas/tokens) + os valores chave-valor.
 - **Atualizações** — o servidor confere no boot (e em Ajustes > Verificar atualizações) se o repositório tem versão nova; se tiver, o painel pergunta "Há uma atualização disponível, deseja atualizar?" e, no sim, faz `git pull` e reinicia sozinho.
@@ -139,6 +140,9 @@ Node com só módulos built-in (`http`, `fs`, `child_process`, `path`, `url`), p
 | `GET /api/ssh` · `POST/DELETE /api/ssh/keys` · `POST /api/ssh/start` · `stop` | SSH: estado, chaves, ligar/desligar |
 | `GET /api/db/tables` · `GET /api/db/tables/:nome` | visualizador SQLite somente leitura (RLS + segredos mascarados) |
 | `GET /api/update/check` · `GET /api/update/status` · `POST /api/update/apply` | atualização da própria VPS via git + reinício automático |
+| `GET /api/portability` · `POST /api/portability/export` · `GET .../exports/:nome/download` · `DELETE .../exports/:nome` | exportar pacote portátil com todos os dados (admin) |
+| `POST /api/portability/import` | importar pacote (upload em streaming, verificação por checksum, backup prévio, reinício) |
+| `POST /api/portability/auto-backup/config` · `POST .../auto-backup/run` | backup automático agendado com rotação |
 
 ## Segurança (v4-secure)
 
