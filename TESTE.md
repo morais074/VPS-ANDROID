@@ -75,3 +75,32 @@ Segue na ordem. Em cada passo está o que você tem que ver. Se algo der diferen
 - **Painel não abre**: no Termux, `vps status`. Se estiver parado, `vps start`. Se der erro, `tail logs/server.log` e me manda print.
 - **Esqueci a senha**: `vps stop`, depois `rm data/vps.db` (dentro da pasta VPS-ANDROID), `vps start` — o painel pede criar o administrador de novo. Projetos e arquivos ficam.
 - **SSH não liga**: `ssh-keygen -A` e depois `sshd`. Se persistir, me manda print.
+
+## Parte 5 — Bot da loja (MORAIS STORE) na VPS, com auto-update
+
+O bot do Discord mora na VPS e **se atualiza sozinho**: quando o Morais
+modifica o bot e sobe pro GitHub, em até 3 minutos a VPS baixa a versão
+nova e reinicia o bot. Se a versão nova quebrar, ele volta sozinho pra
+anterior. Você não precisa fazer nada nas atualizações.
+
+1. No painel: **Ajustes > Conexões** → conecte o **GitHub** (token).
+2. **Projetos > Novo projeto**: nome `morais-store-bot`, link
+   `https://github.com/morais074/morais-store-bot`.
+   - ✅ Você vê: o projeto aparece na lista (clonou o repo privado).
+3. No Termux:
+   ```
+   cd ~/VPS-ANDROID/projects/morais-store-bot
+   bash install-vps.sh
+   python3 configurar.py
+   ```
+   Cole o token do bot do Discord, a chave Stripe de teste (`sk_test_...`)
+   e um token do GitHub quando pedir. Os valores ficam escondidos e
+   gravados só no aparelho (`.env`, permissão 600). **Nunca mande no chat.**
+4. No painel: **Projetos > morais-store-bot > Ligar**.
+   - ✅ Você vê no Discord: a loja se reorganiza sozinha (vitrines,
+     categorias, cargos, avaliações, download, suporte) e o bot online.
+5. Teste a compra: vitrine → **Comprar agora** → ticket abre → país →
+   plano → Pix → QR Code na página da Stripe (teste) → cargo **Cliente**
+   e chave no privado.
+6. Daí em diante: `vps start` liga a VPS **e o bot junto**; `vps stop`
+   desliga os dois. Logs do bot: `projects/morais-store-bot/logs/`.

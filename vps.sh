@@ -45,6 +45,23 @@ start() {
   fi
   echo "VPS online. Ela só desliga com: vps stop"
   echo "Painel: http://localhost:8080"
+  start_autostart_projects
+}
+
+# Projetos com marcador .autostart (ex: bot da loja) sobem junto com a VPS
+# e ficam de pe com o wake-lock. O supervisor deles cuida de auto-update.
+start_autostart_projects() {
+  for proj in projects/*/; do
+    [ -f "$proj/.autostart" ] && [ -f "$proj/start.sh" ] || continue
+    name="$(basename "$proj")"
+    if pgrep -f "$name/supervisor.py" >/dev/null 2>&1 || pgrep -f "projects/$name/start.sh" >/dev/null 2>&1; then
+      echo "Projeto $name ja esta rodando."
+    else
+      mkdir -p "$proj/logs"
+      (cd "$proj" && nohup bash start.sh >> logs/supervisor.log 2>&1 &)
+      echo "Projeto $name ligado (autostart)."
+    fi
+  done
 }
 
 stop() {
@@ -52,6 +69,13 @@ stop() {
   termux-wake-unlock 2>/dev/null || true
   pkill -f "node server.js" 2>/dev/null || true
   pkill -f "serve-panel" 2>/dev/null || true
+  # Projetos autostart (bot da loja) desligam junto.
+  for proj in projects/*/; do
+    [ -f "$proj/.autostart" ] || continue
+    name="$(basename "$proj")"
+    pkill -f "$name/supervisor.py" 2>/dev/null || true
+    pkill -f "projects/$name/bot.py" 2>/dev/null || true
+  done
   echo "VPS desligada."
 }
 
