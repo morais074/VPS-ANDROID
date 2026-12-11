@@ -2,7 +2,9 @@
 
 VPS completa no Android, via Termux. Baixa o repositório, roda o instalador e pronto: o aparelho vira uma VPS profissional, que só desliga quando você quiser.
 
-Painel web em `panel/index.html` servido pelo backend real `server.js` (Node, só módulos built-in, sem npm install): Início, Projetos, Editor, Terminal, IA, Banco, Registros e Ajustes — todos funcionam de verdade. Se o backend estiver desligado, o painel mostra "Backend offline — rode node server.js" (sem dados falsos).
+Painel web em `panel/index.html` servido pelo backend real `server.js` (Node, só módulos built-in, sem npm install): Início, Projetos, Editor (IDE), Terminal, Arquivos, Monitor, Portas, Pacotes, Agendamentos, Backups, SSH, Banco, Registros, IA, Segurança e Ajustes — todos funcionam de verdade. Se o backend estiver desligado, o painel mostra "Backend offline — rode node server.js" (sem dados falsos).
+
+**Requisito: Node.js ≥ 22.5** (o banco usa o módulo built-in `node:sqlite`). Confira com `node -e "require('node:sqlite')"`; se der erro, atualize com `pkg upgrade nodejs` no Termux.
 
 ## Aparelhos de exemplo no painel
 
@@ -56,7 +58,16 @@ Coloque cada projeto em `projects/<nome-do-projeto>/`. Pode ser bot, site, API, 
 
 - **Início** — projetos online, memória livre e uso por aparelho (dados reais de `/api/status` e `/api/projects`).
 - **Projetos** — lista os projetos de `projects/`. O interruptor liga/para de verdade (roda `start.sh`, `npm start`, `node server-app.js` ou `python main.py`, com log em `logs/<projeto>.log`). O menu de aparelho grava a escolha em `.vps/projects.json`. "Adicionar projeto" cria a pasta e, se colar um link do GitHub, faz `git clone`.
-- **Editor** — escolhe o projeto, lista os arquivos de verdade, abre, edita e salva (`POST /api/projects/:nome/file`). Projeto vazio já oferece `server-app.js` e `package.json` para criar. O botão "Conectar GitHub" mostra o status real: conectado, mostra o login; desconectado, leva para Ajustes > Conexões.
+- **Editor (IDE)** — árvore de arquivos, abas, destaque de sintaxe, minimapa, terminal integrado, painel Git (status/add/commit/push/pull/log) e faixa de IA, tudo sobre os arquivos reais do projeto.
+- **Arquivos** — navegar, enviar (upload), baixar, criar pasta, renomear e excluir arquivos do projeto.
+- **Monitor** — CPU, memória, rede e disco reais de `/proc`, com gráficos e lista de processos (encerrar processo com confirmação). Só admin.
+- **Portas** — portas em escuta reais, com o processo dono. Só admin.
+- **Pacotes** — pacotes instalados do Termux (`pkg`) e instalar/remover pelo painel. Só admin.
+- **Agendamentos** — tarefas com expressão cron executadas pelo próprio servidor (funciona sem crontab), com log de cada execução. Só admin.
+- **Backups** — criar, baixar, restaurar e excluir backup `.tar.gz` de `data/` + `projects/` + `.vps/`. Restaurar cria um snapshot antes. Só admin.
+- **SSH** — estado do `sshd`, chaves autorizadas (adicionar/remover) e ligar/desligar. Só admin.
+- **Banco** — visualizador das tabelas do SQLite do painel (somente leitura, respeita o RLS e mascara senhas/tokens) + os valores chave-valor.
+- **Atualizações** — o servidor confere no boot (e em Ajustes > Verificar atualizações) se o repositório tem versão nova; se tiver, o painel pergunta "Há uma atualização disponível, deseja atualizar?" e, no sim, faz `git pull` e reinicia sozinho.
 - **Terminal** — roda comandos de verdade no servidor (`POST /api/exec`, 10 s de limite). `pm2 list` mostra os projetos, `ajuda` mostra os comandos, `limpar` limpa a tela.
 - **IA** — pergunta de verdade para a IA do provedor escolhido (OpenRouter, Google Gemini ou NVIDIA NIM), usando a chave guardada em Ajustes. Sem chave, avisa para adicionar uma.
 - **Banco** — guarda valores em `data/vps-data.json` (chave_api, meta_do_mes, estado_bot e outras). Os valores nunca aparecem na tela, só "••••••••".

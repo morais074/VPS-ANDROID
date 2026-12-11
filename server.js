@@ -9,6 +9,11 @@ const { spawn, exec, execSync } = require('child_process');
 const { URL } = require('url');
 const dbSvc = require('./services/db');
 const sec = require('./services/security');
+const systemSvc = require('./services/system');
+const workspaceSvc = require('./services/workspace');
+const gitopsSvc = require('./services/gitops');
+const dbviewerSvc = require('./services/dbviewer');
+const updateSvc = require('./services/update');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -63,8 +68,8 @@ function readBody(req) {
     req.on('data', (c) => {
       if (settled) return;
       size += c.length;
-      if (size > 1024 * 1024) { // corpo máx. 1 MB
-        const e = new Error('Corpo muito grande (máx. 1 MB)');
+      if (size > 3 * 1024 * 1024) { // corpo máx. 3 MB (editor salva arquivos de até 2 MB)
+        const e = new Error('Corpo muito grande (máx. 3 MB)');
         e.status = 413;
         fail(e);
         req.destroy();
@@ -359,6 +364,46 @@ function startProject(name) {
   fs.appendFileSync(logPath, '\n[' + new Date().toISOString() + '] ' + name + ' iniciado (pid ' + child.pid + ', ' + cmd + ' ' + args.join(' ') + ')\n');
   return { ok: true, pid: child.pid, command: cmd + ' ' + args.join(' ') };
 }
+
+// ---------- módulos v5: sistema, workspace, git, banco, atualização ----------
+// Todos recebem o mesmo ctx e só rodam depois da autenticação (dispatch abaixo).
+// Rotas de sistema/update são admin-only dentro dos módulos; rotas de projeto
+// passam por canAccessProject (RLS) + resolveProjectPath (anti-traversal).
+function requestRestart() {
+  try {
+    const restart = () => {
+      try {
+        ensureDir(LOGS_DIR);
+        const logFd = fs.openSync(path.join(LOGS_DIR, 'server.log'), 'a');
+        const child = spawn(process.execPath, [__filename], {
+          cwd: ROOT, detached: true, env: { ...process.env },
+          stdio: ['ignore', logFd, logFd],
+        });
+        child.unref();
+        fs.closeSync(logFd);
+      } catch (e) { console.error('Falha ao reiniciar:', e); }
+      process.exit(0);
+    };
+    let done = false;
+    const once = () => { if (!done) { done = true; restart(); } };
+    try { server.close(once); } catch (e) { once(); }
+    setTimeout(once, 2000).unref(); // conexões abertas não travam o restart
+    return true;
+  } catch (e) { return false; }
+}
+const routeCtx = {
+  send, readBody, requireAdmin, audit,
+  ROOT, PROJECTS_DIR, DATA_DIR, LOGS_DIR,
+  db, sec, listProjects, canAccessProject, resolveProjectPath, validName,
+  getGithubToken, requestRestart,
+};
+const extraRoutes = [
+  systemSvc.createRoutes(routeCtx),
+  workspaceSvc.createRoutes(routeCtx),
+  gitopsSvc.createRoutes(routeCtx),
+  dbviewerSvc.createRoutes(routeCtx),
+  updateSvc.createRoutes(routeCtx),
+];
 
 // ---------- servidor ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
@@ -731,7 +776,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/status' && req.method === 'GET') {
       const info = systemInfo();
       const projects = visibleProjects(authUser);
-      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length, auth_required: true, version: 'v4-secure' });
+      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length, auth_required: true, version: 'v5-ide' });
     }
 
     if (pathname === '/api/projects' && req.method === 'GET') {
@@ -1044,6 +1089,11 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    // --- módulos v5 (sistema/workspace/git/banco/update), já autenticado ---
+    for (const handler of extraRoutes) {
+      if (await handler(req, res, u, authUser)) return;
+    }
+
     res.writeHead(404, { 'Content-Type': 'application/json', ...sec.SECURITY_HEADERS });
     return res.end(JSON.stringify({ error: 'Rota não encontrada: ' + pathname }));
   } catch (e) {
@@ -1054,4 +1104,9 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log('VPS server online em http://localhost:' + PORT);
+  // Sistema de atualização: confere no boot (sem bloquear) e a cada 6h.
+  // O painel lê o cache em /api/update/status e mostra o banner se houver update.
+  const check = () => { Promise.resolve(updateSvc.checkUpdate(routeCtx)).catch(() => {}); };
+  setTimeout(check, 3000).unref();
+  setInterval(check, 6 * 60 * 60 * 1000).unref();
 });

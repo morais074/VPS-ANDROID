@@ -1,21 +1,16 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Painel VPS — VPS Android</title>
-<meta name="description" content="Painel da VPS em aparelhos Android. Liga projetos, divide entre aparelhos, edita código, roda terminal e IA, e vê registros.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<meta name="description" content="Painel da VPS em aparelhos Android: projetos, editor, terminal, arquivos, monitor e segurança.">
 <style>
-/* MORAIS Design System — tokens reais (fabrica-de-videos/src/design/tokens.css) */
+/* MORAIS Design System — tokens (mesmos do painel v4). Sem fontes/CDN: funciona offline no Termux. */
 :root{
-  --md-bg-primary:#f5f3ef; --md-bg-secondary:#faf8f5; --md-bg-tertiary:#faf8f5;
-  --md-bg-hover:#ece8e2; --md-bg-overlay:rgba(23,21,18,.40);
+  --md-bg-primary:#f5f3ef; --md-bg-secondary:#faf8f5; --md-bg-hover:#ece8e2; --md-bg-overlay:rgba(23,21,18,.40);
   --md-border-primary:#e8e6e1; --md-border-secondary:#d8d3cb; --md-divider:#f0ede8;
   --md-text-primary:#171512; --md-text-secondary:#55504a; --md-text-muted:#8a847c;
-  --md-sidebar-bg:#f5f3ef; --md-sidebar-foreground:#171512; --md-sidebar-border:#e8e6e1;
-  --md-header-bg:#ffffff; --md-card-bg:#ffffff; --md-input-bg:#ffffff;
+  --md-sidebar-bg:#f5f3ef; --md-sidebar-border:#e8e6e1;
+  --md-card-bg:#ffffff; --md-input-bg:#ffffff;
   --md-accent-base:#171512; --md-accent-hover:#2a2a2a; --md-accent-fg:#ffffff;
-  --md-accent-light:#f5f3ef; --md-accent-text:#171512; --md-accent-border:#e8e6e1;
   --md-success-bg:#eef7f0; --md-success-text:#1d7a43; --md-success-border:#bfe3cc;
   --md-warning-bg:#fdf3e3; --md-warning-text:#8a5a06; --md-warning-border:#f2d6a2;
   --md-danger-bg:#fdeeee; --md-danger-text:#b3261e; --md-danger-border:#f7c2c9;
@@ -26,50 +21,44 @@
   --md-shadow-lg:0 10px 28px rgba(15,23,42,.10);
   --md-ease:cubic-bezier(.22,1,.36,1);
   --k:var(--md-accent-base); --on:var(--md-accent-fg);
-  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  --code-bg:#141414; --code-fg:#f5f5f4; --code-border:#262626;
   color-scheme:light;
 }
 :root[data-theme=dark]{
-  --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-tertiary:#1b1b1b;
-  --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
+  --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
   --md-border-primary:#272727; --md-border-secondary:#383838; --md-divider:#202020;
   --md-text-primary:#f5f5f4; --md-text-secondary:#aba7a1; --md-text-muted:#86827c;
-  --md-sidebar-bg:#141414; --md-sidebar-foreground:#f5f5f4; --md-sidebar-border:#272727;
-  --md-header-bg:#141414; --md-card-bg:#161616; --md-input-bg:#121212;
+  --md-sidebar-bg:#141414; --md-sidebar-border:#272727;
+  --md-card-bg:#161616; --md-input-bg:#121212;
   --md-accent-base:#ffffff; --md-accent-hover:#e6e4e0; --md-accent-fg:#111111;
-  --md-accent-light:#222222; --md-accent-text:#f5f5f4; --md-accent-border:#3a3a3a;
   --md-success-bg:rgba(34,197,94,.14); --md-success-text:#4ade80; --md-success-border:rgba(34,197,94,.30);
   --md-warning-bg:rgba(245,158,11,.14); --md-warning-text:#fbbf24; --md-warning-border:rgba(245,158,11,.30);
   --md-danger-bg:rgba(229,36,59,.15); --md-danger-text:#ff6b7a; --md-danger-border:rgba(229,36,59,.35);
   --md-info-bg:rgba(59,130,246,.14); --md-info-text:#60a5fa; --md-info-border:rgba(59,130,246,.30);
-  --md-shadow-sm:0 2px 6px rgba(0,0,0,.30),0 0 0 1px rgba(255,255,255,.03);
-  --md-shadow-md:0 8px 20px rgba(0,0,0,.38),0 0 0 1px rgba(255,255,255,.04);
-  --md-shadow-lg:0 14px 36px rgba(0,0,0,.48);
+  --md-shadow-sm:0 2px 6px rgba(0,0,0,.30); --md-shadow-md:0 8px 20px rgba(0,0,0,.38); --md-shadow-lg:0 14px 36px rgba(0,0,0,.48);
   color-scheme:dark;
 }
 @media(prefers-color-scheme:dark){
   :root:not([data-theme=light]){
-    --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-tertiary:#1b1b1b;
-    --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
+    --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
     --md-border-primary:#272727; --md-border-secondary:#383838; --md-divider:#202020;
     --md-text-primary:#f5f5f4; --md-text-secondary:#aba7a1; --md-text-muted:#86827c;
-    --md-sidebar-bg:#141414; --md-sidebar-foreground:#f5f5f4; --md-sidebar-border:#272727;
-    --md-header-bg:#141414; --md-card-bg:#161616; --md-input-bg:#121212;
+    --md-sidebar-bg:#141414; --md-sidebar-border:#272727;
+    --md-card-bg:#161616; --md-input-bg:#121212;
     --md-accent-base:#ffffff; --md-accent-hover:#e6e4e0; --md-accent-fg:#111111;
-    --md-accent-light:#222222; --md-accent-text:#f5f5f4; --md-accent-border:#3a3a3a;
     --md-success-bg:rgba(34,197,94,.14); --md-success-text:#4ade80; --md-success-border:rgba(34,197,94,.30);
     --md-warning-bg:rgba(245,158,11,.14); --md-warning-text:#fbbf24; --md-warning-border:rgba(245,158,11,.30);
     --md-danger-bg:rgba(229,36,59,.15); --md-danger-text:#ff6b7a; --md-danger-border:rgba(229,36,59,.35);
     --md-info-bg:rgba(59,130,246,.14); --md-info-text:#60a5fa; --md-info-border:rgba(59,130,246,.30);
-    --md-shadow-sm:0 2px 6px rgba(0,0,0,.30),0 0 0 1px rgba(255,255,255,.03);
-    --md-shadow-md:0 8px 20px rgba(0,0,0,.38),0 0 0 1px rgba(255,255,255,.04);
-    --md-shadow-lg:0 14px 36px rgba(0,0,0,.48);
+    --md-shadow-sm:0 2px 6px rgba(0,0,0,.30); --md-shadow-md:0 8px 20px rgba(0,0,0,.38); --md-shadow-lg:0 14px 36px rgba(0,0,0,.48);
     color-scheme:dark;
   }
 }
 *{box-sizing:border-box;margin:0;padding:0}
-html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
-body{background:var(--md-bg-primary);color:var(--md-text-primary);font:13.5px/1.5 Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;min-height:100vh;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
+html{-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+body{background:var(--md-bg-primary);color:var(--md-text-primary);font:13.5px/1.5 var(--sans);min-height:100vh;overflow-x:hidden;-webkit-tap-highlight-color:transparent}
 button,input,select,textarea{font-family:inherit;font-size:inherit;color:var(--md-text-primary)}
 h1,h2,h3{letter-spacing:-.02em}
 a{color:inherit}
@@ -79,81 +68,80 @@ a{color:inherit}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--md-border-secondary);border-radius:999px}
 svg{display:block}
-.ic{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-.ic-sm{width:16px;height:16px}
+.ic{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .mu{color:var(--md-text-muted)}
 .mono{font-family:var(--mono);font-size:12px}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.small{font-size:12px}
 
-/* ---------- Layout: sidebar + folha branca ---------- */
+/* ---------- Layout ---------- */
 #app{display:flex;min-height:100vh}
 #sidebar{position:fixed;inset:0 auto 0 0;width:248px;z-index:30;display:flex;flex-direction:column;background:var(--md-sidebar-bg);border-right:1px solid var(--md-sidebar-border);transition:width 240ms var(--md-ease);overflow:hidden}
 body.sb-collapsed #sidebar{width:68px}
 #sidebar .brand{display:flex;align-items:center;gap:10px;padding:18px 16px 12px;flex:none;white-space:nowrap}
-#sidebar .brand .mark{width:34px;height:34px;flex:none;border-radius:10px;background:var(--md-accent-base);color:var(--md-accent-fg);display:flex;align-items:center;justify-content:center}
-#sidebar .brand .mark svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#sidebar .brand .name{font-weight:700;font-size:15px;letter-spacing:-.02em;line-height:1.2}
-#sidebar .brand .sub{font-size:11px;color:var(--md-text-muted);line-height:1.2}
-#collapseBtn{margin:2px 12px 8px;flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--md-border-primary);border-radius:10px;background:var(--md-card-bg);color:var(--md-text-secondary);font-size:12.5px;font-weight:500;cursor:pointer;transition:background 160ms var(--md-ease);white-space:nowrap}
+.brand .mark{width:34px;height:34px;flex:none;border-radius:10px;background:var(--md-accent-base);color:var(--md-accent-fg);display:flex;align-items:center;justify-content:center}
+.brand .mark svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.brand .name{font-weight:700;font-size:15px;letter-spacing:-.02em;line-height:1.2}
+.brand .sub{font-size:11px;color:var(--md-text-muted);line-height:1.2}
+#collapseBtn{margin:2px 12px 8px;flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--md-border-primary);border-radius:10px;background:var(--md-card-bg);color:var(--md-text-secondary);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
 #collapseBtn:hover{background:var(--md-bg-hover)}
 #collapseBtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform 240ms var(--md-ease)}
 body.sb-collapsed #collapseBtn svg{transform:rotate(180deg)}
-body.sb-collapsed #sidebar .brand .name,body.sb-collapsed #sidebar .brand .sub,body.sb-collapsed #collapseBtn span,body.sb-collapsed .nav-label,body.sb-collapsed .nav-group,body.sb-collapsed .sb-foot .who,body.sb-collapsed .sb-foot .status-text{display:none}
+body.sb-collapsed .brand .name,body.sb-collapsed .brand .sub,body.sb-collapsed #collapseBtn span,body.sb-collapsed .nav-label,body.sb-collapsed .nav-group,body.sb-collapsed .sb-foot .who,body.sb-collapsed .sb-foot .status-text{display:none}
 #sidenav{flex:1;overflow-y:auto;overflow-x:hidden;padding:4px 10px 12px}
-.nav-group{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);padding:16px 10px 6px;white-space:nowrap}
-.nav-item{display:flex;align-items:center;gap:11px;width:100%;height:38px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--md-text-secondary);font-size:13.5px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background 160ms var(--md-ease),color 160ms var(--md-ease)}
+.nav-group{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--md-text-muted);padding:16px 10px 6px;white-space:nowrap}
+.nav-item{display:flex;align-items:center;gap:11px;width:100%;height:36px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--md-text-secondary);font-size:13.5px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background 160ms var(--md-ease),color 160ms var(--md-ease)}
 .nav-item:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
 .nav-item.on{background:var(--md-accent-base);color:var(--md-accent-fg)}
-.nav-item .badge{margin-left:auto;font-size:11px;font-weight:600;background:var(--md-danger-bg);color:var(--md-danger-text);border:1px solid var(--md-danger-border);border-radius:999px;padding:1px 7px}
 .sb-foot{flex:none;border-top:1px solid var(--md-sidebar-border);padding:12px}
 .sb-foot .status{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--md-text-secondary);padding:2px 4px 8px;white-space:nowrap}
 .sb-foot .who{display:flex;align-items:center;gap:8px;padding:2px 4px}
-.sb-foot .who .avatar{width:30px;height:30px;flex:none;border-radius:50%;background:var(--md-accent-base);color:var(--md-accent-fg);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
-.sb-foot .who .uname{font-size:13px;font-weight:600;line-height:1.2;overflow:hidden;text-overflow:ellipsis}
-.sb-foot .who .urole{font-size:11px;color:var(--md-text-muted);line-height:1.2}
+.sb-foot .avatar{width:30px;height:30px;flex:none;border-radius:50%;background:var(--md-accent-base);color:var(--md-accent-fg);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.sb-foot .uname{font-size:13px;font-weight:600;line-height:1.2;overflow:hidden;text-overflow:ellipsis}
+.sb-foot .urole{font-size:11px;color:var(--md-text-muted);line-height:1.2}
 .sb-foot .who button{margin-left:auto}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#b5b0aa;flex:none}
 .dot.on{background:#1d7a43;box-shadow:0 0 0 3px rgba(29,122,67,.18)}
 .dot.warn{background:#8a5a06;box-shadow:0 0 0 3px rgba(138,90,6,.18)}
-
 #main{flex:1;min-width:0;margin-left:248px;transition:margin-left 240ms var(--md-ease)}
 body.sb-collapsed #main{margin-left:68px}
-.page{max-width:960px;margin:0 auto;padding:28px 24px 48px}
+.page{max-width:1180px;margin:0 auto;padding:28px 24px 48px}
 .page-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:20px}
 .kicker{font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);margin-bottom:6px}
-.page-head h1{font-size:32px;font-weight:600;line-height:1.15}
-.page-head .sub{color:var(--md-text-secondary);margin-top:4px;max-width:560px}
+.page-head h1{font-size:30px;font-weight:600;line-height:1.15}
+.page-head .sub{color:var(--md-text-secondary);margin-top:4px;max-width:640px}
+.head-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
 /* ---------- Componentes ---------- */
-.card{background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:16px;box-shadow:var(--md-shadow-sm);padding:20px;margin-bottom:16px}
+.card{background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:16px;box-shadow:var(--md-shadow-sm);padding:20px;margin-bottom:16px;min-width:0}
 .card h2{font-size:15px;font-weight:600}
 .card h3{font-size:14px;font-weight:600}
 .card .card-sub{color:var(--md-text-secondary);font-size:12.5px;margin-top:2px}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
-.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
-.grid2>.card,.grid3>.card{margin-bottom:0}
-.big{font-size:32px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px;margin-bottom:16px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px;margin-bottom:16px}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:16px;margin-bottom:16px}
+.grid2>.card,.grid3>.card,.grid4>.card{margin-bottom:0}
+.big{font-size:30px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
 .stat-label{font-size:12.5px;color:var(--md-text-secondary);margin-top:2px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;border:1px solid var(--md-border-primary);background:var(--md-card-bg);font-weight:600;font-size:13.5px;cursor:pointer;white-space:nowrap;transition:background 160ms var(--md-ease),border-color 160ms var(--md-ease),box-shadow 160ms var(--md-ease),transform 120ms var(--md-ease)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;border:1px solid var(--md-border-primary);background:var(--md-card-bg);font-weight:600;font-size:13.5px;cursor:pointer;white-space:nowrap;transition:background 160ms var(--md-ease),transform 120ms var(--md-ease)}
 .btn:hover{background:var(--md-bg-hover)}
 .btn:active:not(:disabled){transform:scale(.97)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn-p{background:var(--k);border-color:var(--k);color:var(--on)}
 .btn-p:hover{background:var(--md-accent-hover)}
 .btn-danger{background:var(--md-danger-bg);border-color:var(--md-danger-border);color:var(--md-danger-text)}
-.btn-danger:hover{background:#fbe3e6}
-.btn-sm{height:34px;padding:0 12px;font-size:13px}
-.btn-icon{width:38px;padding:0}
-.btn-icon.btn-sm{width:34px}
-input,select,textarea{background:var(--md-input-bg);border:1px solid var(--md-border-primary);border-radius:10px;padding:0 12px;height:40px}
+.btn-sm{height:32px;padding:0 11px;font-size:12.5px}
+.btn-icon{width:38px;padding:0;flex:none}
+.btn-icon.btn-sm{width:32px}
+input,select,textarea{background:var(--md-input-bg);border:1px solid var(--md-border-primary);border-radius:10px;padding:0 12px;height:40px;max-width:100%}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--md-accent-base);outline-offset:1px;border-color:var(--md-accent-base)}
-textarea{height:240px;padding:12px;line-height:1.7;font-family:var(--mono);font-size:12.5px;resize:vertical}
+textarea{height:auto;padding:12px;line-height:1.6}
 .full{width:100%}
-.grow{flex:1;min-width:130px}
+.grow{flex:1;min-width:120px}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--md-divider);flex-wrap:wrap}
 .row:first-child{border-top:0;padding-top:0}
 .row:last-child{padding-bottom:0}
-.row:hover{background:var(--md-bg-secondary);border-radius:10px}
 .pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 10px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid transparent;white-space:nowrap}
 .pill-ok{background:var(--md-success-bg);color:var(--md-success-text);border-color:var(--md-success-border)}
 .pill-warn{background:var(--md-warning-bg);color:var(--md-warning-text);border-color:var(--md-warning-border)}
@@ -167,55 +155,91 @@ textarea{height:240px;padding:12px;line-height:1.7;font-family:var(--mono);font-
 .sw::before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform 200ms var(--md-ease)}
 .sw[aria-checked=true]{background:var(--k)}
 .sw[aria-checked=true]::before{transform:translateX(20px)}
-.mem{display:flex;gap:2px;height:10px;background:var(--md-bg-hover);border-radius:999px;overflow:hidden;margin:12px 0 8px}
-.mem i{display:block;background:var(--k);transition:width 240ms var(--md-ease)}
-.mem i:nth-child(2n){opacity:.6}
-.mem i:nth-child(3n){opacity:.35}
-pre{background:#141414;color:#f5f5f4;border-radius:16px;padding:16px;overflow:auto;height:280px;white-space:pre-wrap;font:12.5px/1.7 var(--mono);border:1px solid #262626}
+.bar{height:10px;background:var(--md-bg-hover);border-radius:999px;overflow:hidden;margin:12px 0 8px}
+.bar i{display:block;height:100%;background:var(--k);transition:width 240ms var(--md-ease)}
+pre.term{background:var(--code-bg);color:var(--code-fg);border-radius:16px;padding:16px;overflow:auto;height:320px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.7 var(--mono);border:1px solid var(--code-border)}
 table.tbl{width:100%;border-collapse:collapse;font-size:13px}
-table.tbl th{text-align:left;font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);padding:8px 10px;border-bottom:1px solid var(--md-border-primary);white-space:nowrap}
-table.tbl td{padding:10px;border-bottom:1px solid var(--md-divider);vertical-align:top}
+table.tbl th{text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);padding:8px 10px;border-bottom:1px solid var(--md-border-primary);white-space:nowrap}
+table.tbl td{padding:9px 10px;border-bottom:1px solid var(--md-divider);vertical-align:top;word-break:break-word}
 table.tbl tr:last-child td{border-bottom:0}
-.tbl-wrap{overflow-x:auto;margin:0 -4px;padding:0 4px}
-.tbl-wrap table{min-width:560px}
-.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.kv .cell{background:var(--md-bg-secondary);border:1px solid var(--md-border-primary);border-radius:14px;padding:14px}
-.kv .cell .v{font-size:20px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
-.kv .cell .l{font-size:12px;color:var(--md-text-secondary);margin-top:2px}
+.tbl-wrap{overflow-x:auto;max-width:100%}
+.tbl-wrap table{min-width:540px}
+.tbl-wrap.narrow table{min-width:420px}
 .notice{border-radius:14px;padding:14px 16px;font-size:13px;border:1px solid;margin-bottom:16px}
 .notice-warn{background:var(--md-warning-bg);color:var(--md-warning-text);border-color:var(--md-warning-border)}
 .notice-err{background:var(--md-danger-bg);color:var(--md-danger-text);border-color:var(--md-danger-border)}
 .notice-info{background:var(--md-info-bg);color:var(--md-info-text);border-color:var(--md-info-border)}
 .notice-ok{background:var(--md-success-bg);color:var(--md-success-text);border-color:var(--md-success-border)}
+.state{padding:28px 16px;text-align:center;color:var(--md-text-secondary)}
+.state .t{font-weight:600;color:var(--md-text-primary);margin-bottom:4px}
+.state .btn{margin-top:12px}
+.spinner{width:22px;height:22px;margin:0 auto 10px;border-radius:50%;border:3px solid var(--md-border-primary);border-top-color:var(--md-accent-base);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 #offlineBar{display:none}
 #offlineBar.show{display:block}
+#updateBar{display:none;align-items:center;gap:12px;flex-wrap:wrap}
+#updateBar.show{display:flex}
 section{display:none}
 section.on{display:block;animation:fadeSlide 220ms var(--md-ease) both}
-section.on .card{animation:cardIn 280ms var(--md-ease) both}
-section.on .card:nth-child(2){animation-delay:.04s}
-section.on .card:nth-child(3){animation-delay:.08s}
 @keyframes fadeSlide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes cardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes popIn{from{opacity:0;transform:scale(.96) translateY(6px)}to{opacity:1;transform:none}}
+canvas.chart{width:100%;height:110px;display:block}
+.crumb{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:13px}
+.crumb button{border:0;background:none;cursor:pointer;font-weight:600;padding:4px 6px;border-radius:8px;color:var(--md-text-secondary)}
+.crumb button:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
+.file-row{display:flex;align-items:center;gap:10px;padding:10px 8px;border-top:1px solid var(--md-divider);flex-wrap:wrap}
+.file-row:first-child{border-top:0}
+.file-row .fname{font-weight:600;cursor:pointer;background:none;border:0;text-align:left;padding:0;word-break:break-all}
+.file-row .fname:hover{text-decoration:underline}
 
 /* ---------- Chat IA ---------- */
-#chat{height:300px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0}
-.msg{align-self:flex-start;max-width:85%;padding:10px 14px;border-radius:16px 16px 16px 6px;background:var(--md-bg-primary);white-space:pre-wrap;word-break:break-word}
+#chat{height:320px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0}
+.msg{align-self:flex-start;max-width:88%;padding:10px 14px;border-radius:16px 16px 16px 6px;background:var(--md-bg-primary);white-space:pre-wrap;word-break:break-word}
 .msg.eu{align-self:flex-end;background:var(--k);color:var(--on);border-radius:16px 16px 6px 16px}
 .msg.sys{align-self:stretch;max-width:100%;background:var(--md-info-bg);color:var(--md-info-text);border:1px solid var(--md-info-border);border-radius:14px}
 .sug{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-.sug .btn{height:34px}
 
-/* ---------- Bottom tab bar (mobile) ---------- */
-#tabbar{display:none}
+/* ---------- Editor IDE ---------- */
+.ide{border:1px solid var(--md-border-primary);border-radius:16px;background:var(--md-card-bg);box-shadow:var(--md-shadow-sm);overflow:hidden;margin-bottom:16px}
+.ide-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;border-bottom:1px solid var(--md-divider)}
+.ide-bar select{height:36px}
+.ide-body{display:flex;min-width:0}
+.ide-tree{width:238px;flex:none;border-right:1px solid var(--md-divider);overflow:auto;height:520px;padding:8px 4px;background:var(--md-bg-secondary)}
+.tree-item{display:flex;align-items:center;gap:6px;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--md-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-item:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
+.tree-item.on{background:var(--md-accent-base);color:var(--md-accent-fg)}
+.tree-item .tw{flex:none;width:14px;text-align:center;font-size:10px}
+.tree-kids{margin-left:14px;border-left:1px solid var(--md-divider);padding-left:2px}
+.ide-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.ide-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--md-divider);padding:6px 8px 0;scrollbar-width:thin}
+.ide-tab{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;background:none;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--md-text-secondary);white-space:nowrap}
+.ide-tab.on{background:var(--code-bg);color:var(--code-fg);border-color:var(--code-border)}
+.ide-tab .dirty{width:8px;height:8px;border-radius:50%;background:var(--md-terra);flex:none}
+.ide-tab .x{border:0;background:none;cursor:pointer;color:inherit;font-size:14px;line-height:1;padding:2px}
+.code-wrap{position:relative;flex:1;display:flex;background:var(--code-bg);min-height:420px}
+.gutter{flex:none;width:52px;overflow:hidden;padding:12px 8px 12px 0;text-align:right;font:12.5px/20px var(--mono);color:#8a847c;border-right:1px solid var(--code-border);user-select:none}
+.gutter div{height:20px}
+.code-scroll{position:relative;flex:1;min-width:0;overflow:hidden}
+.code-scroll pre,.code-scroll textarea{position:absolute;inset:0;padding:12px 14px;font:12.5px/20px var(--mono);white-space:pre;tab-size:2}
+.code-scroll pre{overflow:hidden;pointer-events:none;color:var(--code-fg)}
+.code-scroll textarea{overflow:auto;background:transparent;border:0;border-radius:0;color:transparent;caret-color:#fff;resize:none;height:100%;width:100%}
+.code-scroll textarea:focus{outline:none;border:0}
+.code-scroll textarea::selection{background:rgba(255,255,255,.25)}
+.tok-kw{color:#c792ea}.tok-str{color:#a5d6a7}.tok-num{color:#f78c6c}.tok-com{color:#7a756c;font-style:italic}
+.tok-fn{color:#82aaff}.tok-tag{color:#ff8a80}.tok-attr{color:#ffcb6b}.tok-prop{color:#89ddff}
+.minimap{flex:none;width:72px;border-left:1px solid var(--code-border);cursor:pointer;background:#101010}
+.ide-status{display:flex;gap:14px;flex-wrap:wrap;padding:7px 12px;border-top:1px solid var(--md-divider);font-size:12px;color:var(--md-text-muted)}
+.ide-panel{border-top:1px solid var(--md-divider);padding:12px;display:none}
+.ide-panel.show{display:block}
+.ide-panel pre.term{height:180px;border-radius:12px}
+.ide-empty{padding:40px 20px;text-align:center;color:var(--md-text-secondary)}
 
-/* ---------- Login ---------- */
+/* ---------- Login / dialog / toast / sheet ---------- */
 #loginView{display:none;min-height:100vh;align-items:center;justify-content:center;padding:24px}
 #loginView.show{display:flex}
 .login-card{width:min(420px,100%);background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:16px;box-shadow:var(--md-shadow-lg);padding:28px;animation:popIn 240ms var(--md-ease) both}
 .login-card .brand{display:flex;align-items:center;gap:10px;margin-bottom:20px}
-.login-card .brand .mark{width:38px;height:38px;border-radius:10px;background:var(--md-accent-base);color:var(--md-accent-fg);display:flex;align-items:center;justify-content:center}
-.login-card .brand .mark svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.login-card .brand .mark{width:38px;height:38px}
 .login-card h1{font-size:22px;font-weight:600}
 .login-card .field{margin-bottom:12px}
 .login-card label{display:block;font-size:12.5px;font-weight:600;margin-bottom:6px}
@@ -223,47 +247,52 @@ section.on .card:nth-child(3){animation-delay:.08s}
 .login-err{display:none;background:var(--md-danger-bg);color:var(--md-danger-text);border:1px solid var(--md-danger-border);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
 .login-err.show{display:block}
 .hint{font-size:12px;color:var(--md-text-muted);margin-top:4px}
-
-/* ---------- Dialog ---------- */
 dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,calc(100% - 32px));border:1px solid var(--md-border-primary);border-radius:16px;background:var(--md-card-bg);color:var(--md-text-primary);padding:24px;box-shadow:var(--md-shadow-lg)}
-dialog::backdrop{background:var(--md-bg-overlay);backdrop-filter:blur(4px)}
+dialog::backdrop{background:var(--md-bg-overlay)}
 dialog[open]{animation:popIn 200ms var(--md-ease) both}
-dialog input{width:100%;margin-top:10px}
+dialog input,dialog select,dialog textarea{width:100%;margin-top:10px}
 dialog h2{font-size:18px;margin-bottom:4px}
-
-/* ---------- Toast ---------- */
-#toast{position:fixed;left:50%;translate:-50% 8px;bottom:24px;z-index:80;background:var(--k);color:var(--on);padding:10px 18px;border-radius:999px;text-align:center;max-width:88vw;opacity:0;pointer-events:none;transition:opacity 240ms var(--md-ease),translate 240ms var(--md-ease);box-shadow:var(--md-shadow-md);font-size:13.5px}
+#toast{position:fixed;left:50%;translate:-50% 8px;bottom:24px;z-index:90;background:var(--k);color:var(--on);padding:10px 18px;border-radius:999px;text-align:center;max-width:88vw;opacity:0;pointer-events:none;transition:opacity 240ms var(--md-ease),translate 240ms var(--md-ease);box-shadow:var(--md-shadow-md);font-size:13.5px}
 #toast.show{opacity:1;translate:-50% 0}
 #toast:empty{display:none}
 .cor{width:30px;height:30px;padding:0;margin-left:8px;border:2px solid var(--md-card-bg);border-radius:50%;cursor:pointer}
 .cor[aria-pressed=true]{outline:2px solid var(--md-text-primary)}
-.conn{display:grid;grid-template-columns:1fr;gap:12px}
-.conn .card{margin-bottom:0}
 .audit-ev{font-family:var(--mono);font-size:12px;color:var(--md-text-secondary);word-break:break-word}
 .check-row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--md-divider)}
 .check-row:first-child{border-top:0;padding-top:0}
-.check-row:last-child{padding-bottom:0}
-.check-row .grow{min-width:0}
 .score-num{font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
-
+#tabbar{display:none}
+#moreSheet{display:none}
 @media(max-width:900px){
   #sidebar{display:none}
   #main{margin-left:0!important}
-  .page{padding:20px 16px 120px}
+  .page{padding:20px 16px 124px}
   .page-head h1{font-size:26px}
-  #tabbar{display:flex;position:fixed;z-index:40;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;padding:6px;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:24px;box-shadow:var(--md-shadow-md);overflow-x:auto;scrollbar-width:none}
-  #tabbar::-webkit-scrollbar{display:none}
-  #tabbar a{flex:1 0 auto;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 10px;border-radius:18px;color:var(--md-text-muted);text-decoration:none;font-size:11px;font-weight:500;white-space:nowrap}
-  #tabbar a.on{background:var(--k);color:var(--on)}
-  #tabbar a svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-  #toast{bottom:96px}
-  pre,textarea{height:200px}
-  #chat{height:240px}
+  #tabbar{display:flex;position:fixed;z-index:40;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;padding:6px;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:24px;box-shadow:var(--md-shadow-md)}
+  #tabbar a,#tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:18px;border:0;background:none;color:var(--md-text-muted);text-decoration:none;font-size:11px;font-weight:500;cursor:pointer;min-width:0}
+  #tabbar a.on,#tabbar button.on{background:var(--k);color:var(--on)}
+  #tabbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+  #moreSheet{position:fixed;inset:0;z-index:60;background:var(--md-bg-overlay)}
+  #moreSheet.show{display:block}
+  .sheet{position:absolute;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-height:78vh;overflow:auto;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:24px;padding:16px;box-shadow:var(--md-shadow-lg);animation:popIn 200ms var(--md-ease) both}
+  .sheet h2{font-size:16px;margin-bottom:4px}
+  .sheet .nav-group{padding:14px 4px 6px}
+  .sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .sheet-item{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--md-border-primary);border-radius:14px;text-decoration:none;font-weight:500;color:var(--md-text-secondary);background:var(--md-bg-secondary)}
+  .sheet-item.on{background:var(--k);color:var(--on);border-color:var(--k)}
+  #toast{bottom:100px}
+  pre.term{height:240px}
+  #chat{height:260px}
+  .ide-body{flex-direction:column}
+  .ide-tree{width:100%;height:auto;max-height:190px;border-right:0;border-bottom:1px solid var(--md-divider)}
+  .code-wrap{min-height:360px}
+  .minimap{display:none}
 }
 @media(max-width:480px){
-  .page{padding:16px 12px 116px}
+  .page{padding:16px 12px 120px}
   .card{padding:16px}
   .btn{padding:0 12px}
+  .gutter{width:42px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 </style></head>
@@ -310,193 +339,218 @@ dialog h2{font-size:18px;margin-bottom:4px}
 
   <div id="main"><div class="page">
     <div class="notice notice-warn" id="offlineBar" role="status">Backend offline — rode <span class="mono">node server.js</span> no Termux para ligar a VPS.</div>
+    <div class="notice notice-info" id="updateBar" role="status">
+      <span class="grow" id="updateText">Há uma atualização disponível, deseja atualizar?</span>
+      <button class="btn btn-p btn-sm" id="updateNow">Atualizar</button>
+      <button class="btn btn-sm" id="updateLater">Depois</button>
+    </div>
 
-    <!-- Início -->
-    <section id="geral">
-      <div class="page-head"><div><div class="kicker">Painel da VPS</div><h1>Seus servidores</h1><p class="sub" id="resumo"></p></div><span class="mu" id="modo">Conectando…</span></div>
-      <div class="grid2" id="devs"></div>
-    </section>
-
-    <!-- Projetos -->
-    <section id="apps">
-      <div class="page-head"><div><div class="kicker">Projetos</div><h1>Projetos</h1><p class="sub">Ligue, pare e mova projetos entre aparelhos.</p></div><button class="btn btn-p" id="novo">Adicionar projeto</button></div>
-      <div class="card" id="lista"></div>
-    </section>
-
-    <!-- Editor -->
-    <section id="editor">
-      <div class="page-head"><div><div class="kicker">Código</div><h1>Editor</h1><p class="sub">Edite os arquivos do projeto direto no aparelho.</p></div><button class="btn" id="gh">Conectar GitHub</button></div>
-      <div class="card">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
-          <select id="proj" class="full" aria-label="Projeto"></select>
-          <select id="arq" class="full" aria-label="Arquivo"></select>
-        </div>
-        <textarea id="code" spellcheck="false" aria-label="Código" class="full"></textarea>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><input id="msg" class="grow" placeholder="O que você mudou?" aria-label="O que mudou"><button class="btn btn-p" id="env">Enviar alterações</button></div>
-      </div>
-    </section>
-
-    <!-- Terminal -->
-    <section id="terminal">
-      <div class="page-head"><div><div class="kicker">Shell</div><h1>Terminal</h1><p class="sub">Comandos reais no aparelho. Digite <span class="mono">ajuda</span> para ver os atalhos.</p></div></div>
-      <pre id="out">$ </pre>
-      <div style="display:flex;gap:8px;margin-top:12px"><input id="cmd" class="grow" placeholder="Comando e Enter" aria-label="Comando" enterkeyhint="go"><button class="btn btn-p" id="enviar">Enviar</button></div>
-    </section>
-
-    <!-- IA -->
-    <section id="ia">
-      <div class="page-head"><div><div class="kicker">Assistente</div><h1>Assistente</h1><p class="sub" id="usa"></p></div><button class="btn" id="nova">Nova conversa</button></div>
-      <div class="card">
-        <div id="chat" aria-live="polite"></div>
-        <div class="sug">
-          <button class="btn">Explique o erro do bot-vendas</button>
-          <button class="btn">Revise o server-app.js</button>
-          <button class="btn" id="seguroBtn" title="Roda a auditoria de segurança e mostra o relatório real">Está seguro?</button>
-        </div>
-        <div style="display:flex;gap:8px"><input id="perg" class="grow" placeholder="Escreva seu pedido" aria-label="Pedido"><button class="btn btn-p" id="perguntar">Enviar</button></div>
-      </div>
-    </section>
-
-    <!-- Banco -->
-    <section id="banco">
-      <div class="page-head"><div><div class="kicker">Dados</div><h1>Banco de dados</h1><p class="sub">Guardado no aparelho (data/vps-data.json). Os valores nunca aparecem na tela.</p></div></div>
-      <div class="card" id="db"></div>
-    </section>
-
-    <!-- Registros -->
-    <section id="logs">
-      <div class="page-head"><div><div class="kicker">Diagnóstico</div><h1>Registros</h1><p class="sub">Últimas 200 linhas dos logs dos projetos.</p></div><button class="btn" id="erros" aria-pressed="false">Ver só erros</button></div>
-      <pre id="log"></pre>
-    </section>
-
-    <!-- Segurança -->
-    <section id="seguranca">
-      <div class="page-head"><div><div class="kicker">Proteção</div><h1>Segurança</h1><p class="sub">Auditoria, políticas de acesso, usuários e registro de ações do painel.</p></div><button class="btn btn-p" id="runAuditBtn">Rodar auditoria</button></div>
-      <div class="notice notice-info" id="auditNote">A auditoria verifica autenticação, políticas de acesso, cabeçalhos, limite de requisições e registro de auditoria — e mostra a evidência de cada item. Nada aqui é simulado: um item só aparece como verificado quando foi de fato checado.</div>
-      <div class="grid3" id="auditScore" style="margin-bottom:16px"></div>
-      <div class="card"><h2>Itens verificados</h2><p class="card-sub">Última auditoria: <span id="auditWhen">nunca rodada</span></p><div id="auditChecks" style="margin-top:8px"><p class="mu">Nenhuma auditoria rodada ainda. Toque em “Rodar auditoria”.</p></div></div>
-      <div class="card"><h2>Políticas de acesso (RLS)</h2><p class="card-sub">Quem pode fazer o quê em cada tabela. Só administradores editam.</p><div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Tabela</th><th>Ação</th><th>Papel</th><th>Regra</th><th>Ativo</th><th></th></tr></thead><tbody id="policyRows"></tbody></table></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><input id="polTable" class="grow" placeholder="Tabela (ex: projetos)" aria-label="Tabela"><select id="polAction" aria-label="Ação"><option>select</option><option>insert</option><option>update</option><option>delete</option></select><select id="polRole" aria-label="Papel"><option>admin</option><option>user</option></select><select id="polRule" class="grow" aria-label="Regra"><option value="allow_all">allow_all — qualquer um com o papel</option><option value="own_only">own_only — só as próprias linhas</option><option value="self_only">self_only — só o próprio usuário</option></select><button class="btn btn-p" id="polAdd">Adicionar política</button></div>
-      </div>
-      <div class="card"><h2>Usuários do painel</h2><p class="card-sub">Só administradores criam e removem usuários. As senhas nunca aparecem aqui.</p><div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Usuário</th><th>Papel</th><th>Criado em</th><th></th></tr></thead><tbody id="userRows"></tbody></table></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><input id="newUser" class="grow" placeholder="Novo usuário" aria-label="Novo usuário"><input id="newUserPass" type="password" class="grow" placeholder="Senha (mín. 8 caracteres, letra e número)" aria-label="Senha do novo usuário"><select id="newUserRole" aria-label="Papel"><option value="user">user</option><option value="admin">admin</option></select><button class="btn btn-p" id="userAdd">Criar usuário</button></div>
-      </div>
-      <div class="card"><h2>Log de auditoria</h2><p class="card-sub">Quem fez o quê, quando, e com qual resultado.</p>
-        <div style="margin:12px 0"><input id="auditFilter" class="full" placeholder="Filtrar por usuário, ação ou alvo…" aria-label="Filtrar log de auditoria"></div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Quando</th><th>Usuário</th><th>Ação</th><th>Alvo</th><th>Resultado</th></tr></thead><tbody id="auditLogRows"></tbody></table></div>
-      </div>
-    </section>
-
-    <!-- Ajustes -->
-    <section id="ajustes">
-      <div class="page-head"><div><div class="kicker">Configuração</div><h1>Ajustes</h1><p class="sub">Aparência, chaves de IA e conexões.</p></div></div>
-      <div class="card"><h2>Aparência</h2>
-        <div class="row"><span class="grow">Tema</span><div class="seg" id="tema"><button data-v="">Automático</button><button data-v="light">Branco</button><button data-v="dark">Preto</button></div></div>
-        <div class="row"><span class="grow">Cor de destaque</span><div id="cores"></div></div>
-        <div class="row"><span class="grow">Tamanho da letra</span><div class="seg" id="fonte"><button data-v="0.9">Pequena</button><button data-v="1">Normal</button><button data-v="1.15">Grande</button></div></div>
-      </div>
-      <div class="card"><h2>Chaves de IA</h2><p class="card-sub">A IA usa de cima para baixo. As chaves ficam guardadas no aparelho (data/keys.json).</p><div id="keys"></div>
-        <div class="row"><select id="kp" aria-label="Serviço"><option>NVIDIA NIM</option><option>Google</option><option>OpenRouter</option></select><input id="kv" type="password" class="grow" placeholder="Cole a chave" aria-label="Chave"><button class="btn btn-p" id="kadd">Adicionar chave</button></div>
-      </div>
-      <div class="card"><h2>Conexões</h2><p class="card-sub">Ficam guardadas no aparelho e continuam conectadas depois de reiniciar a VPS. O token e a chave nunca aparecem na tela.</p><div class="conn" id="conns" style="margin-top:12px"></div></div>
-    </section>
+    <section id="inicio"></section>
+    <section id="projetos"></section>
+    <section id="editor"></section>
+    <section id="terminal"></section>
+    <section id="arquivos"></section>
+    <section id="monitor"></section>
+    <section id="portas"></section>
+    <section id="pacotes"></section>
+    <section id="agendamentos"></section>
+    <section id="backups"></section>
+    <section id="ssh"></section>
+    <section id="banco"></section>
+    <section id="registros"></section>
+    <section id="ia"></section>
+    <section id="seguranca"></section>
+    <section id="ajustes"></section>
   </div></div>
 
   <nav id="tabbar" aria-label="Navegação rápida"></nav>
+  <div id="moreSheet" role="dialog" aria-label="Todas as telas"><div class="sheet" id="moreSheetBody"></div></div>
 </div>
 
 <div id="toast" role="status"></div>
-<dialog id="folha"><h2>Adicionar projeto</h2><p class="mu">O nome só aceita letras, números, <span class="mono">-</span> e <span class="mono">_</span>.</p><input id="nome" placeholder="Nome do projeto" aria-label="Nome"><input id="repo" placeholder="Link do GitHub (opcional)" aria-label="Link do GitHub"><div style="display:flex;gap:8px;justify-content:end;margin-top:16px"><button class="btn" id="fechar">Cancelar</button><button class="btn btn-p" id="add">Adicionar</button></div></dialog>
+<dialog id="folha"><h2>Adicionar projeto</h2><p class="mu">O nome só aceita letras, números, <span class="mono">-</span> e <span class="mono">_</span>.</p><input id="nome" placeholder="Nome do projeto" aria-label="Nome"><input id="repo" placeholder="Link do GitHub (opcional)" aria-label="Link do GitHub"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="fechar">Cancelar</button><button class="btn btn-p" id="add">Adicionar</button></div></dialog>
+<dialog id="confirmDlg"><h2 id="confirmTitle">Confirmar</h2><p class="mu" id="confirmText"></p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="confirmNo">Cancelar</button><button class="btn btn-danger" id="confirmYes">Confirmar</button></div></dialog>
+<dialog id="promptDlg"><h2 id="promptTitle">Valor</h2><p class="mu" id="promptText"></p><input id="promptInput" aria-label="Valor"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="promptNo">Cancelar</button><button class="btn btn-p" id="promptYes">Salvar</button></div></dialog>
 
 <script>
 'use strict';
-/* ==========================================================================
-   VPS Android — painel (MORAIS Design System)
-   Segurança de renderização: nenhum dado do servidor ou do usuário passa por
-   HTML injetado. Tudo é montado com createElement + textContent.
-   ========================================================================== */
+/* VPS Android — painel v5 (MORAIS Design System, 17 telas).
+   Renderização segura: dados do servidor/usuário só via createElement+textContent.
+   Única exceção: highlight do editor, que escapa cada trecho antes de envolver em span. */
 const $=id=>document.getElementById(id);
 const TOKEN_KEY='vps_token';
 let authToken=''; try{authToken=localStorage.getItem(TOKEN_KEY)||''}catch(e){}
-let currentUser=null, isAdmin=false, authed=false, legacyMode=false;
-let apps=[], devs={}, lastStatus={freeMB:null,totalMB:null};
-let backendOnline=false, lastOfflineToast=0;
+let currentUser=null,isAdmin=false,authed=false,legacyMode=false,backendOnline=false;
+let projects=[],statusCache=null,lastOfflineToast=0,currentScreen='inicio';
 
 function el(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n}
-function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
-function icon(path,cls){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('class',cls||'ic');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',path);s.appendChild(p);return s}
+function clear(n){while(n&&n.firstChild)n.removeChild(n.firstChild)}
+function icon(path,cls){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('class',cls||'ic');s.setAttribute('aria-hidden','true');const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',path);s.appendChild(p);return s}
 function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function fmtBytes(b){if(b==null||isNaN(b))return '—';const u=['B','KB','MB','GB','TB'];let i=0,v=Number(b);while(v>=1024&&i<u.length-1){v/=1024;i++}return (i?v.toFixed(1):String(Math.round(v)))+' '+u[i]}
+function fmtMB(mb){if(mb==null||isNaN(mb))return '—';return mb>=1024?(mb/1024).toFixed(2)+' GB':Math.round(mb)+' MB'}
+function fmtUptime(s){if(s==null||isNaN(s))return '—';s=Math.floor(s);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+'d ':'')+(h?h+'h ':'')+m+'min'}
+function fmtDate(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString('pt-BR')}
+function pct(v){return v==null||isNaN(v)?'—':Math.round(v)+'%'}
+let toastTm;function aviso(t){const n=$('toast');n.textContent=t;n.classList.add('show');clearTimeout(toastTm);toastTm=setTimeout(()=>{n.classList.remove('show');setTimeout(()=>{if(!n.classList.contains('show'))n.textContent=''},250)},2800)}
 
-let tm;function aviso(t){const n=$('toast');n.textContent=t;n.classList.add('show');clearTimeout(tm);tm=setTimeout(()=>{n.classList.remove('show');setTimeout(()=>{if(!n.classList.contains('show'))n.textContent=''},250)},2600)}
+/* ---------- diálogos ---------- */
+function confirmDlg(title,text,yesLabel){return new Promise(res=>{
+  $('confirmTitle').textContent=title;$('confirmText').textContent=text;$('confirmYes').textContent=yesLabel||'Confirmar';
+  const d=$('confirmDlg');const done=v=>{d.close();$('confirmYes').onclick=null;$('confirmNo').onclick=null;res(v)};
+  $('confirmYes').onclick=()=>done(true);$('confirmNo').onclick=()=>done(false);
+  d.oncancel=()=>res(false);if(!d.open)d.showModal();
+})}
+function promptDlg(title,text,value){return new Promise(res=>{
+  $('promptTitle').textContent=title;$('promptText').textContent=text||'';$('promptInput').value=value||'';
+  const d=$('promptDlg');const done=v=>{d.close();$('promptYes').onclick=null;$('promptNo').onclick=null;res(v)};
+  $('promptYes').onclick=()=>done($('promptInput').value.trim());$('promptNo').onclick=()=>done(null);
+  $('promptInput').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();done($('promptInput').value.trim())}};
+  d.oncancel=()=>res(null);if(!d.open)d.showModal();setTimeout(()=>$('promptInput').focus(),50);
+})}
 
-/* ---------------- Navegação ---------------- */
+/* ---------- estados honestos ---------- */
+function stateBox(box,kind,title,msg,retry){
+  clear(box);const s=el('div','state');
+  if(kind==='loading')s.appendChild(el('div','spinner'));
+  s.appendChild(el('div','t',title));
+  if(msg)s.appendChild(el('p',null,msg));
+  if(retry){const b=el('button','btn btn-sm','Tentar de novo');b.addEventListener('click',retry);s.appendChild(b)}
+  box.appendChild(s);return s;
+}
+const loadingBox=(box,msg)=>stateBox(box,'loading',msg||'Carregando…');
+const emptyBox=(box,title,msg)=>stateBox(box,'empty',title,msg);
+function errText(e){
+  if(!e)return 'Erro desconhecido.';
+  if(e.code===403)return 'Sem permissão (admin) — esta área exige usuário administrador.'+(e.message&&e.message!=='HTTP 403'?' Servidor: '+e.message:'');
+  if(e.code===404)return 'Rota indisponível neste backend (404) — atualize o servidor para a versão com este recurso.'+(e.message&&e.message!=='HTTP 404'?' Servidor: '+e.message:'');
+  if(e.code===0)return 'Backend offline — rode node server.js no Termux.';
+  return e.message||'Erro desconhecido.';
+}
+function errorBox(box,e,retry){return stateBox(box,'error',e&&e.code===403?'Sem permissão (admin)':'Não foi possível carregar',errText(e),retry)}
+function pageHead(sec,kicker,title,sub,actions){
+  const head=el('div','page-head');const left=el('div');
+  left.appendChild(el('div','kicker',kicker));left.appendChild(el('h1',null,title));
+  if(sub)left.appendChild(el('p','sub',sub));
+  head.appendChild(left);
+  if(actions&&actions.length){const a=el('div','head-actions');actions.forEach(x=>a.appendChild(x));head.appendChild(a)}
+  sec.appendChild(head);return head;
+}
+function card(title,sub){const c=el('div','card');if(title)c.appendChild(el('h2',null,title));if(sub)c.appendChild(el('p','card-sub',sub));return c}
+function statCard(value,label){const c=el('div','card');c.appendChild(el('div','big',value));c.appendChild(el('div','stat-label',label));return c}
+function pill(cls,text){return el('span','pill '+cls,text)}
+function tableWrap(headers,rows,narrow){
+  const w=el('div','tbl-wrap'+(narrow?' narrow':''));const t=el('table','tbl');
+  const thead=document.createElement('thead');const tr=document.createElement('tr');
+  headers.forEach(h=>tr.appendChild(el('th',null,h)));thead.appendChild(tr);t.appendChild(thead);
+  const tb=document.createElement('tbody');rows.forEach(r=>tb.appendChild(r));t.appendChild(tb);w.appendChild(t);return w;
+}
+function td(text,cls){return el('td',cls||null,text==null||text===''?'—':String(text))}
+function btn(label,cls,onClick){const b=el('button','btn '+(cls||''),label);if(onClick)b.addEventListener('click',onClick);return b}
+
+/* ---------- navegação ---------- */
 const ICONS={
-  geral:'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
-  apps:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  inicio:'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+  projetos:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   editor:'M9 7l-5 5 5 5M15 7l5 5-5 5',
   terminal:'M5 7l5 5-5 5M12 17h7',
-  ia:'M5 5h14v11H10l-5 4z',
+  arquivos:'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  monitor:'M4 19V5M4 15c3-6 5 2 8-4 2-4 4-2 8-5M4 19h16',
+  portas:'M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0zM12 17v5',
+  pacotes:'M12 3l9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8',
+  agendamentos:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
+  backups:'M12 3v10M7 8l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+  ssh:'M14 10a4 4 0 1 0-4 4c.5 0 1-.1 1.4-.3L21 23l3-3-2-2 2-2-2.6-2.6A4 4 0 0 0 14 10z',
   banco:'M12 3c-4.5 0-8 1-8 2.5S7.5 8 12 8s8-1 8-2.5S16.5 3 12 3zM4 5.5V12c0 1.5 3.5 2.5 8 2.5s8-1 8-2.5V5.5M4 12v6.5c0 1.5 3.5 2.5 8 2.5s8-1 8-2.5V12',
-  logs:'M5 6h14M5 12h14M5 18h9',
+  registros:'M5 6h14M5 12h14M5 18h9',
+  ia:'M5 5h14v11H10l-5 4z',
   seguranca:'M12 3l7 3v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6zM9 12l2 2 4-4',
-  ajustes:'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6'
+  ajustes:'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+  mais:'M5 12h.01M12 12h.01M19 12h.01'
 };
 const GROUPS=[
-  {label:'Principal',tabs:[['geral','Início'],['apps','Projetos']]},
-  {label:'Trabalho',tabs:[['editor','Editor'],['terminal','Terminal'],['ia','IA']]},
-  {label:'Dados',tabs:[['banco','Banco'],['logs','Registros']]},
-  {label:'Sistema',tabs:[['seguranca','Segurança'],['ajustes','Ajustes']]}
+  {label:'Principal',tabs:[['inicio','Início'],['projetos','Projetos']]},
+  {label:'Trabalho',tabs:[['editor','Editor'],['terminal','Terminal'],['arquivos','Arquivos']]},
+  {label:'Sistema',tabs:[['monitor','Monitor'],['portas','Portas'],['pacotes','Pacotes'],['agendamentos','Agendamentos'],['backups','Backups'],['ssh','SSH']]},
+  {label:'Dados',tabs:[['banco','Banco'],['registros','Registros'],['ia','IA']]},
+  {label:'Administração',tabs:[['seguranca','Segurança'],['ajustes','Ajustes']]}
 ];
 const ALL_TABS=GROUPS.flatMap(g=>g.tabs);
+const MOBILE_TABS=[['inicio','Início'],['projetos','Projetos'],['editor','Editor'],['terminal','Terminal']];
 function buildNav(){
   const side=$('sidenav');clear(side);
   for(const g of GROUPS){
     side.appendChild(el('div','nav-group',g.label));
     for(const [id,label] of g.tabs){
       const a=el('a','nav-item');a.href='#'+id;a.dataset.tab=id;
-      a.appendChild(icon(ICONS[id]));a.appendChild(el('span','nav-label',label));
-      side.appendChild(a);
+      a.appendChild(icon(ICONS[id]));a.appendChild(el('span','nav-label',label));side.appendChild(a);
     }
   }
   const bar=$('tabbar');clear(bar);
-  for(const [id,label] of ALL_TABS){
-    const a=el('a');a.href='#'+id;a.dataset.tab=id;
-    a.appendChild(icon(ICONS[id]));a.appendChild(el('span',null,label));
-    bar.appendChild(a);
+  for(const [id,label] of MOBILE_TABS){
+    const a=el('a');a.href='#'+id;a.dataset.tab=id;a.appendChild(icon(ICONS[id]));a.appendChild(el('span',null,label));bar.appendChild(a);
+  }
+  const more=el('button');more.id='moreBtn';more.setAttribute('aria-haspopup','dialog');
+  more.appendChild(icon(ICONS.mais));more.appendChild(el('span',null,'Mais'));
+  more.addEventListener('click',openMoreSheet);bar.appendChild(more);
+  const sheet=$('moreSheetBody');clear(sheet);
+  const sh=el('div','toolbar');sh.appendChild(el('h2','grow','Todas as telas'));
+  sh.appendChild(btn('Fechar','btn-sm',closeMoreSheet));sheet.appendChild(sh);
+  for(const g of GROUPS){
+    sheet.appendChild(el('div','nav-group',g.label));
+    const grid=el('div','sheet-grid');
+    for(const [id,label] of g.tabs){
+      const a=el('a','sheet-item');a.href='#'+id;a.dataset.tab=id;
+      a.appendChild(icon(ICONS[id]));a.appendChild(el('span',null,label));
+      a.addEventListener('click',closeMoreSheet);grid.appendChild(a);
+    }
+    sheet.appendChild(grid);
   }
 }
+function openMoreSheet(){$('moreSheet').classList.add('show')}
+function closeMoreSheet(){$('moreSheet').classList.remove('show')}
+$('moreSheet').addEventListener('click',e=>{if(e.target===$('moreSheet'))closeMoreSheet()});
+const LOADERS={};
 function go(){
-  const h=(location.hash||'').slice(1)||'geral';
-  const id=ALL_TABS.some(t=>t[0]===h)?h:'geral';
+  const h=(location.hash||'').slice(1)||'inicio';
+  const id=ALL_TABS.some(t=>t[0]===h)?h:'inicio';
+  currentScreen=id;closeMoreSheet();
   document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===id));
   document.querySelectorAll('[data-tab]').forEach(a=>a.classList.toggle('on',a.dataset.tab===id));
-  if(id==='editor')loadEditorProjects();
-  if(id==='logs')loadLogs();
-  if(id==='ajustes')loadConnections();
-  if(id==='seguranca')loadSecurityAll();
+  const more=$('moreBtn');if(more)more.classList.toggle('on',!MOBILE_TABS.some(t=>t[0]===id));
+  stopMonitorPoll();
+  if(authed&&LOADERS[id])LOADERS[id]();
+  window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',go);
 $('collapseBtn').addEventListener('click',()=>{
   document.body.classList.toggle('sb-collapsed');
-  const collapsed=document.body.classList.contains('sb-collapsed');
-  $('collapseBtn').querySelector('span').textContent=collapsed?'Expandir menu':'Recolher menu';
-  try{localStorage.setItem('sb_collapsed',collapsed?'1':'0')}catch(e){}
+  const c=document.body.classList.contains('sb-collapsed');
+  $('collapseBtn').querySelector('span').textContent=c?'Expandir menu':'Recolher menu';
+  try{localStorage.setItem('sb_collapsed',c?'1':'0')}catch(e){}
 });
 try{if(localStorage.getItem('sb_collapsed')==='1'){document.body.classList.add('sb-collapsed');$('collapseBtn').querySelector('span').textContent='Expandir menu'}}catch(e){}
 
-/* ---------------- API + auth ---------------- */
+/* ---------- API + auth ---------- */
 class ApiError extends Error{constructor(msg,code){super(msg);this.code=code}}
 async function api(p,opt){
-  opt=opt||{};
-  const headers=Object.assign({},opt.headers||{});
+  opt=opt||{};const headers=Object.assign({},opt.headers||{});
   if(authToken)headers['Authorization']='Bearer '+authToken;
-  let r;
-  try{r=await fetch(p,Object.assign({},opt,{headers:headers,credentials:'include'}))}
+  let r;try{r=await fetch(p,Object.assign({},opt,{headers:headers,credentials:'include'}))}
   catch(e){throw new ApiError('Falha de rede',0)}
   let j={};try{j=await r.json()}catch(e){}
-  if(r.status===401){showLogin('login','Sua sessão expirou. Entre novamente.');throw new ApiError('Não autenticado',401)}
-  if(!r.ok)throw new ApiError(j.error||('HTTP '+r.status),r.status);
+  if(r.status===401&&authed){showLogin('login','Sua sessão expirou. Entre novamente.');throw new ApiError('Não autenticado',401)}
+  if(!r.ok)throw new ApiError(j.error||j.message||('HTTP '+r.status),r.status);
   return j;
+}
+const postJson=(p,body)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+async function apiDownload(p,filename){
+  const headers={};if(authToken)headers['Authorization']='Bearer '+authToken;
+  let r;try{r=await fetch(p,{headers:headers,credentials:'include'})}catch(e){throw new ApiError('Falha de rede',0)}
+  if(!r.ok){let j={};try{j=await r.json()}catch(e){}throw new ApiError(j.error||('HTTP '+r.status),r.status)}
+  const blob=await r.blob();const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
 }
 function saveToken(t){authToken=t||'';try{if(t)localStorage.setItem(TOKEN_KEY,t);else localStorage.removeItem(TOKEN_KEY)}catch(e){}}
 function showApp(){
@@ -505,11 +559,11 @@ function showApp(){
   $('whoName').textContent=u.username||'—';
   $('whoRole').textContent=u.role||(legacyMode?'modo sem login':'usuário');
   $('whoAvatar').textContent=(u.username||'?').slice(0,1).toUpperCase();
-  buildNav();go();
-  loadProjects();loadKeys();loadDb();loadLogs();loadConnections();
+  buildNav();go();checkUpdateBanner();
+  loadProjectsCache().then(()=>{if(LOADERS[currentScreen])LOADERS[currentScreen]()});
 }
 function showLogin(mode,msg){
-  authed=false;currentUser=null;isAdmin=false;
+  authed=false;currentUser=null;isAdmin=false;stopMonitorPoll();
   $('app').style.display='none';$('loginView').classList.add('show');
   const setup=mode==='setup';
   $('loginTitle').textContent=setup?'Criar administrador':'Entrar na VPS';
@@ -524,645 +578,1592 @@ function showLogin(mode,msg){
 }
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();
-  const user=$('loginUser').value.trim(), pass=$('loginPass').value;
+  const user=$('loginUser').value.trim(),pass=$('loginPass').value;
   const err=$('loginErr');err.textContent='';err.classList.remove('show');
   const setup=$('loginTitle').textContent.indexOf('Criar')===0;
-  if(!user){err.textContent='Digite o usuário.';err.classList.add('show');return}
-  if(pass.length<8||!/[A-Za-z]/.test(pass)||!/[0-9]/.test(pass)){
-    err.textContent='A senha precisa ter no mínimo 8 caracteres, com letra e número.';err.classList.add('show');return;
-  }
-  if(setup&&pass!==$('loginPass2').value){err.textContent='As senhas não conferem.';err.classList.add('show');return}
-  const btn=$('loginBtn');btn.disabled=true;
+  const fail=m=>{err.textContent=m;err.classList.add('show')};
+  if(!user)return fail('Digite o usuário.');
+  if(pass.length<8||!/[A-Za-z]/.test(pass)||!/[0-9]/.test(pass))return fail('A senha precisa ter no mínimo 8 caracteres, com letra e número.');
+  if(setup&&pass!==$('loginPass2').value)return fail('As senhas não conferem.');
+  const b=$('loginBtn');b.disabled=true;
   try{
-    const d=await api(setup?'/api/auth/setup':'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:user,password:pass})});
+    const d=await postJson(setup?'/api/auth/setup':'/api/auth/login',{username:user,password:pass});
     if(d.token)saveToken(d.token);
     currentUser=d.user||{username:user,role:setup?'admin':'user'};
-    isAdmin=currentUser.role==='admin';
-    showApp();
+    isAdmin=currentUser.role==='admin';showApp();
     aviso(setup?'Administrador criado. Bem-vindo.':'Login feito.');
   }catch(ex){
-    if(ex.code===401)err.textContent='Usuário ou senha incorretos.';
-    else if(ex.code===0)err.textContent='Backend offline — rode node server.js no Termux.';
-    else if(ex.code===404)err.textContent='Este backend ainda não tem login (rota ausente). Atualize o servidor.';
-    else err.textContent=ex.message||'Falha ao entrar.';
-    err.classList.add('show');
+    if(ex.code===401)fail('Usuário ou senha incorretos.');
+    else if(ex.code===0)fail('Backend offline — rode node server.js no Termux.');
+    else if(ex.code===404)fail('Este backend ainda não tem login (rota ausente). Atualize o servidor.');
+    else fail(ex.message||'Falha ao entrar.');
   }
-  btn.disabled=false;
+  b.disabled=false;
 });
-$('logoutBtn').addEventListener('click',async()=>{
+async function doLogout(){
   try{await api('/api/auth/logout',{method:'POST'})}catch(e){}
   saveToken('');showLogin('login');
-});
+}
+$('logoutBtn').addEventListener('click',doLogout);
 async function checkAuth(){
   let r;
   try{r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include'})}
-  catch(e){
-    /* Sem rede: mostra o painel em modo offline honesto (v3 sem login ainda serve). */
-    legacyMode=true;showApp();offline();return;
-  }
-  if(r.status===404){
-    /* Backend v3 sem rotas de auth: funciona sem login; rotas novas mostram erro honesto. */
-    legacyMode=true;showApp();return;
-  }
+  catch(e){legacyMode=true;showApp();offline();return}
+  if(r.status===404){legacyMode=true;showApp();return}
   let j={};try{j=await r.json()}catch(e){}
   if(!r.ok){legacyMode=true;showApp();return}
   if(j.setup_required){showLogin('setup');return}
-  if(j.authenticated){currentUser=j.user||null;isAdmin=(currentUser&&currentUser.role==='admin');showApp();return}
+  if(j.authenticated){currentUser=j.user||null;isAdmin=!!(currentUser&&currentUser.role==='admin');showApp();return}
   showLogin('login');
 }
-
-/* ---------------- Offline ---------------- */
 function offline(){
+  backendOnline=false;
   if(Date.now()-lastOfflineToast>8000){lastOfflineToast=Date.now();aviso('Backend offline — rode node server.js')}
-  const m=$('modo');if(m)m.textContent='Backend offline — rode node server.js';
   const dot=$('footDot');dot.classList.remove('on');dot.classList.add('warn');
-  $('footStatus').textContent='Backend offline';
-  $('offlineBar').classList.add('show');
+  $('footStatus').textContent='Backend offline';$('offlineBar').classList.add('show');
 }
 function online(hostname,version){
   backendOnline=true;
-  const m=$('modo');if(m)m.textContent='Backend real • online • '+hostname+(version?' • v'+version:'');
   const dot=$('footDot');dot.classList.add('on');dot.classList.remove('warn');
   $('footStatus').textContent='VPS online'+(version?' • v'+version:'');
   $('offlineBar').classList.remove('show');
 }
 
-/* ---------------- Início / Projetos ---------------- */
-const KNOWN_DEVICES=['Tablet M10','A05'];
-async function loadProjects(){
+/* ---------- atualização ---------- */
+let updateDismissed=false;
+async function checkUpdateBanner(){
+  if(updateDismissed)return;
   try{
-    const st=await api('/api/status');
+    const d=await api('/api/update/status');
+    if(d&&d.updateAvailable){
+      $('updateText').textContent='Há uma atualização disponível'+(d.behind?' ('+d.behind+' commit'+(d.behind>1?'s':'')+' atrás)':'')+', deseja atualizar?';
+      $('updateBar').classList.add('show');
+    }else $('updateBar').classList.remove('show');
+  }catch(e){$('updateBar').classList.remove('show')}
+}
+$('updateLater').addEventListener('click',()=>{updateDismissed=true;$('updateBar').classList.remove('show')});
+$('updateNow').addEventListener('click',async()=>{
+  if(!await confirmDlg('Atualizar a VPS','O servidor vai baixar a atualização e reiniciar. Projetos em execução podem parar durante o reinício.','Atualizar'))return;
+  const b=$('updateNow');b.disabled=true;b.textContent='Atualizando…';
+  try{await postJson('/api/update/apply',{confirm:true})}
+  catch(e){if(e.code!==0){aviso(errText(e));b.disabled=false;b.textContent='Atualizar';return}}
+  $('updateText').textContent='Atualizando e reiniciando o servidor… aguardando voltar.';
+  const t0=Date.now();
+  const poll=async()=>{
+    try{
+      const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include'});
+      if(r.ok||r.status===401){aviso('Servidor de volta. Recarregando o painel.');location.reload();return}
+    }catch(e){}
+    if(Date.now()-t0>120000){$('updateText').textContent='O servidor ainda não voltou depois de 2 minutos. Verifique o Termux e recarregue a página.';b.disabled=false;b.textContent='Atualizar';return}
+    setTimeout(poll,2000);
+  };
+  setTimeout(poll,2500);
+});
+
+/* ---------- cache de projetos ---------- */
+async function loadProjectsCache(){
+  try{
+    statusCache=await api('/api/status');
     const d=await api('/api/projects');
-    lastStatus={freeMB:st.freeMB,totalMB:st.totalMB};
-    apps=d.projects.map(p=>({n:p.name,m:p.memoryMB,on:p.online,d:p.device}));
-    devs={'Este aparelho':st.totalMB||1800};
-    for(const a of apps){if(a.d==='Tablet M10')devs['Tablet M10']=1800;if(a.d==='A05')devs['A05']=3800;}
-    online(st.hostname,st.version);
-    draw();loadEditorProjects();
-  }catch(e){if(e.code===401)return;backendOnline=false;offline();draw();loadEditorProjects();}
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,device:p.device||'Este aparelho'}));
+    online(statusCache.hostname,statusCache.version);
+  }catch(e){if(e.code!==401)offline()}
+  return projects;
 }
-let lastDrawKey='';
-function draw(force){
-  const key=JSON.stringify({apps:apps,devs:devs,free:lastStatus.freeMB,total:lastStatus.totalMB});
-  if(!force&&key===lastDrawKey)return;lastDrawKey=key;
-  $('resumo').textContent=apps.filter(a=>a.on).length+' de '+apps.length+' projetos online';
-  const devsEl=$('devs');clear(devsEl);
-  if(!Object.keys(devs).length){
-    const box=el('div','card');
-    box.appendChild(el('h2',null,'Backend offline'));
-    box.appendChild(el('p','mu','Rode node server.js no Termux para ligar a VPS.'));
-    devsEl.appendChild(box);
-  }else{
-    for(const [d,t] of Object.entries(devs)){
-      const box=el('div','card');
-      box.appendChild(el('h2',null,d));
-      const line=el('p');
-      const free=d==='Este aparelho'&&lastStatus.freeMB!=null?lastStatus.freeMB:Math.max(0,t-apps.filter(a=>a.on&&a.d===d).reduce((s,a)=>s+a.m,0));
-      const big=el('span','big',String(free));line.appendChild(big);
-      line.appendChild(document.createTextNode(' '));
-      line.appendChild(el('span','mu','MB livres para projetos'));
-      box.appendChild(line);
-      const usedPct=t?Math.min(100,Math.round((t-free)/t*100)):0;
-      const mem=el('div','mem');const bar=el('i');bar.style.width=usedPct+'%';mem.appendChild(bar);box.appendChild(mem);
-      const here=apps.filter(a=>a.on&&a.d===d);
-      if(!here.length)box.appendChild(el('p','mu','Nenhum projeto aqui. Escolha este aparelho em Projetos.'));
-      for(const a of here){
-        const row=el('div','row');
-        row.appendChild(el('span','grow',a.n));
-        row.appendChild(el('span','mu',a.m+' MB'));
-        box.appendChild(row);
-      }
-      devsEl.appendChild(box);
-    }
-  }
-  const lista=$('lista');clear(lista);
-  if(!apps.length){lista.appendChild(el('p','mu','Nenhum projeto ainda. Toque em Adicionar projeto.'));return}
-  apps.forEach((a,i)=>{
-    const row=el('div','row');
-    const info=el('div','grow');
-    info.appendChild(el('h2',null,a.n));
-    const st=el('span','mu',(a.on?'Online':'Parado')+', '+a.m+' MB');info.appendChild(st);
-    row.appendChild(info);
-    const sel=document.createElement('select');sel.dataset.i=i;sel.setAttribute('aria-label','Aparelho de '+a.n);
-    const opts=[...new Set(['Este aparelho',...KNOWN_DEVICES,...Object.keys(devs),a.d])];
-    for(const d of opts){const o=el('option',null,d);if(d===a.d)o.selected=true;sel.appendChild(o)}
-    row.appendChild(sel);
-    const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(a.on));sw.setAttribute('aria-label','Ligar '+a.n);sw.dataset.i=i;
-    row.appendChild(sw);
-    lista.appendChild(row);
-  });
+function projectSelect(id){
+  const sel=document.createElement('select');if(id)sel.id=id;sel.setAttribute('aria-label','Projeto');
+  if(!projects.length){const o=el('option',null,'(nenhum projeto)');o.value='';sel.appendChild(o)}
+  for(const p of projects){const o=el('option',null,p.name);o.value=p.name;sel.appendChild(o)}
+  return sel;
 }
-const toggling=new Set();
-$('lista').addEventListener('click',async e=>{
-  const b=e.target.closest('.sw');if(!b)return;
-  const a=apps[+b.dataset.i];if(!a||toggling.has(a.n))return;
-  toggling.add(a.n);
-  a.on=!a.on;draw(true);
+const KNOWN_DEVICES=['Este aparelho','Tablet M10','A05'];
+async function toggleProject(p,sw){
+  const target=!p.online;sw.setAttribute('aria-checked',String(target));
   try{
-    if(a.on){await api('/api/projects/'+encodeURIComponent(a.n)+'/start',{method:'POST'});aviso(a.n+' ligado')}
-    else{await api('/api/projects/'+encodeURIComponent(a.n)+'/stop',{method:'POST'});aviso(a.n+' parado')}
-  }catch(err){if(err.code===401)return;a.on=!a.on;draw(true);aviso(err.message||'Falha ao ligar/parar')}
-  toggling.delete(a.n);
-  loadProjects();
-});
-$('lista').addEventListener('change',async e=>{
-  const a=apps[+e.target.dataset.i];if(!a)return;
-  try{await api('/api/projects/'+encodeURIComponent(a.n)+'/move',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device:e.target.value})});aviso(a.n+' movido para '+e.target.value);loadProjects();}
-  catch(err){if(err.code===401)return;offline();aviso(err.message||'Falha ao mover')}
-});
-$('novo').addEventListener('click',()=>{const f=$('folha');if(!f.open)f.showModal()});
+    await api('/api/projects/'+encodeURIComponent(p.name)+'/'+(target?'start':'stop'),{method:'POST'});
+    p.online=target;aviso(p.name+(target?' ligado':' parado'));
+  }catch(e){sw.setAttribute('aria-checked',String(p.online));if(e.code!==401)aviso(errText(e))}
+  loadProjectsCache().then(()=>{if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()});
+}
+function projectRow(p,full){
+  const row=el('div','row');
+  const info=el('div','grow');
+  const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+  title.appendChild(el('h3',null,p.name));
+  title.appendChild(pill(p.online?'pill-ok':'pill-mut',p.online?'Online':'Parado'));
+  info.appendChild(title);
+  info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device));
+  row.appendChild(info);
+  if(full){
+    const sel=document.createElement('select');sel.setAttribute('aria-label','Aparelho de '+p.name);
+    const opts=[...new Set([...KNOWN_DEVICES,p.device])];
+    for(const d of opts){const o=el('option',null,d);o.value=d;if(d===p.device)o.selected=true;sel.appendChild(o)}
+    sel.addEventListener('change',async()=>{
+      try{await postJson('/api/projects/'+encodeURIComponent(p.name)+'/move',{device:sel.value});aviso(p.name+' movido para '+sel.value);await loadProjectsCache();LOADERS.projetos()}
+      catch(e){if(e.code!==401)aviso(errText(e))}
+    });
+    row.appendChild(sel);
+    row.appendChild(btn('Editor','btn-sm',()=>{editorProject=p.name;location.hash='editor'}));
+    row.appendChild(btn('Arquivos','btn-sm',()=>{filesProject=p.name;filesPath='';location.hash='arquivos'}));
+  }
+  const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(p.online));
+  sw.setAttribute('aria-label','Ligar '+p.name);
+  sw.addEventListener('click',()=>toggleProject(p,sw));
+  row.appendChild(sw);return row;
+}
+
+/* ---------- Início ---------- */
+LOADERS.inicio=async()=>{
+  const sec=$('inicio');clear(sec);
+  pageHead(sec,'Painel da VPS','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  await loadProjectsCache();
+  if(currentScreen!=='inicio')return;
+  clear(box);
+  if(!statusCache&&!backendOnline){errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.inicio());return}
+  const st=statusCache||{};
+  const grid=el('div','grid4');
+  grid.appendChild(statCard((st.projectsOnline!=null?st.projectsOnline:projects.filter(p=>p.online).length)+' / '+(st.projectsTotal!=null?st.projectsTotal:projects.length),'Projetos online'));
+  grid.appendChild(statCard(fmtMB(st.freeMB),'Memória livre'));
+  grid.appendChild(statCard(fmtMB(st.totalMB),'Memória total'));
+  grid.appendChild(statCard(fmtUptime(st.uptimeSec),'Tempo ligado'+(st.hostname?' • '+st.hostname:'')));
+  box.appendChild(grid);
+  if(st.totalMB){
+    const c=card('Memória do aparelho');const used=st.totalMB-(st.freeMB||0);
+    const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,Math.round(used/st.totalMB*100))+'%';bar.appendChild(i);c.appendChild(bar);
+    c.appendChild(el('p','mu',fmtMB(used)+' usados de '+fmtMB(st.totalMB)+(st.version?' • painel v'+st.version:'')));
+    box.appendChild(c);
+  }
+  const c2=card('Projetos',projects.length?'Ligue ou pare direto daqui.':'');
+  if(!projects.length)emptyBox(c2,'Nenhum projeto ainda','Crie o primeiro em Projetos.');
+  else projects.forEach(p=>c2.appendChild(projectRow(p,false)));
+  box.appendChild(c2);
+  const quick=card('Acesso rápido');
+  const t=el('div','toolbar');
+  [['editor','Abrir editor'],['terminal','Abrir terminal'],['monitor','Ver monitor'],['backups','Fazer backup'],['seguranca','Está seguro?']].forEach(([id,label])=>{
+    t.appendChild(btn(label,'btn-sm',()=>{location.hash=id}));
+  });
+  quick.appendChild(t);box.appendChild(quick);
+};
+
+/* ---------- Projetos ---------- */
+LOADERS.projetos=async()=>{
+  const sec=$('projetos');clear(sec);
+  pageHead(sec,'Projetos','Projetos','Ligue, pare e mova projetos entre aparelhos.',[
+    btn('Atualizar','',()=>LOADERS.projetos()),
+    btn('Adicionar projeto','btn-p',()=>{const f=$('folha');if(!f.open)f.showModal()})
+  ]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  await loadProjectsCache();
+  if(currentScreen!=='projetos')return;
+  clear(box);
+  if(!backendOnline&&!projects.length){errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.projetos());return}
+  const c=card(null,null);
+  if(!projects.length)emptyBox(c,'Nenhum projeto ainda','Toque em Adicionar projeto para criar o primeiro.');
+  else projects.forEach(p=>c.appendChild(projectRow(p,true)));
+  box.appendChild(c);
+};
 $('fechar').addEventListener('click',()=>$('folha').close());
 $('folha').addEventListener('click',e=>{if(e.target===$('folha'))$('folha').close()});
 $('folha').addEventListener('close',()=>{$('nome').value='';$('repo').value=''});
-$('add').addEventListener('click',async ()=>{
+$('add').addEventListener('click',async()=>{
   const n=$('nome').value.trim();
   if(!/^[A-Za-z0-9._-]+$/.test(n)){aviso('Nome inválido: use letras, números, - e _');$('nome').focus();return}
-  const repo=$('repo').value.trim();
   try{
-    await api('/api/projects',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:n,repo:repo})});
-    $('folha').close();aviso('Projeto adicionado');await loadProjects();
-  }catch(err){if(err.code===401)return;aviso(err.message||'Falha ao adicionar')}
+    await postJson('/api/projects',{name:n,repo:$('repo').value.trim()});
+    $('folha').close();aviso('Projeto adicionado');await loadProjectsCache();
+    if(currentScreen==='projetos')LOADERS.projetos();
+  }catch(e){if(e.code!==401)aviso(errText(e))}
 });
 
-/* ---------------- Editor ---------------- */
-let curProj='', curFile='';
-async function loadEditorProjects(){
-  const sel=$('proj');if(!sel)return;
-  const keep=sel.value;
-  clear(sel);
-  if(!apps.length){const o=el('option',null,'(nenhum projeto)');o.value='';sel.appendChild(o)}
-  for(const a of apps){const o=el('option',null,a.n);o.value=a.n;sel.appendChild(o)}
-  if(keep&&apps.some(a=>a.n===keep))sel.value=keep;
-  curProj=sel.value||'';
-  loadFileList();
+/* ---------- Editor IDE ---------- */
+let editorProject='',openFiles=new Map(),activeFileKey='',editorBuiltFor='';
+const fileKey=(proj,path)=>proj+'\u0000'+path;
+function langOf(path){
+  const ext=(path.split('.').pop()||'').toLowerCase();
+  if(['js','mjs','cjs','jsx'].includes(ext))return 'js';
+  if(['ts','tsx'].includes(ext))return 'ts';
+  if(ext==='json')return 'json';
+  if(['html','htm','xml','svg'].includes(ext))return 'html';
+  if(ext==='css')return 'css';
+  if(ext==='py')return 'py';
+  if(['sh','bash','zsh'].includes(ext))return 'sh';
+  if(['md','markdown','txt'].includes(ext))return 'md';
+  return 'txt';
 }
-async function loadFileList(){
-  const sel=$('arq');if(!curProj){clear(sel);$('code').value='';return}
+const KEYWORDS={
+  js:'const let var function return if else for while do switch case break continue new class extends import from export default async await try catch finally throw typeof instanceof in of null undefined true false this',
+  ts:'const let var function return if else for while switch case break continue new class extends import from export default async await try catch throw interface type enum implements public private readonly null undefined true false this',
+  py:'def return if elif else for while import from class try except finally with as pass break continue lambda None True False and or not in is yield raise global print',
+  sh:'if then else elif fi for while do done case esac function return echo export local set cd exit source',
+  css:'important media keyframes from to'
+};
+function highlightCode(code,lang){
+  /* Cada trecho é escapado ANTES de entrar no HTML — código nunca vira marcação. */
+  const kw=new Set((KEYWORDS[lang]||'').split(' '));
+  let out='',i=0;const n=code.length;
+  const push=(cls,text)=>{out+=cls?'<span class="'+cls+'">'+escapeHtml(text)+'</span>':escapeHtml(text)};
+  while(i<n){
+    const rest=code.slice(i);let m;
+    if(lang==='html'&&(m=rest.match(/^<!--[\s\S]*?-->/))){push('tok-com',m[0]);i+=m[0].length;continue}
+    if((lang==='js'||lang==='ts'||lang==='css')&&(m=rest.match(/^\/\*[\s\S]*?\*\//))){push('tok-com',m[0]);i+=m[0].length;continue}
+    if((lang==='js'||lang==='ts')&&(m=rest.match(/^\/\/[^\n]*/))){push('tok-com',m[0]);i+=m[0].length;continue}
+    if((lang==='py'||lang==='sh')&&(m=rest.match(/^#[^\n]*/))){push('tok-com',m[0]);i+=m[0].length;continue}
+    if(lang==='html'&&(m=rest.match(/^<\/?[A-Za-z][^>\s]*/))){push('tok-tag',m[0]);i+=m[0].length;continue}
+    if(lang==='md'&&(m=rest.match(/^#{1,6}[^\n]*/))){push('tok-kw',m[0]);i+=m[0].length;continue}
+    if((m=rest.match(/^("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)/))){push('tok-str',m[0]);i+=m[0].length;continue}
+    if((m=rest.match(/^\b\d+(?:\.\d+)?\b/))){push('tok-num',m[0]);i+=m[0].length;continue}
+    if(lang==='json'&&(m=rest.match(/^[A-Za-z_$][\w$-]*(?=\s*:)/))){push('tok-prop',m[0]);i+=m[0].length;continue}
+    if(lang==='css'&&(m=rest.match(/^[a-z-]+(?=\s*:)/))){push('tok-prop',m[0]);i+=m[0].length;continue}
+    if((m=rest.match(/^[A-Za-z_$][\w$-]*/))){
+      const word=m[0];
+      if(kw.has(word))push('tok-kw',word);
+      else if(/^\s*\(/.test(rest.slice(word.length)))push('tok-fn',word);
+      else if(lang==='html'&&rest[word.length]==='=')push('tok-attr',word);
+      else push(null,word);
+      i+=word.length;continue;
+    }
+    push(null,code[i]);i++;
+  }
+  return out+'\n';
+}
+async function fetchFileContent(proj,path){
   try{
-    const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/files');
-    const files=(d.files&&d.files.length?d.files:['server-app.js','package.json']);
-    const keepFile=files.includes(curFile)?curFile:files[0];
-    clear(sel);
-    for(const f of files){const o=el('option',null,f);if(f===keepFile)o.selected=true;sel.appendChild(o)}
-    curFile=keepFile||'';
-    if(curFile)loadFile();
-  }catch(e){if(e.code===401)return;offline()}
+    const d=await api('/api/files/content?project='+encodeURIComponent(proj)+'&path='+encodeURIComponent(path));
+    return typeof d==='string'?d:(d.content!=null?d.content:'');
+  }catch(e){
+    if(e.code!==404)throw e;
+    const d=await api('/api/projects/'+encodeURIComponent(proj)+'/file?path='+encodeURIComponent(path));
+    return d.content||'';
+  }
 }
-async function loadFile(){
-  if(!curProj||!curFile)return;
-  try{const d=await api('/api/projects/'+encodeURIComponent(curProj)+'/file?path='+encodeURIComponent(curFile));$('code').value=d.content;}
+async function saveFileContent(f){
+  try{await api('/api/files/content',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({project:f.project,path:f.path,content:f.content})})}
   catch(e){
-    if(e.code===401)return;
-    if(curFile==='server-app.js')$('code').value='console.log("teste VPS online");\nsetInterval(() => console.log("vivo"), 5000);\n';
-    else if(curFile==='package.json')$('code').value='{\n  "name": "'+curProj+'",\n  "scripts": { "start": "node server-app.js" }\n}\n';
-    else $('code').value='';
+    if(e.code!==404)throw e;
+    await postJson('/api/projects/'+encodeURIComponent(f.project)+'/file',{path:f.path,content:f.content,message:'atualização pelo editor'});
   }
 }
-$('proj').addEventListener('change',()=>{curProj=$('proj').value;loadFileList()});
-$('arq').addEventListener('change',()=>{curFile=$('arq').value;loadFile()});
-$('env').addEventListener('click',async ()=>{
-  if(!curProj||!curFile){aviso('Escolha um projeto e um arquivo');return}
-  const msg=$('msg').value.trim()||'atualização';
-  try{
-    await api('/api/projects/'+encodeURIComponent(curProj)+'/file',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:curFile,content:$('code').value,message:msg})});
-    $('msg').value='';aviso('Alterações salvas em '+curFile);loadFileList();
-  }catch(e){if(e.code===401)return;offline();aviso(e.message||'Falha ao salvar')}
-});
-
-/* ---------------- Terminal ---------------- */
-let cmdBusy=false;
-async function rodaCmd(){
-  if(cmdBusy)return;
-  const c=$('cmd').value.trim(),o=$('out');if(!c)return;$('cmd').value='';
-  if(c==='limpar'){o.textContent='$ ';return}
-  if(!backendOnline){o.textContent+='\nBackend offline — rode node server.js\n$ ';o.scrollTop=o.scrollHeight;return}
-  cmdBusy=true;$('cmd').disabled=true;const btn=$('enviar');if(btn)btn.disabled=true;
-  o.textContent+=c+'\n';o.scrollTop=o.scrollHeight;
-  try{
-    const d=await api('/api/exec',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({command:c})});
-    o.textContent+=(d.output||'')+'\n$ ';
-  }catch(err){if(err.code===401)return;o.textContent+='Erro: '+(err.message||err)+'\n$ '}
-  o.scrollTop=o.scrollHeight;cmdBusy=false;$('cmd').disabled=false;if(btn)btn.disabled=false;$('cmd').focus();
+LOADERS.editor=async()=>{
+  const sec=$('editor');
+  if(editorBuiltFor===editorProject&&sec.firstChild){refreshEditorChrome();return}
+  clear(sec);
+  pageHead(sec,'Código','Editor','IDE do projeto: árvore de arquivos, abas, Git, terminal e IA.',[
+    btn('Conectar GitHub','',()=>{location.hash='ajustes'})
+  ]);
+  const ide=el('div','ide');sec.appendChild(ide);
+  const bar=el('div','ide-bar');
+  if(!projects.length)await loadProjectsCache();
+  if(!editorProject&&projects.length)editorProject=projects[0].name;
+  const sel=projectSelect('edProj');sel.value=editorProject;
+  sel.addEventListener('change',()=>{editorProject=sel.value;editorBuiltFor='';LOADERS.editor()});
+  bar.appendChild(sel);
+  bar.appendChild(btn('Salvar (Ctrl+S)','btn-p btn-sm',saveActiveFile));
+  bar.appendChild(btn('Git','btn-sm',()=>toggleIdePanel('git')));
+  bar.appendChild(btn('Terminal','btn-sm',()=>toggleIdePanel('term')));
+  bar.appendChild(btn('IA','btn-sm',()=>toggleIdePanel('ai')));
+  bar.appendChild(btn('Recarregar árvore','btn-sm',()=>loadTree()));
+  ide.appendChild(bar);
+  const body=el('div','ide-body');
+  const tree=el('div','ide-tree');tree.id='edTree';body.appendChild(tree);
+  const main=el('div','ide-main');
+  const tabs=el('div','ide-tabs');tabs.id='edTabs';main.appendChild(tabs);
+  const wrap=el('div','code-wrap');wrap.id='edWrap';
+  const gutter=el('div','gutter');gutter.id='edGutter';
+  const scroll=el('div','code-scroll');
+  const pre=document.createElement('pre');pre.id='edPre';const codeEl=document.createElement('code');codeEl.id='edCode';pre.appendChild(codeEl);
+  const ta=document.createElement('textarea');ta.id='edTa';ta.spellcheck=false;ta.setAttribute('aria-label','Código');
+  ta.placeholder='Abra um arquivo na árvore ao lado.';
+  scroll.appendChild(pre);scroll.appendChild(ta);
+  const mini=document.createElement('canvas');mini.className='minimap';mini.id='edMini';mini.title='Minimapa — clique para pular';
+  wrap.appendChild(gutter);wrap.appendChild(scroll);wrap.appendChild(mini);
+  main.appendChild(wrap);
+  const status=el('div','ide-status');status.id='edStatus';main.appendChild(status);
+  body.appendChild(main);ide.appendChild(body);
+  const gitP=el('div','ide-panel');gitP.id='edGit';ide.appendChild(gitP);
+  const termP=el('div','ide-panel');termP.id='edTerm';ide.appendChild(termP);
+  const aiP=el('div','ide-panel');aiP.id='edAi';ide.appendChild(aiP);
+  buildIdeTerminal(termP);buildIdeAi(aiP);
+  ta.addEventListener('input',()=>{
+    const f=openFiles.get(activeFileKey);if(!f)return;
+    f.content=ta.value;f.dirty=true;renderCode();renderTabs();
+  });
+  ta.addEventListener('scroll',syncCodeScroll);
+  ta.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();saveActiveFile()}
+    if(e.key==='Tab'){e.preventDefault();const s=ta.selectionStart;ta.setRangeText('  ',s,ta.selectionEnd,'end');ta.dispatchEvent(new Event('input'))}
+  });
+  mini.addEventListener('click',e=>{
+    const r=mini.getBoundingClientRect();const ratio=(e.clientY-r.top)/r.height;
+    ta.scrollTop=ratio*ta.scrollHeight-ta.clientHeight/2;syncCodeScroll();
+  });
+  editorBuiltFor=editorProject;
+  loadTree();refreshEditorChrome();
+};
+function toggleIdePanel(which){
+  const map={git:'edGit',term:'edTerm',ai:'edAi'};
+  for(const k of Object.keys(map)){const p=$(map[k]);if(p)p.classList.toggle('show',k===which&&!p.classList.contains('show'))}
+  if(which==='git'&&$('edGit').classList.contains('show'))loadGitPanel();
 }
-$('cmd').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();rodaCmd()}});
-$('enviar').addEventListener('click',rodaCmd);
-
-/* ---------------- Banco de dados ---------------- */
-const DB_KEYS=['chave_api','meta_do_mes','estado_bot'];
-async function loadDb(){
-  let stored=[];
-  try{const d=await api('/api/db');stored=d.keys.map(k=>k.key);}catch(e){if(e.code===401)return;offline()}
-  const all=[...new Set([...DB_KEYS,...stored])];
-  const box=$('db');clear(box);
-  for(const k of all){
-    const row=el('div','row');
-    row.appendChild(el('span','grow',k));
-    row.appendChild(el('span','mu','••••••••'));
-    const input=document.createElement('input');input.dataset.k=k;input.placeholder='Novo valor';input.setAttribute('aria-label','Novo valor para '+k);
-    row.appendChild(input);
-    const b=el('button','btn btn-sm','Salvar');b.dataset.k=k;row.appendChild(b);
-    box.appendChild(row);
+async function loadTree(){
+  const tree=$('edTree');if(!tree)return;
+  if(!editorProject){emptyBox(tree,'Nenhum projeto','Crie um projeto em Projetos.');return}
+  loadingBox(tree,'Carregando arquivos…');
+  try{const kids=await fetchEntries(editorProject,'');clear(tree);renderTreeLevel(tree,kids,'')}
+  catch(e){if(e.code!==401)errorBox(tree,e,loadTree)}
+}
+async function fetchEntries(proj,path){
+  try{
+    const d=await api('/api/files?project='+encodeURIComponent(proj)+'&path='+encodeURIComponent(path));
+    return (d.entries||[]).map(en=>({name:en.name,type:en.type,size:en.size,modifiedAt:en.modifiedAt}));
+  }catch(e){
+    if(e.code!==404||path)throw e;
+    const d=await api('/api/projects/'+encodeURIComponent(proj)+'/files');
+    return (d.files||[]).map(f=>({name:f,type:'file'}));
   }
 }
-$('db').addEventListener('click',async e=>{
-  const b=e.target.closest('button');if(!b)return;
-  const k=b.dataset.k;
-  const input=document.querySelector('input[data-k="'+CSS.escape(k)+'"]');
-  const v=input?input.value.trim():'';
-  if(!v){aviso('Digite um valor para '+k);return}
-  try{await api('/api/db',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:k,value:v})});if(input)input.value='';aviso(k+' salvo');}
-  catch(err){if(err.code===401)return;offline();aviso(err.message||'Falha ao salvar')}
-});
-
-/* ---------------- Registros ---------------- */
-let so=false;
-async function loadLogs(){
-  try{const d=await api('/api/logs?errors_only='+(so?1:0));$('log').textContent=d.logs||'(sem registros ainda)';$('log').scrollTop=$('log').scrollHeight;}
-  catch(e){if(e.code===401)return;offline();$('log').textContent='Backend offline — rode node server.js';}
-}
-$('erros').addEventListener('click',()=>{so=!so;$('erros').textContent=so?'Ver tudo':'Ver só erros';$('erros').setAttribute('aria-pressed',String(so));loadLogs()});
-
-/* ---------------- Chaves de IA ---------------- */
-let keyOrder=[];try{keyOrder=JSON.parse(localStorage.getItem('keyOrder'))||[]}catch(e){}
-let keyState=[];
-async function loadKeys(){
-  try{
-    const d=await api('/api/keys');
-    keyState=d.keys;
-    const order=[...keyOrder.filter(p=>keyState.some(k=>k.provider===p)),...keyState.map(k=>k.provider).filter(p=>!keyOrder.includes(p))];
-    keyOrder=order;try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(x){}
-    const box=$('keys');clear(box);
-    if(!keyState.length){box.appendChild(el('p','mu','Nenhuma chave ainda. Adicione a primeira abaixo.'))}
-    for(const k of keyState){
-      const i=order.indexOf(k.provider);
-      const row=el('div','row');
-      const info=el('div','grow');
-      info.appendChild(el('h2',null,(i+1)+'. '+k.provider));
-      info.appendChild(el('span','mu',k.has_key?'•••• guardada':'sem chave'));
-      row.appendChild(info);
-      if(i){const up=el('button','btn btn-sm','Subir');up.dataset.s=k.provider;row.appendChild(up)}
-      const rm=el('button','btn btn-sm','Remover');rm.dataset.r=k.provider;row.appendChild(rm);
-      box.appendChild(row);
+const isDir=en=>['dir','directory','folder'].includes(String(en.type||'').toLowerCase());
+function renderTreeLevel(container,entries,basePath){
+  const sorted=[...entries].sort((a,b)=>(isDir(b)-isDir(a))||a.name.localeCompare(b.name));
+  if(!sorted.length){container.appendChild(el('p','mu small','(pasta vazia)'));return}
+  for(const en of sorted){
+    const path=basePath?basePath+'/'+en.name:en.name;
+    const item=el('button','tree-item');item.title=path;
+    item.appendChild(el('span','tw',isDir(en)?'›':'·'));
+    item.appendChild(el('span',null,en.name));
+    if(activeFileKey===fileKey(editorProject,path))item.classList.add('on');
+    container.appendChild(item);
+    if(isDir(en)){
+      const kids=el('div','tree-kids');kids.style.display='none';container.appendChild(kids);
+      let loaded=false;
+      item.addEventListener('click',async()=>{
+        const open=kids.style.display!=='none';
+        kids.style.display=open?'none':'';
+        item.firstChild.textContent=open?'›':'⌄';
+        if(!open&&!loaded){
+          loaded=true;kids.appendChild(el('p','mu small','Carregando…'));
+          try{const sub=await fetchEntries(editorProject,path);clear(kids);renderTreeLevel(kids,sub,path)}
+          catch(e){clear(kids);kids.appendChild(el('p','mu small',errText(e)))}
+        }
+      });
+    }else{
+      item.addEventListener('click',()=>openInEditor(editorProject,path));
     }
-    const active=order.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key);
-    const usa=$('usa');
-    clear(usa);
-    if(active)usa.textContent='Usando '+active.provider;
-    else{
-      usa.appendChild(document.createTextNode('Sem chave. '));
-      const a=el('a',null,'Adicionar em Ajustes');a.href='#ajustes';usa.appendChild(a);
-    }
-  }catch(e){if(e.code===401)return;offline()}
+  }
 }
-$('kadd').addEventListener('click',async ()=>{
-  const v=$('kv').value.trim();if(!v){$('kv').focus();return}
-  try{await api('/api/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:$('kp').value,key:v})});$('kv').value='';aviso('Chave adicionada');loadKeys();}
-  catch(err){if(err.code===401)return;offline();aviso(err.message||'Falha ao salvar a chave')}
-});
-$('keys').addEventListener('click',async e=>{
-  const b=e.target.closest('button');if(!b)return;
-  const p=b.dataset.s||b.dataset.r;
-  if(b.dataset.s){
-    const i=keyOrder.indexOf(p);if(i>0){const t=keyOrder[i-1];keyOrder[i-1]=keyOrder[i];keyOrder[i]=t;try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(x){}loadKeys();}
+async function openInEditor(proj,path){
+  editorProject=proj;
+  if(currentScreen!=='editor'){location.hash='editor';setTimeout(()=>openInEditor(proj,path),60);return}
+  if(editorBuiltFor!==proj){editorBuiltFor='';await LOADERS.editor()}
+  const key=fileKey(proj,path);
+  if(!openFiles.has(key)){
+    try{
+      const content=await fetchFileContent(proj,path);
+      openFiles.set(key,{project:proj,path:path,content:content,dirty:false});
+    }catch(e){if(e.code!==401)aviso(errText(e));return}
+  }
+  activeFileKey=key;refreshEditorChrome();loadTreeMark();
+}
+function loadTreeMark(){
+  document.querySelectorAll('#edTree .tree-item').forEach(it=>it.classList.toggle('on',it.title===((openFiles.get(activeFileKey)||{}).path||'')));
+}
+function refreshEditorChrome(){renderTabs();renderCode()}
+function renderTabs(){
+  const tabs=$('edTabs');if(!tabs)return;clear(tabs);
+  const mine=[...openFiles.entries()].filter(([,f])=>f.project===editorProject);
+  if(!mine.length){tabs.appendChild(el('span','mu small','Nenhum arquivo aberto — clique num arquivo da árvore.'));return}
+  for(const [key,f] of mine){
+    const tab=el('button','ide-tab'+(key===activeFileKey?' on':''));tab.title=f.path;
+    if(f.dirty)tab.appendChild(el('span','dirty'));
+    tab.appendChild(el('span',null,f.path.split('/').pop()));
+    const x=el('span','x','×');x.title='Fechar';
+    x.addEventListener('click',async e=>{
+      e.stopPropagation();
+      if(f.dirty&&!await confirmDlg('Fechar sem salvar?','“'+f.path+'” tem alterações não salvas.','Fechar sem salvar'))return;
+      openFiles.delete(key);
+      if(activeFileKey===key){const rest=[...openFiles.keys()].filter(k=>openFiles.get(k).project===editorProject);activeFileKey=rest[rest.length-1]||''}
+      refreshEditorChrome();loadTreeMark();
+    });
+    tab.appendChild(x);
+    tab.addEventListener('click',()=>{activeFileKey=key;refreshEditorChrome();loadTreeMark()});
+    tabs.appendChild(tab);
+  }
+}
+function renderCode(){
+  const ta=$('edTa'),codeEl=$('edCode'),gutter=$('edGutter'),status=$('edStatus');
+  if(!ta)return;
+  const f=openFiles.get(activeFileKey);
+  if(!f||f.project!==editorProject){
+    ta.value='';ta.disabled=true;codeEl.textContent='';clear(gutter);
+    if(status)status.textContent='Nenhum arquivo aberto.';
+    drawMinimap('');return;
+  }
+  ta.disabled=false;
+  if(ta.value!==f.content)ta.value=f.content;
+  codeEl.innerHTML=highlightCode(f.content,langOf(f.path));
+  const lines=f.content.split('\n').length;
+  clear(gutter);
+  const frag=document.createDocumentFragment();
+  for(let i=1;i<=lines;i++)frag.appendChild(el('div',null,String(i)));
+  gutter.appendChild(frag);
+  if(status){
+    clear(status);
+    status.appendChild(el('span','mono',f.path));
+    status.appendChild(el('span',null,langOf(f.path).toUpperCase()));
+    status.appendChild(el('span',null,lines+' linhas'));
+    status.appendChild(el('span',null,f.dirty?'Alterações não salvas (Ctrl+S)':'Salvo'));
+  }
+  syncCodeScroll();drawMinimap(f.content);
+}
+function syncCodeScroll(){
+  const ta=$('edTa'),pre=$('edPre'),gutter=$('edGutter');if(!ta||!pre)return;
+  pre.scrollTop=ta.scrollTop;pre.scrollLeft=ta.scrollLeft;
+  if(gutter)gutter.scrollTop=ta.scrollTop;
+  pre.style.transform='translate('+(-ta.scrollLeft)+'px,'+(-ta.scrollTop)+'px)';
+}
+function drawMinimap(content){
+  const mini=$('edMini');if(!mini)return;
+  const h=mini.parentElement?mini.parentElement.clientHeight:420;
+  mini.width=72;mini.height=Math.max(120,h);
+  const ctx=mini.getContext('2d');ctx.fillStyle='#101010';ctx.fillRect(0,0,72,mini.height);
+  const lines=String(content||'').split('\n');if(!lines.length)return;
+  const lh=Math.max(1,mini.height/Math.max(lines.length,60));
+  lines.forEach((line,i)=>{
+    const w=Math.min(64,line.trim().length*1.4);if(!w)return;
+    ctx.fillStyle=line.trim().startsWith('//')||line.trim().startsWith('#')?'#4a463f':'#9a958c';
+    ctx.fillRect(4,i*lh,w,Math.max(1,lh-0.5));
+  });
+}
+async function saveActiveFile(){
+  const f=openFiles.get(activeFileKey);
+  if(!f){aviso('Abra um arquivo primeiro.');return}
+  try{await saveFileContent(f);f.dirty=false;renderTabs();renderCode();aviso('Salvo: '+f.path)}
+  catch(e){if(e.code!==401)aviso(errText(e))}
+}
+function buildIdeTerminal(panel){
+  clear(panel);panel.appendChild(el('h3',null,'Terminal do editor'));
+  panel.appendChild(el('p','card-sub','Comandos reais via /api/exec (admin). Histórico com setas ↑ ↓.'));
+  const out=el('pre','term');out.textContent='$ ';panel.appendChild(out);
+  const row=el('div','toolbar');row.style.marginTop='10px';
+  const input=document.createElement('input');input.className='grow';input.placeholder='Comando e Enter';input.setAttribute('aria-label','Comando do editor');
+  row.appendChild(input);row.appendChild(btn('Enviar','btn-p btn-sm',()=>runExec(input,out)));
+  panel.appendChild(row);attachExecHistory(input,out);
+}
+function buildIdeAi(panel){
+  clear(panel);panel.appendChild(el('h3',null,'IA no editor'));
+  panel.appendChild(el('p','card-sub','Pergunte sobre o arquivo aberto. A resposta pode ser inserida no cursor.'));
+  const row=el('div','toolbar');
+  const sel=providerSelect();sel.id='edAiProvider';row.appendChild(sel);
+  const input=document.createElement('input');input.className='grow';input.placeholder='Ex.: explique este arquivo / corrija o erro';input.setAttribute('aria-label','Pedido para a IA');
+  row.appendChild(input);
+  const answer=el('pre','term');answer.style.display='none';
+  let lastAnswer='';
+  const ask=async()=>{
+    const q=input.value.trim();if(!q)return;
+    const f=openFiles.get(activeFileKey);
+    const prompt=f?q+'\n\nArquivo '+f.path+':\n'+f.content.slice(0,8000):q;
+    answer.style.display='';answer.textContent='Pensando…';
+    try{
+      const d=await postJson('/api/ai',{provider:sel.value,prompt:prompt});
+      lastAnswer=d.answer||'';answer.textContent=d.error?('Erro: '+d.error):(lastAnswer||'Sem resposta.');
+    }catch(e){answer.textContent=errText(e)}
+  };
+  row.appendChild(btn('Perguntar','btn-p btn-sm',ask));
+  row.appendChild(btn('Inserir no arquivo','btn-sm',()=>{
+    const f=openFiles.get(activeFileKey),ta=$('edTa');
+    if(!f||!lastAnswer){aviso('Sem resposta para inserir.');return}
+    const s=ta.selectionStart||ta.value.length;
+    ta.setRangeText('\n'+lastAnswer+'\n',s,ta.selectionEnd||s,'end');
+    ta.dispatchEvent(new Event('input'));aviso('Resposta inserida (não salva ainda).');
+  }));
+  input.addEventListener('keydown',e=>{if(e.key==='Enter')ask()});
+  panel.appendChild(row);panel.appendChild(answer);
+}
+async function loadGitPanel(){
+  const panel=$('edGit');if(!panel)return;clear(panel);
+  panel.appendChild(el('h3',null,'Git — '+editorProject));
+  const box=el('div');panel.appendChild(box);loadingBox(box,'Lendo estado do Git…');
+  let st;
+  try{st=await api('/api/git/status?project='+encodeURIComponent(editorProject))}
+  catch(e){if(e.code!==401)errorBox(box,e,loadGitPanel);return}
+  clear(box);
+  if(!st.isRepo){
+    box.appendChild(el('p','mu','Este projeto ainda não é um repositório Git.'));
+    box.appendChild(btn('Iniciar repositório (git init)','btn-p btn-sm',async()=>{
+      try{await postJson('/api/git/init',{project:editorProject});aviso('Repositório iniciado.');loadGitPanel()}
+      catch(e){aviso(errText(e))}
+    }));
     return;
   }
-  try{await api('/api/keys?provider='+encodeURIComponent(p),{method:'DELETE'});aviso('Chave removida');loadKeys();}
-  catch(err){if(err.code===401)return;offline()}
-});
-
-/* ---------------- IA ---------------- */
-function bolha(t,eu,sys){const d=el('div','msg'+(eu?' eu':sys?' sys':''),t);$('chat').appendChild(d);$('chat').scrollTop=1e6;return d}
-function limpa(){$('chat').textContent='';bolha('Olá. O que vamos ajustar no seu projeto?')}
-async function envia(q){
-  if(!q)return;
-  const prov=(keyOrder.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key)||{}).provider;
-  if(!prov){bolha(q,1);$('perg').value='';bolha('Sem chave de IA. Adicione uma em Ajustes (seção Chaves de IA).');return}
-  bolha(q,1);$('perg').value='';
-  const pensando=bolha('Pensando…');
-  try{
-    const d=await api('/api/ai',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:q,provider:prov})});
-    pensando.remove();
-    if(d.error==='no_key')bolha('Sem chave para '+prov+'. Adicione uma em Ajustes.');
-    else if(d.error)bolha('Erro: '+d.error);
-    else bolha(d.answer||'Sem resposta.');
-  }catch(e){pensando.remove();if(e.code===401)return;offline();bolha('Backend offline — rode node server.js')}
-}
-$('perguntar').addEventListener('click',()=>envia($('perg').value.trim()));
-$('perg').addEventListener('keydown',e=>{if(e.key==='Enter')$('perguntar').click()});
-$('nova').addEventListener('click',limpa);
-document.querySelector('.sug').addEventListener('click',e=>{if(e.target.tagName==='BUTTON'&&e.target.id!=='seguroBtn')envia(e.target.textContent)});
-$('seguroBtn').addEventListener('click',async()=>{
-  bolha('Está seguro?',1);
-  const pensando=bolha('Rodando a auditoria de segurança…');
-  try{
-    const d=await api('/api/security/audit');
-    pensando.remove();
-    bolha(formatAuditText(d),false,true);
-    renderAudit(d);
-  }catch(e){
-    pensando.remove();
-    if(e.code===401)return;
-    if(e.code===404)bolha('A auditoria ainda não rodou: este backend não tem a rota /api/security/audit. Atualize o servidor para a versão com segurança.',false,true);
-    else if(e.code===403)bolha('A auditoria não rodou: seu usuário não é administrador.',false,true);
-    else if(e.code===0)bolha('A auditoria não rodou: backend offline — rode node server.js.',false,true);
-    else bolha('A auditoria não rodou: '+(e.message||'erro desconhecido'),false,true);
+  const info=el('div','toolbar');
+  info.appendChild(pill('pill-info','Branch: '+(st.branch||'—')));
+  if(st.remote)info.appendChild(el('span','mono mu',st.remote));
+  info.appendChild(pill(st.clean?'pill-ok':'pill-warn',st.clean?'Limpo':'Com alterações'));
+  if(st.ahead)info.appendChild(pill('pill-mut',st.ahead+' à frente'));
+  if(st.behind)info.appendChild(pill('pill-warn',st.behind+' atrás'));
+  box.appendChild(info);
+  const changes=st.changes||[];
+  if(!changes.length)box.appendChild(el('p','mu','Nenhuma alteração pendente.'));
+  else{
+    const rows=changes.map(c=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(c.status,'mono'));tr.appendChild(td(c.path,'mono'));
+      const act=document.createElement('td');
+      act.appendChild(btn('Adicionar','btn-sm',async()=>{
+        try{await postJson('/api/git/add',{project:editorProject,paths:[c.path]});aviso('Adicionado: '+c.path);loadGitPanel()}
+        catch(e){aviso(errText(e))}
+      }));
+      tr.appendChild(act);return tr;
+    });
+    box.appendChild(tableWrap(['Estado','Arquivo',''],rows,true));
   }
-});
+  const row=el('div','toolbar');row.style.marginTop='12px';
+  const msg=document.createElement('input');msg.className='grow';msg.placeholder='Mensagem do commit';msg.setAttribute('aria-label','Mensagem do commit');
+  row.appendChild(msg);
+  row.appendChild(btn('Adicionar tudo','btn-sm',async()=>{
+    try{await postJson('/api/git/add',{project:editorProject,paths:['.']});aviso('Tudo adicionado.');loadGitPanel()}catch(e){aviso(errText(e))}
+  }));
+  row.appendChild(btn('Commit','btn-p btn-sm',async()=>{
+    if(!msg.value.trim()){aviso('Escreva a mensagem do commit.');msg.focus();return}
+    try{const d=await postJson('/api/git/commit',{project:editorProject,message:msg.value.trim()});aviso(d.output||'Commit feito.');loadGitPanel()}catch(e){aviso(errText(e))}
+  }));
+  row.appendChild(btn('Push','btn-sm',async()=>{
+    try{const d=await postJson('/api/git/push',{project:editorProject});aviso(d.output||'Push feito.');loadGitPanel()}catch(e){aviso(errText(e))}
+  }));
+  row.appendChild(btn('Pull','btn-sm',async()=>{
+    try{const d=await postJson('/api/git/pull',{project:editorProject});aviso(d.output||'Pull feito.');loadGitPanel();loadTree()}catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(row);
+  const logBox=el('div');logBox.style.marginTop='12px';box.appendChild(logBox);
+  try{
+    const d=await api('/api/git/log?project='+encodeURIComponent(editorProject));
+    const commits=d.commits||[];
+    logBox.appendChild(el('h3',null,'Histórico'));
+    if(!commits.length)logBox.appendChild(el('p','mu','Nenhum commit ainda.'));
+    else logBox.appendChild(tableWrap(['Hash','Autor','Data','Mensagem'],commits.slice(0,20).map(c=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(String(c.hash||'').slice(0,8),'mono'));tr.appendChild(td(c.author));tr.appendChild(td(fmtDate(c.date)));tr.appendChild(td(c.message));
+      return tr;
+    }),true));
+  }catch(e){logBox.appendChild(el('p','mu','Histórico indisponível: '+errText(e)))}
+}
+
+/* ---------- Terminal ---------- */
+const execHistory=[];let execBusy=false;
+async function runExec(input,out){
+  if(execBusy)return;
+  const c=input.value.trim();if(!c)return;input.value='';
+  if(c==='limpar'||c==='clear'){out.textContent='$ ';return}
+  if(c==='ajuda'||c==='help'){
+    out.textContent+='ajuda\nComandos rodam de verdade no aparelho (admin).\nAtalhos: limpar (limpa a tela), ajuda (esta lista). Setas ↑ ↓ navegam no histórico.\nExemplos: ls, pwd, node -v, pkg list-installed, df -h\n$ ';
+    out.scrollTop=out.scrollHeight;return;
+  }
+  execHistory.push(c);execBusy=true;input.disabled=true;
+  out.textContent+=c+'\n';out.scrollTop=out.scrollHeight;
+  try{
+    const d=await postJson('/api/exec',{command:c});
+    if(d.output)out.textContent+=d.output.endsWith('\n')?d.output:d.output+'\n';
+    if(d.code!=null&&d.code!==0)out.textContent+='[código de saída '+d.code+']\n';
+    out.textContent+='$ ';
+  }catch(e){out.textContent+='Erro: '+errText(e)+'\n$ '}
+  out.scrollTop=out.scrollHeight;execBusy=false;input.disabled=false;input.focus();
+}
+function attachExecHistory(input,out){
+  let idx=-1;
+  input.addEventListener('keydown',e=>{
+    if(e.key==='Enter'){e.preventDefault();idx=-1;runExec(input,out)}
+    else if(e.key==='ArrowUp'){e.preventDefault();if(execHistory.length){idx=idx<0?execHistory.length-1:Math.max(0,idx-1);input.value=execHistory[idx]}}
+    else if(e.key==='ArrowDown'){e.preventDefault();if(idx>=0){idx++;input.value=idx>=execHistory.length?'':execHistory[idx];if(idx>=execHistory.length)idx=-1}}
+  });
+}
+let termOut=null,termInput=null;
+LOADERS.terminal=()=>{
+  const sec=$('terminal');clear(sec);
+  pageHead(sec,'Shell','Terminal','Comandos reais no aparelho. Digite ajuda para ver os atalhos.',[
+    btn('Limpar','',()=>{if(termOut)termOut.textContent='$ '})
+  ]);
+  if(!termOut){termOut=el('pre','term');termOut.textContent='$ '}
+  termOut.style.height='420px';sec.appendChild(termOut);
+  const row=el('div','toolbar');row.style.marginTop='12px';
+  termInput=document.createElement('input');termInput.className='grow';
+  termInput.placeholder='Comando e Enter';termInput.setAttribute('aria-label','Comando');termInput.setAttribute('enterkeyhint','go');
+  row.appendChild(termInput);
+  row.appendChild(btn('Enviar','btn-p',()=>runExec(termInput,termOut)));
+  sec.appendChild(row);attachExecHistory(termInput,termOut);
+  sec.appendChild(el('p','mu small','O terminal exige usuário administrador. Sem permissão, o servidor responde 403 e nada é executado.'));
+};
+
+/* ---------- Arquivos ---------- */
+let filesProject='',filesPath='';
+LOADERS.arquivos=async()=>{
+  const sec=$('arquivos');clear(sec);
+  pageHead(sec,'Arquivos','Arquivos','Navegue, envie, baixe e organize os arquivos do projeto.');
+  if(!projects.length)await loadProjectsCache();
+  if(!filesProject&&projects.length)filesProject=projects[0].name;
+  const bar=el('div','toolbar');
+  const sel=projectSelect();sel.value=filesProject;
+  sel.addEventListener('change',()=>{filesProject=sel.value;filesPath='';LOADERS.arquivos()});
+  bar.appendChild(sel);
+  const upload=document.createElement('input');upload.type='file';upload.multiple=true;upload.style.display='none';
+  upload.setAttribute('aria-label','Enviar arquivos');
+  upload.addEventListener('change',async()=>{
+    for(const file of upload.files){
+      try{
+        const headers={'Content-Type':file.type||'application/octet-stream'};
+        if(authToken)headers['Authorization']='Bearer '+authToken;
+        const r=await fetch('/api/files/upload?project='+encodeURIComponent(filesProject)+'&path='+encodeURIComponent(filesPath)+'&name='+encodeURIComponent(file.name),
+          {method:'POST',headers:headers,body:file,credentials:'include'});
+        if(!r.ok){let j={};try{j=await r.json()}catch(e){}throw new ApiError(j.error||('HTTP '+r.status),r.status)}
+        aviso('Enviado: '+file.name);
+      }catch(e){aviso('Falha em '+file.name+': '+errText(e))}
+    }
+    upload.value='';LOADERS.arquivos();
+  });
+  bar.appendChild(upload);
+  bar.appendChild(btn('Enviar arquivo','btn-p',()=>upload.click()));
+  bar.appendChild(btn('Nova pasta','',async()=>{
+    const name=await promptDlg('Nova pasta','Nome da pasta em '+(filesPath||'raiz do projeto')+'.');
+    if(!name)return;
+    try{await postJson('/api/files/mkdir',{project:filesProject,path:filesPath?filesPath+'/'+name:name});aviso('Pasta criada.');LOADERS.arquivos()}
+    catch(e){aviso(errText(e))}
+  }));
+  bar.appendChild(btn('Atualizar','',()=>LOADERS.arquivos()));
+  sec.appendChild(bar);
+  const crumb=el('div','crumb');crumb.style.marginBottom='12px';
+  const parts=filesPath?filesPath.split('/'):[];
+  const rootB=el('button',null,filesProject||'projeto');
+  rootB.addEventListener('click',()=>{filesPath='';LOADERS.arquivos()});crumb.appendChild(rootB);
+  parts.forEach((part,i)=>{
+    crumb.appendChild(el('span','mu','/'));
+    const b=el('button',null,part);
+    b.addEventListener('click',()=>{filesPath=parts.slice(0,i+1).join('/');LOADERS.arquivos()});
+    crumb.appendChild(b);
+  });
+  sec.appendChild(crumb);
+  const box=el('div');sec.appendChild(box);loadingBox(box,'Carregando arquivos…');
+  if(!filesProject){emptyBox(box,'Nenhum projeto','Crie um projeto em Projetos.');return}
+  let entries;
+  try{entries=await fetchEntries(filesProject,filesPath)}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.arquivos());return}
+  if(currentScreen!=='arquivos')return;
+  clear(box);
+  const c=card(null,null);
+  if(!entries.length)emptyBox(c,'Pasta vazia','Envie um arquivo ou crie uma pasta.');
+  const sorted=[...entries].sort((a,b)=>(isDir(b)-isDir(a))||a.name.localeCompare(b.name));
+  for(const en of sorted){
+    const path=filesPath?filesPath+'/'+en.name:en.name;
+    const row=el('div','file-row');
+    row.appendChild(pill(isDir(en)?'pill-info':'pill-mut',isDir(en)?'Pasta':'Arquivo'));
+    const nameB=el('button','fname grow',en.name);
+    nameB.addEventListener('click',()=>{
+      if(isDir(en)){filesPath=path;LOADERS.arquivos()}
+      else openInEditor(filesProject,path);
+    });
+    row.appendChild(nameB);
+    row.appendChild(el('span','mu small',(en.size!=null?fmtBytes(en.size)+' • ':'')+(en.modifiedAt?fmtDate(en.modifiedAt):'')));
+    if(!isDir(en)){
+      row.appendChild(btn('Editor','btn-sm',()=>openInEditor(filesProject,path)));
+      row.appendChild(btn('Baixar','btn-sm',async()=>{
+        try{await apiDownload('/api/files/download?project='+encodeURIComponent(filesProject)+'&path='+encodeURIComponent(path),en.name)}
+        catch(e){aviso(errText(e))}
+      }));
+    }
+    row.appendChild(btn('Renomear','btn-sm',async()=>{
+      const novo=await promptDlg('Renomear','Novo nome para “'+en.name+'”.',en.name);
+      if(!novo||novo===en.name)return;
+      const to=filesPath?filesPath+'/'+novo:novo;
+      try{await postJson('/api/files/rename',{project:filesProject,from:path,to:to,path:path,newPath:to});aviso('Renomeado.');LOADERS.arquivos()}
+      catch(e){aviso(errText(e))}
+    }));
+    row.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Excluir '+(isDir(en)?'pasta':'arquivo'),'“'+path+'” será excluído'+(isDir(en)?' com todo o conteúdo':'')+'. Não dá para desfazer.','Excluir'))return;
+      try{await api('/api/files?project='+encodeURIComponent(filesProject)+'&path='+encodeURIComponent(path),{method:'DELETE'});aviso('Excluído: '+en.name);LOADERS.arquivos()}
+      catch(e){aviso(errText(e))}
+    }));
+    c.appendChild(row);
+  }
+  box.appendChild(c);
+};
+
+/* ---------- Monitor ---------- */
+let monitorTimer=null,monitorAuto=true,monHist={cpu:[],ram:[],rx:[],tx:[]},lastNet=null;
+function stopMonitorPoll(){if(monitorTimer){clearInterval(monitorTimer);monitorTimer=null}}
+function drawChart(canvas,data,max,color,label){
+  if(!canvas)return;
+  const w=canvas.clientWidth||600,h=110,dpr=window.devicePixelRatio||1;
+  canvas.width=w*dpr;canvas.height=h*dpr;
+  const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle='rgba(138,132,124,.35)';ctx.lineWidth=1;
+  [0.25,0.5,0.75].forEach(f=>{ctx.beginPath();ctx.moveTo(0,h*f);ctx.lineTo(w,h*f);ctx.stroke()});
+  if(data.length<2){ctx.fillStyle='#8a847c';ctx.font='12px '+getComputedStyle(document.body).fontFamily;ctx.fillText('Coletando dados…',8,20);return}
+  const peak=max||Math.max(...data,1);
+  ctx.beginPath();
+  data.forEach((v,i)=>{
+    const x=i/(59)*w,y=h-4-(Math.min(v,peak)/peak)*(h-14);
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke();
+  ctx.lineTo((data.length-1)/59*w,h);ctx.lineTo(0,h);ctx.closePath();
+  ctx.globalAlpha=.14;ctx.fillStyle=color;ctx.fill();ctx.globalAlpha=1;
+  ctx.fillStyle='#8a847c';ctx.font='11px '+getComputedStyle(document.body).fontFamily;
+  ctx.fillText(label,8,14);
+}
+LOADERS.monitor=()=>{
+  const sec=$('monitor');clear(sec);
+  const autoBtn=btn(monitorAuto?'Pausar atualização':'Retomar atualização','',()=>{
+    monitorAuto=!monitorAuto;LOADERS.monitor();
+  });
+  pageHead(sec,'Sistema','Monitor','CPU, memória, disco, rede e processos em tempo real (admin).',[
+    autoBtn,btn('Atualizar agora','',()=>pollMonitor(true))
+  ]);
+  const box=el('div');box.id='monBox';sec.appendChild(box);loadingBox(box,'Lendo o aparelho…');
+  pollMonitor(true);
+  stopMonitorPoll();
+  if(monitorAuto)monitorTimer=setInterval(()=>{if(currentScreen==='monitor')pollMonitor(false)},2000);
+};
+let monTick=0;
+async function pollMonitor(force){
+  const box=$('monBox');if(!box||currentScreen!=='monitor')return;
+  let d;
+  try{d=await api('/api/monitor')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.monitor());stopMonitorPoll();return}
+  if(currentScreen!=='monitor')return;
+  const cpu=d.cpu||{},mem=d.memory||{},disk=d.disk||{},net=d.network||{};
+  monHist.cpu.push(cpu.percent||0);monHist.ram.push(mem.percent||0);
+  let rxRate=0,txRate=0;const now=Date.now();
+  if(lastNet&&net.rxBytes!=null){
+    const dt=(now-lastNet.t)/1000;
+    if(dt>0){rxRate=Math.max(0,(net.rxBytes-lastNet.rx)/dt);txRate=Math.max(0,(net.txBytes-lastNet.tx)/dt)}
+  }
+  lastNet={rx:net.rxBytes||0,tx:net.txBytes||0,t:now};
+  monHist.rx.push(rxRate);monHist.tx.push(txRate);
+  for(const k of Object.keys(monHist))while(monHist[k].length>60)monHist[k].shift();
+  clear(box);
+  const grid=el('div','grid4');
+  grid.appendChild(statCard(pct(cpu.percent),'CPU'+(cpu.cores?' • '+cpu.cores+' núcleos':'')));
+  grid.appendChild(statCard(pct(mem.percent),'Memória • '+fmtMB(mem.usedMB)+' de '+fmtMB(mem.totalMB)));
+  grid.appendChild(statCard(pct(disk.percent),'Disco'+(disk.totalMB?' • '+fmtMB(disk.usedMB)+' de '+fmtMB(disk.totalMB):'')));
+  grid.appendChild(statCard(fmtUptime(d.uptimeSec),'Tempo ligado'+(d.hostname?' • '+d.hostname:'')));
+  box.appendChild(grid);
+  const charts=el('div','grid2');
+  const mk=(title,id)=>{const c=card(title);const cv=document.createElement('canvas');cv.className='chart';cv.id=id;c.appendChild(cv);return c};
+  charts.appendChild(mk('CPU (%)','chCpu'));charts.appendChild(mk('Memória (%)','chRam'));
+  charts.appendChild(mk('Rede — download','chRx'));charts.appendChild(mk('Rede — upload','chTx'));
+  box.appendChild(charts);
+  drawChart($('chCpu'),monHist.cpu,100,'#c2410c','CPU '+pct(cpu.percent)+(cpu.load?' • load '+[].concat(cpu.load).join(' / '):''));
+  drawChart($('chRam'),monHist.ram,100,'#2b5ea7','RAM '+pct(mem.percent)+' • livre '+fmtMB(mem.freeMB));
+  drawChart($('chRx'),monHist.rx,null,'#1d7a43','↓ '+fmtBytes(rxRate)+'/s • total '+fmtBytes(net.rxBytes));
+  drawChart($('chTx'),monHist.tx,null,'#7a8b6f','↑ '+fmtBytes(txRate)+'/s • total '+fmtBytes(net.txBytes));
+  if(net.interfaces&&net.interfaces.length){
+    const c=card('Interfaces de rede');
+    c.appendChild(tableWrap(['Interface','Endereço','Recebido','Enviado'],net.interfaces.map(iface=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(iface.name||iface.interface,'mono'));
+      tr.appendChild(td(iface.address||iface.ip,'mono'));
+      tr.appendChild(td(iface.rxBytes!=null?fmtBytes(iface.rxBytes):'—'));
+      tr.appendChild(td(iface.txBytes!=null?fmtBytes(iface.txBytes):'—'));
+      return tr;
+    }),true));
+    box.appendChild(c);
+  }
+  const procBox=el('div');procBox.id='procBox';box.appendChild(procBox);
+  monTick++;
+  if(force||monTick%2===0)loadProcesses(procBox);
+  else if(window._procHtml)procBox.appendChild(window._procHtml);
+}
+async function loadProcesses(box){
+  if(!box)return;
+  let d;
+  try{d=await api('/api/processes')}
+  catch(e){
+    if(e.code===401)return;
+    const c=card('Processos');c.appendChild(el('p','mu',errText(e)));clear(box);box.appendChild(c);window._procHtml=c;return;
+  }
+  const list=(d.processes||[]).slice().sort((a,b)=>(b.cpuPercent||0)-(a.cpuPercent||0));
+  const c=card('Processos',list.length+' processo(s). Encerrar exige admin e confirmação.');
+  if(!list.length)emptyBox(c,'Nenhum processo retornado','O servidor não listou processos.');
+  else c.appendChild(tableWrap(['PID','Usuário','Estado','CPU','Memória','Comando',''],list.slice(0,60).map(p=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(p.pid,'mono'));tr.appendChild(td(p.user));tr.appendChild(td(p.state));
+    tr.appendChild(td(p.cpuPercent!=null?Number(p.cpuPercent).toFixed(1)+'%':'—','num'));
+    tr.appendChild(td(p.memMB!=null?fmtMB(p.memMB):'—','num'));
+    tr.appendChild(td(p.command,'mono'));
+    const act=document.createElement('td');
+    act.appendChild(btn('Encerrar','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Encerrar processo','Enviar SIGTERM para o PID '+p.pid+' ('+String(p.command||'').slice(0,80)+')?','Encerrar'))return;
+      try{await postJson('/api/processes/'+encodeURIComponent(p.pid)+'/kill',{signal:'SIGTERM'});aviso('Sinal enviado ao PID '+p.pid);pollMonitor(true)}
+      catch(e){aviso(errText(e))}
+    }));
+    tr.appendChild(act);return tr;
+  })));
+  clear(box);box.appendChild(c);window._procHtml=c;
+}
+
+/* ---------- Portas ---------- */
+LOADERS.portas=async()=>{
+  const sec=$('portas');clear(sec);
+  pageHead(sec,'Rede','Portas','Portas abertas e em escuta no aparelho (admin).',[btn('Atualizar','',()=>LOADERS.portas())]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  let d;
+  try{d=await api('/api/ports')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.portas());return}
+  if(currentScreen!=='portas')return;
+  clear(box);
+  const list=d.ports||[];
+  const c=card(null,list.length?list.length+' porta(s) encontrada(s).':'');
+  if(!list.length)emptyBox(c,'Nenhuma porta em escuta','Nada está ouvindo na rede agora.');
+  else c.appendChild(tableWrap(['Protocolo','Endereço','Porta','Estado','PID','Processo'],list.map(p=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(String(p.proto||'').toUpperCase()));tr.appendChild(td(p.address,'mono'));
+    tr.appendChild(td(p.port,'num'));tr.appendChild(td(p.state));tr.appendChild(td(p.pid,'mono'));tr.appendChild(td(p.process,'mono'));
+    return tr;
+  }),true));
+  box.appendChild(c);
+};
+
+/* ---------- Pacotes ---------- */
+LOADERS.pacotes=async()=>{
+  const sec=$('pacotes');clear(sec);
+  pageHead(sec,'Sistema','Pacotes','Pacotes do Termux instalados no aparelho (admin).',[btn('Atualizar','',()=>LOADERS.pacotes())]);
+  const bar=el('div','toolbar');
+  const input=document.createElement('input');input.className='grow';input.placeholder='Nome do pacote (ex.: git, python, ffmpeg)';input.setAttribute('aria-label','Nome do pacote');
+  bar.appendChild(input);
+  bar.appendChild(btn('Instalar','btn-p',async()=>{
+    const name=input.value.trim();if(!name){aviso('Digite o nome do pacote.');input.focus();return}
+    if(!await confirmDlg('Instalar pacote','Instalar “'+name+'” pode levar alguns minutos.','Instalar'))return;
+    aviso('Instalando '+name+'…');
+    try{const d=await postJson('/api/packages/install',{name:name});aviso(d.output?String(d.output).slice(0,120):name+' instalado.');input.value='';LOADERS.pacotes()}
+    catch(e){aviso(errText(e))}
+  }));
+  sec.appendChild(bar);
+  const box=el('div');sec.appendChild(box);loadingBox(box,'Listando pacotes…');
+  let d;
+  try{d=await api('/api/packages')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.pacotes());return}
+  if(currentScreen!=='pacotes')return;
+  clear(box);
+  if(d.available===false||d.note){
+    box.appendChild(el('div','notice notice-warn',(d.note||'Gerenciador de pacotes indisponível neste aparelho.')+(d.manager?' Gerenciador: '+d.manager+'.':'')));
+  }
+  const list=d.installed||[];
+  const c=card('Instalados',(d.manager?'Gerenciador: '+d.manager+' • ':'')+list.length+' pacote(s).');
+  const filter=document.createElement('input');filter.className='full';filter.placeholder='Filtrar pacotes…';filter.setAttribute('aria-label','Filtrar pacotes');
+  filter.style.margin='10px 0';c.appendChild(filter);
+  const listBox=el('div');c.appendChild(listBox);
+  const render=()=>{
+    clear(listBox);
+    const q=filter.value.trim().toLowerCase();
+    const shown=list.filter(p=>!q||String(p.name).toLowerCase().includes(q));
+    if(!shown.length){emptyBox(listBox,q?'Nada encontrado':'Nenhum pacote listado',q?'Tente outro termo.':'O servidor não retornou pacotes.');return}
+    listBox.appendChild(tableWrap(['Pacote','Versão',''],shown.slice(0,300).map(p=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(p.name,'mono'));tr.appendChild(td(p.version,'mono'));
+      const act=document.createElement('td');
+      act.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+        if(!await confirmDlg('Remover pacote','Remover “'+p.name+'” do aparelho?','Remover'))return;
+        try{await postJson('/api/packages/remove',{name:p.name});aviso(p.name+' removido.');LOADERS.pacotes()}
+        catch(e){aviso(errText(e))}
+      }));
+      tr.appendChild(act);return tr;
+    }),true));
+    if(shown.length>300)listBox.appendChild(el('p','mu small','Mostrando 300 de '+shown.length+' — refine o filtro.'));
+  };
+  filter.addEventListener('input',render);render();
+  box.appendChild(c);
+};
+
+/* ---------- Agendamentos ---------- */
+LOADERS.agendamentos=async()=>{
+  const sec=$('agendamentos');clear(sec);
+  pageHead(sec,'Sistema','Agendamentos','Comandos automáticos em horários definidos (cron, admin).',[btn('Atualizar','',()=>LOADERS.agendamentos())]);
+  const form=card('Novo agendamento','Expressão cron de 5 campos: minuto hora dia mês dia-da-semana. Ex.: 0 3 * * * = todo dia às 3h.');
+  const row=el('div','toolbar');row.style.marginTop='12px';
+  const nameI=document.createElement('input');nameI.placeholder='Nome';nameI.setAttribute('aria-label','Nome do agendamento');
+  const schedI=document.createElement('input');schedI.placeholder='0 3 * * *';schedI.className='mono';schedI.setAttribute('aria-label','Expressão cron');
+  const cmdI=document.createElement('input');cmdI.className='grow';cmdI.placeholder='Comando (ex.: node backup.js)';cmdI.setAttribute('aria-label','Comando');
+  row.appendChild(nameI);row.appendChild(schedI);row.appendChild(cmdI);
+  row.appendChild(btn('Criar','btn-p',async()=>{
+    if(!nameI.value.trim()||!schedI.value.trim()||!cmdI.value.trim()){aviso('Preencha nome, horário e comando.');return}
+    try{await postJson('/api/cron',{name:nameI.value.trim(),schedule:schedI.value.trim(),command:cmdI.value.trim(),enabled:true});aviso('Agendamento criado.');LOADERS.agendamentos()}
+    catch(e){aviso(errText(e))}
+  }));
+  form.appendChild(row);sec.appendChild(form);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  let d;
+  try{d=await api('/api/cron')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.agendamentos());return}
+  if(currentScreen!=='agendamentos')return;
+  clear(box);
+  const list=d.schedules||[];
+  const c=card('Agendamentos',list.length?list.length+' tarefa(s).':'');
+  if(!list.length)emptyBox(c,'Nenhum agendamento','Crie o primeiro no formulário acima.');
+  else c.appendChild(tableWrap(['Nome','Horário','Comando','Ativo','Última execução','Próxima','Ações'],list.map(s=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(s.name));tr.appendChild(td(s.schedule,'mono'));tr.appendChild(td(s.command,'mono'));
+    const tdSw=document.createElement('td');
+    const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!s.enabled));sw.setAttribute('aria-label','Ativar '+s.name);
+    sw.addEventListener('click',async()=>{
+      const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));
+      try{await api('/api/cron/'+encodeURIComponent(s.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:s.name,schedule:s.schedule,command:s.command,enabled:next})});aviso(next?'Ativado.':'Desativado.')}
+      catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
+    });
+    tdSw.appendChild(sw);tr.appendChild(tdSw);
+    tr.appendChild(td(s.lastRunAt?fmtDate(s.lastRunAt)+(s.lastExitCode!=null?' (código '+s.lastExitCode+')':''):'nunca'));
+    tr.appendChild(td(s.nextRunAt?fmtDate(s.nextRunAt):'—'));
+    const act=document.createElement('td');
+    const acts=el('div','toolbar');acts.style.margin='0';
+    acts.appendChild(btn('Rodar agora','btn-sm',async()=>{
+      try{const r=await api('/api/cron/'+encodeURIComponent(s.id)+'/run',{method:'POST'});aviso(r.output?String(r.output).slice(0,140):'Executado.');LOADERS.agendamentos()}
+      catch(e){aviso(errText(e))}
+    }));
+    acts.appendChild(btn('Editar','btn-sm',async()=>{
+      const sched=await promptDlg('Editar horário','Expressão cron de “'+s.name+'”.',s.schedule);
+      if(sched===null)return;
+      const cmd=await promptDlg('Editar comando','Comando de “'+s.name+'”.',s.command);
+      if(cmd===null)return;
+      try{await api('/api/cron/'+encodeURIComponent(s.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:s.name,schedule:sched,command:cmd,enabled:!!s.enabled})});aviso('Atualizado.');LOADERS.agendamentos()}
+      catch(e){aviso(errText(e))}
+    }));
+    acts.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Excluir agendamento','Excluir “'+s.name+'”?','Excluir'))return;
+      try{await api('/api/cron/'+encodeURIComponent(s.id),{method:'DELETE'});aviso('Excluído.');LOADERS.agendamentos()}
+      catch(e){aviso(errText(e))}
+    }));
+    act.appendChild(acts);tr.appendChild(act);return tr;
+  })));
+  box.appendChild(c);
+};
+
+/* ---------- Backups ---------- */
+LOADERS.backups=async()=>{
+  const sec=$('backups');clear(sec);
+  pageHead(sec,'Sistema','Backups','Cópias dos projetos e dados da VPS (admin).',[
+    btn('Atualizar','',()=>LOADERS.backups()),
+    btn('Criar backup agora','btn-p',async()=>{
+      aviso('Criando backup…');
+      try{const d=await postJson('/api/backups',{});aviso('Backup criado'+(d.name?': '+d.name:'.'));LOADERS.backups()}
+      catch(e){aviso(errText(e))}
+    })
+  ]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  let d;
+  try{d=await api('/api/backups')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.backups());return}
+  if(currentScreen!=='backups')return;
+  clear(box);
+  const list=d.backups||[];
+  const c=card(null,list.length?list.length+' backup(s) guardado(s) no aparelho.':'');
+  if(!list.length)emptyBox(c,'Nenhum backup ainda','Toque em Criar backup agora.');
+  else c.appendChild(tableWrap(['Nome','Tamanho','Criado em','Ações'],list.map(b=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(b.name,'mono'));
+    tr.appendChild(td(b.sizeMB!=null?fmtMB(b.sizeMB):(b.size!=null?fmtBytes(b.size):'—'),'num'));
+    tr.appendChild(td(fmtDate(b.createdAt)));
+    const act=document.createElement('td');const acts=el('div','toolbar');acts.style.margin='0';
+    acts.appendChild(btn('Baixar','btn-sm',async()=>{
+      try{await apiDownload('/api/backups/'+encodeURIComponent(b.name)+'/download',b.name)}
+      catch(e){aviso(errText(e))}
+    }));
+    acts.appendChild(btn('Restaurar','btn-sm',async()=>{
+      if(!await confirmDlg('Restaurar backup','Restaurar “'+b.name+'” substitui os dados atuais da VPS. Faça um backup novo antes, se precisar.','Restaurar'))return;
+      aviso('Restaurando…');
+      try{await postJson('/api/backups/'+encodeURIComponent(b.name)+'/restore',{confirm:true});aviso('Backup restaurado.');LOADERS.backups()}
+      catch(e){aviso(errText(e))}
+    }));
+    acts.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Excluir backup','Excluir “'+b.name+'” para sempre?','Excluir'))return;
+      try{await api('/api/backups/'+encodeURIComponent(b.name),{method:'DELETE'});aviso('Backup excluído.');LOADERS.backups()}
+      catch(e){aviso(errText(e))}
+    }));
+    act.appendChild(acts);tr.appendChild(act);return tr;
+  }),true));
+  box.appendChild(c);
+};
+
+/* ---------- SSH ---------- */
+LOADERS.ssh=async()=>{
+  const sec=$('ssh');clear(sec);
+  pageHead(sec,'Sistema','SSH','Acesso remoto ao aparelho por chave pública (admin).',[btn('Atualizar','',()=>LOADERS.ssh())]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  let d;
+  try{d=await api('/api/ssh')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.ssh());return}
+  if(currentScreen!=='ssh')return;
+  clear(box);
+  const c=card('Servidor SSH');
+  const row=el('div','row');
+  const info=el('div','grow');
+  const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+  title.appendChild(el('h3',null,d.running?'Rodando':'Parado'));
+  title.appendChild(pill(d.running?'pill-ok':'pill-mut',d.running?'Online':'Offline'));
+  info.appendChild(title);
+  info.appendChild(el('span','mu','Porta '+(d.port||'—')+(d.running?' • conecte com: ssh -p '+(d.port||8022)+' usuario@IP-do-aparelho':'')));
+  row.appendChild(info);
+  row.appendChild(btn(d.running?'Parar SSH':'Iniciar SSH',d.running?'btn-danger':'btn-p',async()=>{
+    try{await postJson('/api/ssh/'+(d.running?'stop':'start'),{});aviso(d.running?'SSH parado.':'SSH iniciado.');LOADERS.ssh()}
+    catch(e){aviso(errText(e))}
+  }));
+  c.appendChild(row);
+  if(d.note)c.appendChild(el('div','notice notice-warn',d.note));
+  box.appendChild(c);
+  const keys=card('Chaves autorizadas','Só as chaves listadas aqui conseguem entrar. Cole a chave pública (começa com ssh-ed25519 ou ssh-rsa).');
+  const list=d.authorizedKeys||[];
+  if(!list.length)emptyBox(keys,'Nenhuma chave autorizada','Adicione a primeira abaixo — sem chave, ninguém entra por SSH.');
+  else keys.appendChild(tableWrap(['Tipo','Comentário','Impressão digital',''],list.map(k=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(k.type,'mono'));tr.appendChild(td(k.comment));tr.appendChild(td(k.fingerprint,'mono'));
+    const act=document.createElement('td');
+    act.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Remover chave','Esta chave perde o acesso SSH imediatamente.','Remover'))return;
+      try{await api('/api/ssh/keys/'+encodeURIComponent(k.fingerprint),{method:'DELETE'});aviso('Chave removida.');LOADERS.ssh()}
+      catch(e){aviso(errText(e))}
+    }));
+    tr.appendChild(act);return tr;
+  }),true));
+  const form=el('div','toolbar');form.style.marginTop='14px';
+  const input=document.createElement('input');input.className='grow mono';input.placeholder='ssh-ed25519 AAAA… comentario';input.setAttribute('aria-label','Chave pública');
+  form.appendChild(input);
+  form.appendChild(btn('Adicionar chave','btn-p',async()=>{
+    const v=input.value.trim();if(!v){aviso('Cole a chave pública.');input.focus();return}
+    try{await postJson('/api/ssh/keys',{publicKey:v});aviso('Chave adicionada.');LOADERS.ssh()}
+    catch(e){aviso(errText(e))}
+  }));
+  keys.appendChild(form);box.appendChild(keys);
+};
+
+/* ---------- Banco ---------- */
+let dbTable='',dbOffset=0;const DB_LIMIT=25;
+LOADERS.banco=async()=>{
+  const sec=$('banco');clear(sec);
+  pageHead(sec,'Dados','Banco de dados','Tabelas do banco interno (somente leitura) e valores guardados.',[btn('Atualizar','',()=>LOADERS.banco())]);
+  const tablesBox=el('div');sec.appendChild(tablesBox);loadingBox(tablesBox,'Listando tabelas…');
+  const rowsBox=el('div');sec.appendChild(rowsBox);
+  try{
+    const d=await api('/api/db/tables');
+    if(currentScreen!=='banco')return;
+    clear(tablesBox);
+    const tables=d.tables||[];
+    const c=card('Tabelas','Somente leitura — para alterar dados, use as telas do painel ou o terminal.');
+    if(!tables.length)emptyBox(c,'Nenhuma tabela','O servidor não retornou tabelas.');
+    else{
+      const grid=el('div','grid3');grid.style.margin='12px 0 0';
+      for(const t of tables){
+        const tc=el('div','card');
+        tc.appendChild(el('h3','mono',t.name));
+        tc.appendChild(el('p','mu small',(t.rows!=null?t.rows+' linha(s) • ':'')+((t.columns||[]).length)+' coluna(s)'));
+        if(t.columns&&t.columns.length)tc.appendChild(el('p','mono mu small',t.columns.map(col=>col.name+' '+(col.type||'')).join(', ')));
+        const b=btn(dbTable===t.name?'Vendo linhas':'Ver linhas',dbTable===t.name?'btn-p btn-sm':'btn-sm',()=>{
+          dbTable=t.name;dbOffset=0;LOADERS.banco();
+        });
+        b.style.marginTop='10px';tc.appendChild(b);grid.appendChild(tc);
+      }
+      c.appendChild(grid);
+    }
+    tablesBox.appendChild(c);
+  }catch(e){if(e.code!==401)errorBox(tablesBox,e,()=>LOADERS.banco())}
+  if(dbTable)loadDbRows(rowsBox);
+  const kv=card('Valores guardados (chave-valor)','Guardado no aparelho. Os valores atuais nunca aparecem na tela — digite um novo para substituir.');
+  const kvBox=el('div');kv.appendChild(kvBox);sec.appendChild(kv);
+  loadKv(kvBox);
+};
+async function loadDbRows(box){
+  clear(box);loadingBox(box,'Carregando linhas de '+dbTable+'…');
+  let d;
+  try{d=await api('/api/db/tables/'+encodeURIComponent(dbTable)+'?limit='+DB_LIMIT+'&offset='+dbOffset)}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>loadDbRows(box));return}
+  clear(box);
+  const cols=(d.columns||[]).map(c=>typeof c==='string'?c:c.name);
+  const rows=d.rows||[],total=d.total!=null?d.total:rows.length;
+  const c=card(dbTable,total+' linha(s) no total • mostrando '+(rows.length?(dbOffset+1)+'–'+(dbOffset+rows.length):'0')+' • somente leitura');
+  if(!rows.length)emptyBox(c,'Tabela vazia','Nenhuma linha nesta página.');
+  else c.appendChild(tableWrap(cols,rows.map(r=>{
+    const tr=document.createElement('tr');
+    for(const col of cols){
+      const v=Array.isArray(r)?r[cols.indexOf(col)]:r[col];
+      tr.appendChild(td(v!=null&&typeof v==='object'?JSON.stringify(v):v,'mono'));
+    }
+    return tr;
+  })));
+  const pager=el('div','toolbar');pager.style.marginTop='12px';
+  const prev=btn('Anterior','btn-sm',()=>{dbOffset=Math.max(0,dbOffset-DB_LIMIT);loadDbRows(box)});
+  prev.disabled=dbOffset===0;
+  const next=btn('Próxima','btn-sm',()=>{dbOffset+=DB_LIMIT;loadDbRows(box)});
+  next.disabled=dbOffset+rows.length>=total;
+  pager.appendChild(prev);pager.appendChild(el('span','mu','Página '+(Math.floor(dbOffset/DB_LIMIT)+1)));pager.appendChild(next);
+  c.appendChild(pager);box.appendChild(c);
+}
+const DB_KEYS=['chave_api','meta_do_mes','estado_bot'];
+async function loadKv(box){
+  let stored=[];
+  try{const d=await api('/api/db');stored=(d.keys||[]).map(k=>k.key)}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>loadKv(box));return}
+  clear(box);
+  for(const k of [...new Set([...DB_KEYS,...stored])]){
+    const row=el('div','row');
+    row.appendChild(el('span','grow mono',k));
+    row.appendChild(el('span','mu','••••••••'));
+    const input=document.createElement('input');input.placeholder='Novo valor';input.setAttribute('aria-label','Novo valor para '+k);
+    row.appendChild(input);
+    row.appendChild(btn('Salvar','btn-sm',async()=>{
+      const v=input.value.trim();if(!v){aviso('Digite um valor para '+k);return}
+      try{await postJson('/api/db',{key:k,value:v});input.value='';aviso(k+' salvo');loadKv(box)}
+      catch(e){aviso(errText(e))}
+    }));
+    box.appendChild(row);
+  }
+  const addRow=el('div','toolbar');addRow.style.marginTop='12px';
+  const newKey=document.createElement('input');newKey.placeholder='Nova chave';newKey.setAttribute('aria-label','Nova chave');
+  const newVal=document.createElement('input');newVal.className='grow';newVal.placeholder='Valor';newVal.setAttribute('aria-label','Valor da nova chave');
+  addRow.appendChild(newKey);addRow.appendChild(newVal);
+  addRow.appendChild(btn('Adicionar','btn-p btn-sm',async()=>{
+    if(!newKey.value.trim()||!newVal.value.trim()){aviso('Preencha chave e valor.');return}
+    try{await postJson('/api/db',{key:newKey.value.trim(),value:newVal.value.trim()});aviso('Chave salva.');loadKv(box)}
+    catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(addRow);
+}
+
+/* ---------- Registros ---------- */
+let logsErrorsOnly=false,auditLogCache=[];
+LOADERS.registros=async()=>{
+  const sec=$('registros');clear(sec);
+  const toggle=btn(logsErrorsOnly?'Ver tudo':'Ver só erros','',()=>{logsErrorsOnly=!logsErrorsOnly;LOADERS.registros()});
+  toggle.setAttribute('aria-pressed',String(logsErrorsOnly));
+  pageHead(sec,'Diagnóstico','Registros','Logs dos projetos e registro de ações do painel.',[toggle,btn('Atualizar','',()=>LOADERS.registros())]);
+  const pre=el('pre','term');pre.textContent='Carregando…';sec.appendChild(pre);
+  try{
+    const d=await api('/api/logs?errors_only='+(logsErrorsOnly?1:0));
+    pre.textContent=d.logs||'(sem registros ainda)';pre.scrollTop=pre.scrollHeight;
+  }catch(e){pre.textContent=errText(e)}
+  const c=card('Log de auditoria','Quem fez o quê, quando, e com qual resultado.');
+  const filter=document.createElement('input');filter.className='full';filter.placeholder='Filtrar por usuário, ação ou alvo…';
+  filter.setAttribute('aria-label','Filtrar log de auditoria');filter.style.margin='12px 0';
+  c.appendChild(filter);
+  const box=el('div');c.appendChild(box);sec.appendChild(c);
+  filter.addEventListener('input',()=>renderAuditLog(box,filter.value));
+  await loadAuditLog(box,filter.value);
+};
+function renderAuditLog(box,query){
+  if(!box)return;clear(box);
+  const q=(query||'').toLowerCase();
+  const list=auditLogCache.filter(en=>!q||[en.user,en.action,en.target,en.result].some(v=>String(v||'').toLowerCase().includes(q)));
+  if(!list.length){emptyBox(box,q?'Nada encontrado':'Nenhuma entrada',q?'Tente outro filtro.':'O log de auditoria está vazio.');return}
+  box.appendChild(tableWrap(['Quando','Usuário','Ação','Alvo','Resultado'],list.slice(-100).reverse().map(en=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(fmtDate(en.at||en.created_at||en.createdAt),'mono'));
+    tr.appendChild(td(en.user||en.username));tr.appendChild(td(en.action));tr.appendChild(td(en.target,'mono'));
+    const r=String(en.result||'').toLowerCase();
+    const act=document.createElement('td');
+    act.appendChild(pill(r.startsWith('ok')||r==='success'||r==='sucesso'?'pill-ok':r.startsWith('fail')||r.startsWith('erro')||r==='denied'?'pill-err':'pill-mut',en.result||'—'));
+    tr.appendChild(act);return tr;
+  })));
+}
+async function loadAuditLog(box,query){
+  try{const d=await api('/api/audit-log');auditLogCache=d.entries||d||[];renderAuditLog(box,query)}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>loadAuditLog(box,query))}
+}
+
+/* ---------- IA ---------- */
+let keyState=[],keyOrder=[];try{keyOrder=JSON.parse(localStorage.getItem('keyOrder'))||[]}catch(e){}
+const PROVIDERS=['NVIDIA NIM','Google','OpenRouter'];
+function providerSelect(){
+  const sel=document.createElement('select');sel.setAttribute('aria-label','Provedor de IA');
+  const names=[...new Set([...keyState.map(k=>k.provider),...PROVIDERS])];
+  for(const n of names){
+    const k=keyState.find(x=>x.provider===n);
+    const o=el('option',null,n+(k&&k.has_key?' (com chave)':' (sem chave)'));o.value=n;sel.appendChild(o);
+  }
+  const active=keyOrder.map(p=>keyState.find(k=>k.provider===p)).find(k=>k&&k.has_key)
+    ||keyState.find(k=>k.has_key);
+  if(active)sel.value=active.provider;
+  return sel;
+}
+async function loadKeys(){
+  try{
+    const d=await api('/api/keys');keyState=d.keys||[];
+    keyOrder=[...keyOrder.filter(p=>keyState.some(k=>k.provider===p)),...keyState.map(k=>k.provider).filter(p=>!keyOrder.includes(p))];
+    try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(e){}
+  }catch(e){if(e.code!==401)offline()}
+  return keyState;
+}
+let chatEl=null;
+function bolha(t,eu,sys){
+  const d=el('div','msg'+(eu?' eu':sys?' sys':''),t);
+  chatEl.appendChild(d);chatEl.scrollTop=1e6;return d;
+}
+LOADERS.ia=async()=>{
+  const sec=$('ia');clear(sec);
+  await loadKeys();
+  const active=keyState.find(k=>k.has_key);
+  pageHead(sec,'Assistente','IA',active?'Provedor com chave: '+active.provider+'.':'Nenhuma chave de IA ainda — adicione em Ajustes.',[
+    btn('Nova conversa','',()=>{clear(chatEl);bolha('Olá. O que vamos ajustar no seu projeto?')})
+  ]);
+  const c=card(null,null);
+  chatEl=el('div');chatEl.id='chat';chatEl.setAttribute('aria-live','polite');c.appendChild(chatEl);
+  bolha('Olá. O que vamos ajustar no seu projeto?');
+  const sug=el('div','sug');
+  const row=el('div','toolbar');
+  const sel=providerSelect();row.appendChild(sel);
+  const input=document.createElement('input');input.className='grow';input.placeholder='Escreva seu pedido';input.setAttribute('aria-label','Pedido');
+  row.appendChild(input);
+  const send=async(q)=>{
+    q=(q||input.value).trim();if(!q)return;
+    bolha(q,1);input.value='';
+    const pensando=bolha('Pensando…');
+    try{
+      const d=await postJson('/api/ai',{provider:sel.value,prompt:q});
+      pensando.remove();
+      if(d.error==='no_key')bolha('Sem chave para '+sel.value+'. Adicione uma em Ajustes (Chaves de IA).',false,true);
+      else if(d.error)bolha('Erro: '+d.error,false,true);
+      else bolha(d.answer||'Sem resposta.');
+    }catch(e){pensando.remove();if(e.code!==401)bolha(errText(e),false,true)}
+  };
+  row.appendChild(btn('Enviar','btn-p',()=>send()));
+  input.addEventListener('keydown',e=>{if(e.key==='Enter')send()});
+  ['Explique como otimizar um bot Node.js','Revise boas práticas de segurança para esta VPS'].forEach(s=>{
+    sug.appendChild(btn(s,'btn-sm',()=>send(s)));
+  });
+  sug.appendChild(btn('Está seguro?','btn-sm',async()=>{
+    bolha('Está seguro?',1);
+    const pensando=bolha('Rodando a auditoria de segurança…');
+    try{
+      const d=await api('/api/security/audit');pensando.remove();
+      bolha(formatAuditText(d),false,true);
+    }catch(e){pensando.remove();if(e.code!==401)bolha('A auditoria não rodou: '+errText(e),false,true)}
+  }));
+  c.appendChild(sug);c.appendChild(row);sec.appendChild(c);
+};
 function formatAuditText(d){
   const s=d.summary||{};
-  const lines=['Relatório de segurança — '+(d.generatedAt||'sem data'), 'Score: '+(d.score!=null?d.score:'não informado')];
-  lines.push('Passou: '+(s.pass!=null?s.pass:'—')+' • Falhou: '+(s.fail!=null?s.fail:'—')+' • Não verificado: '+(s.not_verified!=null?s.not_verified:'—'));
+  const lines=['Relatório de segurança — '+(d.generatedAt?fmtDate(d.generatedAt):'sem data'),
+    'Score: '+(d.score!=null?d.score:'não informado'),
+    'Passou: '+(s.pass!=null?s.pass:'—')+' • Falhou: '+(s.fail!=null?s.fail:'—')+' • Não verificado: '+(s.not_verified!=null?s.not_verified:'—')];
   for(const c of (d.checks||[])){
     const st=c.status==='pass'?'PASSOU':c.status==='fail'?'FALHOU':'NÃO VERIFICADO';
-    lines.push('- ['+st+'] '+c.name+(c.evidence?' — '+c.evidence:''));
+    lines.push('- ['+st+'] '+(c.name||c.id||'item')+(c.evidence?' — '+c.evidence:''));
   }
   return lines.join('\n');
 }
 
-/* ---------------- Conexões (GitHub / Stripe) ---------------- */
-let conns={github:{connected:false},stripe:{connected:false}};
-async function loadConnections(){
-  try{conns=await api('/api/connections');}catch(e){if(e.code===401)return;conns={github:{connected:false},stripe:{connected:false}};}
-  renderConns();updateGhButton();
-}
-function renderConns(){
-  const box=$('conns');if(!box)return;clear(box);
-  const defs=[
-    {id:'github',titulo:'GitHub',ajuda:'Crie um token em github.com/settings/tokens (clássico, escopo repo). Com ele, a VPS clona até repositórios privados.',ph:'Token do GitHub (ghp_...)'},
-    {id:'stripe',titulo:'Stripe',ajuda:'Dashboard > Developers > API keys > Secret key. Use sk_test_ para testes. Nunca compartilhe a chave.',ph:'Chave da Stripe (sk_test_...)'}
-  ];
-  for(const def of defs){
-    const c=conns[def.id]||{};
-    const card=el('div','card');
-    card.appendChild(el('h3',null,def.titulo));
-    const st=el('p','mu');
-    const dot=el('span','dot'+(c.connected?' on':''));st.appendChild(dot);
-    st.appendChild(document.createTextNode(c.connected?' Conectado':' Desconectado'));
-    if(c.connected&&c.login){st.appendChild(document.createTextNode(' como '));st.appendChild(el('b',null,c.login))}
-    if(c.connected&&c.name)st.appendChild(document.createTextNode(' — '+c.name));
-    if(c.connected&&c.livemode){st.appendChild(document.createTextNode(' • '));const warn=el('b',null,'MODO LIVE');warn.style.color='var(--md-danger-text)';st.appendChild(warn)}
-    card.appendChild(st);
-    card.appendChild(el('p','mu',def.ajuda));
-    const rowEl=el('div');rowEl.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:12px';
-    const input=document.createElement('input');input.id=def.id+'-token';input.type='password';input.className='grow';input.placeholder=def.ph;
-    rowEl.appendChild(input);
-    const connBtn=el('button','btn btn-p','Conectar');connBtn.dataset.conn=def.id;rowEl.appendChild(connBtn);
-    if(c.connected){const disc=el('button','btn','Desconectar');disc.dataset.disc=def.id;rowEl.appendChild(disc)}
-    card.appendChild(rowEl);
-    box.appendChild(card);
-  }
-}
-$('conns').addEventListener('click',async e=>{
-  const cb=e.target.closest('[data-conn]');
-  const db=e.target.closest('[data-disc]');
-  if(cb){
-    const id=cb.dataset.conn;
-    const input=$(id+'-token');
-    const v=input?input.value.trim():'';
-    if(!v){aviso(id==='github'?'Cole o token do GitHub':'Cole a chave da Stripe');if(input)input.focus();return}
-    cb.disabled=true;
-    try{
-      const d=await api('/api/'+id+'/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(id==='github'?{token:v}:{key:v})});
-      if(input)input.value='';
-      aviso(d.livemode?'Stripe conectada — ATENÇÃO: modo LIVE (pagamentos reais)!':(id==='github'?'GitHub conectado como '+(d.login||''):'Stripe conectada'));
-    }catch(err){if(err.code===401)return;aviso(err.message||'Falha ao conectar')}
-    cb.disabled=false;loadConnections();
-  }
-  if(db){
-    const id=db.dataset.disc;
-    try{await api('/api/'+id+'/disconnect',{method:'POST'});aviso(id==='github'?'GitHub desconectado':'Stripe desconectada');}
-    catch(err){if(err.code===401)return;aviso(err.message||'Falha ao desconectar')}
-    loadConnections();
-  }
-});
-function updateGhButton(){
-  const b=$('gh');if(!b)return;
-  const g=conns.github||{};
-  if(g.connected){b.textContent='GitHub: '+(g.login||'conectado');b.style.borderColor='#1d7a43';}
-  else{b.textContent='Conectar GitHub';b.style.borderColor='';}
-}
-$('gh').addEventListener('click',()=>{
-  if((conns.github||{}).connected){aviso('GitHub já conectado como '+((conns.github||{}).login||''));return}
-  location.hash='ajustes';setTimeout(()=>{const i=$('github-token');if(i)i.focus()},300);
-});
-
-/* ---------------- Aparência ---------------- */
-const cor={Preto:'',Azul:'#2f5d8a',Verde:'#3d6b4f',Vinho:'#8a3346'};
-let pref={t:'',c:'Preto',f:'1'};try{Object.assign(pref,JSON.parse(localStorage.getItem('pref'))||{})}catch(e){}
-(function buildColors(){
-  const box=$('cores');clear(box);
-  for(const n of Object.keys(cor)){
-    const b=el('button','cor');b.dataset.v=n;b.setAttribute('aria-label',n);b.style.background=cor[n]||'#141414';
-    box.appendChild(b);
-  }
-})();
-function aplica(){
-  const s=document.documentElement;
-  if(pref.t)s.dataset.theme=pref.t;else delete s.dataset.theme;
-  const c=cor[pref.c];
-  if(c){s.style.setProperty('--k',c);s.style.setProperty('--on','#fff')}
-  else{s.style.removeProperty('--k');s.style.removeProperty('--on')}
-  document.documentElement.style.zoom=pref.f;
-  for(const pair of [['tema',pref.t],['cores',pref.c],['fonte',pref.f]]){
-    $(pair[0]).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===pair[1])));
-  }
-}
-for(const pair of [['tema','t'],['cores','c'],['fonte','f']]){
-  $(pair[0]).addEventListener('click',e=>{
-    const v=e.target.dataset.v;if(v===undefined)return;
-    pref[pair[1]]=v;aplica();try{localStorage.setItem('pref',JSON.stringify(pref))}catch(x){}
-  });
-}
-
-/* ---------------- Segurança ---------------- */
-let auditLogCache=[];
+/* ---------- Segurança ---------- */
+LOADERS.seguranca=()=>{
+  const sec=$('seguranca');clear(sec);
+  pageHead(sec,'Proteção','Segurança','Auditoria, políticas de acesso, usuários e registro de ações do painel (admin).',[
+    btn('Rodar auditoria','btn-p',runAudit)
+  ]);
+  sec.appendChild(el('div','notice notice-info','A auditoria verifica autenticação, políticas de acesso, cabeçalhos, limite de requisições e registro de auditoria — e mostra a evidência de cada item. Nada aqui é simulado: um item só aparece como verificado quando foi de fato checado.'));
+  const score=el('div');score.id='auditScore';sec.appendChild(score);
+  const checks=card('Itens verificados');checks.id='auditChecksCard';
+  const when=el('p','card-sub','Última auditoria: nunca rodada');when.id='auditWhen';checks.appendChild(when);
+  const list=el('div');list.id='auditChecks';list.style.marginTop='8px';
+  list.appendChild(el('p','mu','Nenhuma auditoria rodada ainda. Toque em Rodar auditoria.'));
+  checks.appendChild(list);sec.appendChild(checks);
+  const polBox=el('div');sec.appendChild(polBox);loadPolicies(polBox);
+  const userBox=el('div');sec.appendChild(userBox);loadUsers(userBox);
+  const logCard=card('Log de auditoria','Quem fez o quê, quando, e com qual resultado.');
+  const filter=document.createElement('input');filter.className='full';filter.placeholder='Filtrar por usuário, ação ou alvo…';
+  filter.setAttribute('aria-label','Filtrar log de auditoria');filter.style.margin='12px 0';
+  logCard.appendChild(filter);
+  const logBox=el('div');logCard.appendChild(logBox);sec.appendChild(logCard);
+  filter.addEventListener('input',()=>renderAuditLog(logBox,filter.value));
+  loadAuditLog(logBox,'');
+};
 function pillFor(status){
   if(status==='pass')return['pill-ok','Passou'];
   if(status==='fail')return['pill-err','Falhou'];
   return['pill-warn','Não verificado'];
 }
 function renderAudit(d){
-  const s=d.summary||{};
-  const box=$('auditScore');clear(box);
-  const cells=[
-    {v:d.score!=null?String(d.score):'—',l:'Score da auditoria'},
-    {v:String(s.pass!=null?s.pass:0),l:'Itens que passaram',cls:'pill-ok'},
-    {v:String(s.fail!=null?s.fail:0),l:'Itens que falharam',cls:'pill-err'},
-    {v:String(s.not_verified!=null?s.not_verified:0),l:'Não verificados',cls:'pill-warn'}
-  ];
-  for(const c of cells){
-    const card=el('div','card');
-    const num=el('div','score-num',c.v);card.appendChild(num);
-    card.appendChild(el('div','stat-label',c.l));
-    box.appendChild(card);
-  }
-  $('auditWhen').textContent=d.generatedAt?new Date(d.generatedAt).toLocaleString('pt-BR'):'agora';
-  const list=$('auditChecks');clear(list);
+  const score=$('auditScore');if(!score)return;
+  const s=d.summary||{};clear(score);
+  const grid=el('div','grid4');
+  [[d.score!=null?String(d.score):'—','Score da auditoria'],
+   [String(s.pass!=null?s.pass:0),'Itens que passaram'],
+   [String(s.fail!=null?s.fail:0),'Itens que falharam'],
+   [String(s.not_verified!=null?s.not_verified:0),'Não verificados']].forEach(([v,l])=>{
+    const c=el('div','card');c.appendChild(el('div','score-num',v));c.appendChild(el('div','stat-label',l));grid.appendChild(c);
+  });
+  score.appendChild(grid);
+  const when=$('auditWhen');if(when)when.textContent='Última auditoria: '+(d.generatedAt?fmtDate(d.generatedAt):'agora');
+  const list=$('auditChecks');if(!list)return;clear(list);
   if(!d.checks||!d.checks.length){list.appendChild(el('p','mu','A auditoria não retornou itens.'));return}
   for(const c of d.checks){
     const row=el('div','check-row');
-    const p=pillFor(c.status);
-    row.appendChild(el('span','pill '+p[0],p[1]));
+    const p=pillFor(c.status);row.appendChild(pill(p[0],p[1]));
     const info=el('div','grow');
     info.appendChild(el('div',null,c.name||c.id||'Item'));
-    if(c.evidence)info.appendChild(el('div','audit-ev',c.evidence));
-    else info.appendChild(el('div','audit-ev','Sem evidência retornada — tratado como não verificado.'));
-    row.appendChild(info);
-    list.appendChild(row);
+    info.appendChild(el('div','audit-ev',c.evidence||'Sem evidência retornada — tratado como não verificado.'));
+    row.appendChild(info);list.appendChild(row);
   }
 }
-function auditUnavailable(msg){
-  const box=$('auditScore');clear(box);
-  const card=el('div','card');
-  card.appendChild(el('div','score-num','—'));
-  card.appendChild(el('div','stat-label','Auditoria indisponível'));
-  box.appendChild(card);
-  $('auditWhen').textContent='nunca rodada';
-  const list=$('auditChecks');clear(list);
-  list.appendChild(el('p','mu',msg));
-}
 async function runAudit(){
-  const btn=$('runAuditBtn');btn.disabled=true;btn.textContent='Auditando…';
+  aviso('Rodando a auditoria…');
   try{
     const d=await api('/api/security/audit');
-    renderAudit(d);
+    if(currentScreen!=='seguranca')location.hash='seguranca';
+    setTimeout(()=>renderAudit(d),30);
     aviso('Auditoria concluída — score '+(d.score!=null?d.score:'—'));
   }catch(e){
     if(e.code===401)return;
-    if(e.code===404)auditUnavailable('Este backend ainda não tem a rota /api/security/audit. A auditoria só estará disponível depois da atualização do servidor — nenhum resultado foi inventado.');
-    else if(e.code===403)auditUnavailable('Seu usuário não é administrador. A auditoria exige papel admin.');
-    else if(e.code===0)auditUnavailable('Backend offline — rode node server.js.');
-    else auditUnavailable('Falha na auditoria: '+(e.message||'erro desconhecido'));
+    aviso(errText(e));
+    const list=$('auditChecks');
+    if(list){clear(list);list.appendChild(el('p','mu','A auditoria não rodou: '+errText(e)+' Nenhum resultado foi inventado.'))}
   }
-  btn.disabled=false;btn.textContent='Rodar auditoria';
 }
-$('runAuditBtn').addEventListener('click',runAudit);
-
-async function loadPolicies(){
-  const body=$('policyRows');clear(body);
+async function loadPolicies(box){
+  clear(box);const c=card('Políticas de acesso (RLS)','Quem pode fazer o quê em cada tabela. Só administradores editam.');
+  box.appendChild(c);const listBox=el('div');c.appendChild(listBox);loadingBox(listBox);
   try{
     const d=await api('/api/security/policies');
-    const list=d.policies||d||[];
-    if(!list.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.className='mu';td.textContent='Nenhuma política retornada pelo servidor.';tr.appendChild(td);body.appendChild(tr);return}
-    for(const p of list){
+    const list=d.policies||d||[];clear(listBox);
+    if(!list.length)emptyBox(listBox,'Nenhuma política retornada','O servidor não listou políticas.');
+    else listBox.appendChild(tableWrap(['Tabela','Ação','Papel','Regra','Ativo',''],list.map(p=>{
       const tr=document.createElement('tr');
-      tr.appendChild(el('td','mono',p.table_name||p.table||'—'));
-      tr.appendChild(el('td',null,p.action||'—'));
-      tr.appendChild(el('td',null,p.role||'—'));
-      tr.appendChild(el('td','mono',p.rule||'—'));
-      const tdAct=document.createElement('td');
-      const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!(p.enabled??p.active)));sw.setAttribute('aria-label','Ativar política '+((p.table_name||p.table)||''));
+      tr.appendChild(td(p.table_name||p.table,'mono'));tr.appendChild(td(p.action));tr.appendChild(td(p.role));tr.appendChild(td(p.rule,'mono'));
+      const tdSw=document.createElement('td');
+      const sw=el('button','sw');sw.setAttribute('role','switch');
+      sw.setAttribute('aria-checked',String(!!(p.enabled!=null?p.enabled:p.active)));
+      sw.setAttribute('aria-label','Ativar política '+((p.table_name||p.table)||''));
       sw.addEventListener('click',async()=>{
-        const next=sw.getAttribute('aria-checked')!=='true';
-        sw.setAttribute('aria-checked',String(next));
-        try{await api('/api/security/policies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:p.id,table_name:(p.table_name||p.table),action:p.action,role:p.role,rule:p.rule,enabled:next})});aviso('Política atualizada')}
-        catch(err){if(err.code===401)return;sw.setAttribute('aria-checked',String(!next));aviso(err.message||'Falha ao atualizar política')}
+        const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));
+        try{await postJson('/api/security/policies',{id:p.id,table_name:(p.table_name||p.table),action:p.action,role:p.role,rule:p.rule,enabled:next});aviso('Política atualizada.')}
+        catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
       });
-      tdAct.appendChild(sw);tr.appendChild(tdAct);
-      const tdDel=document.createElement('td');
-      const del=el('button','btn btn-sm btn-danger','Remover');
-      del.addEventListener('click',async()=>{
-        if(!confirm('Remover esta política?'))return;
-        try{await api('/api/security/policies/'+encodeURIComponent(p.id),{method:'DELETE'});aviso('Política removida');loadPolicies()}
-        catch(err){if(err.code===401)return;aviso(err.message||'Falha ao remover política')}
-      });
-      tdDel.appendChild(del);tr.appendChild(tdDel);
-      body.appendChild(tr);
-    }
-  }catch(e){
-    if(e.code===401)return;
-    const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=6;td.className='mu';
-    td.textContent=e.code===404?'Políticas indisponíveis: este backend ainda não tem /api/security/policies.':e.code===403?'Seu usuário não é administrador.':('Falha ao carregar políticas: '+(e.message||'erro'));
-    tr.appendChild(td);body.appendChild(tr);
-  }
+      tdSw.appendChild(sw);tr.appendChild(tdSw);
+      const act=document.createElement('td');
+      act.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+        if(!await confirmDlg('Remover política','Remover esta política de acesso?','Remover'))return;
+        try{await api('/api/security/policies/'+encodeURIComponent(p.id),{method:'DELETE'});aviso('Política removida.');loadPolicies(box)}
+        catch(e){aviso(errText(e))}
+      }));
+      tr.appendChild(act);return tr;
+    })));
+  }catch(e){if(e.code!==401)errorBox(listBox,e,()=>loadPolicies(box))}
+  const form=el('div','toolbar');form.style.marginTop='14px';
+  const tableI=document.createElement('input');tableI.className='grow';tableI.placeholder='Tabela (ex.: projetos)';tableI.setAttribute('aria-label','Tabela');
+  const actionS=document.createElement('select');actionS.setAttribute('aria-label','Ação');
+  ['select','insert','update','delete'].forEach(a=>{const o=el('option',null,a);o.value=a;actionS.appendChild(o)});
+  const roleS=document.createElement('select');roleS.setAttribute('aria-label','Papel');
+  ['admin','user'].forEach(r=>{const o=el('option',null,r);o.value=r;roleS.appendChild(o)});
+  const ruleS=document.createElement('select');ruleS.className='grow';ruleS.setAttribute('aria-label','Regra');
+  [['allow_all','allow_all — qualquer um com o papel'],['own_only','own_only — só as próprias linhas'],['self_only','self_only — só o próprio usuário']]
+    .forEach(([v,l])=>{const o=el('option',null,l);o.value=v;ruleS.appendChild(o)});
+  form.appendChild(tableI);form.appendChild(actionS);form.appendChild(roleS);form.appendChild(ruleS);
+  form.appendChild(btn('Adicionar política','btn-p',async()=>{
+    if(!tableI.value.trim()){aviso('Digite a tabela da política.');tableI.focus();return}
+    try{await postJson('/api/security/policies',{table_name:tableI.value.trim(),action:actionS.value,role:roleS.value,rule:ruleS.value,enabled:true});aviso('Política adicionada.');loadPolicies(box)}
+    catch(e){aviso(errText(e))}
+  }));
+  c.appendChild(form);
 }
-$('polAdd').addEventListener('click',async()=>{
-  const table=$('polTable').value.trim(), action=$('polAction').value, role=$('polRole').value, rule=$('polRule').value.trim();
-  if(!table){aviso('Digite a tabela da política.');$('polTable').focus();return}
-  try{
-    await api('/api/security/policies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({table_name:table,action:action,role:role,rule:rule,enabled:true})});
-    $('polTable').value='';$('polRule').value='allow_all';aviso('Política adicionada');loadPolicies();
-  }catch(err){if(err.code===401)return;aviso(err.message||'Falha ao adicionar política')}
-});
-
-async function loadUsers(){
-  const body=$('userRows');clear(body);
+async function loadUsers(box){
+  clear(box);const c=card('Usuários do painel','Só administradores criam e removem usuários. As senhas nunca aparecem aqui.');
+  box.appendChild(c);const listBox=el('div');c.appendChild(listBox);loadingBox(listBox);
   try{
     const d=await api('/api/users');
-    const list=d.users||d||[];
-    if(!list.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=4;td.className='mu';td.textContent='Nenhum usuário retornado pelo servidor.';tr.appendChild(td);body.appendChild(tr);return}
-    for(const u of list){
+    const list=d.users||d||[];clear(listBox);
+    if(!list.length)emptyBox(listBox,'Nenhum usuário retornado','O servidor não listou usuários.');
+    else listBox.appendChild(tableWrap(['Usuário','Papel','Criado em',''],list.map(u=>{
       const tr=document.createElement('tr');
-      tr.appendChild(el('td',null,u.username||'—'));
-      tr.appendChild(el('td',null,u.role||'—'));
-      tr.appendChild(el('td','mono',(u.created_at||u.createdAt)?new Date(u.created_at||u.createdAt).toLocaleString('pt-BR'):'—'));
-      const td=document.createElement('td');
-      const del=el('button','btn btn-sm btn-danger','Remover');
-      del.disabled=currentUser&&u.username===currentUser.username;
-      del.title=del.disabled?'Você não pode remover a si mesmo':'Remover usuário';
-      del.addEventListener('click',async()=>{
-        if(!confirm('Remover o usuário '+u.username+'?'))return;
-        try{await api('/api/users/'+encodeURIComponent(u.id),{method:'DELETE'});aviso('Usuário removido');loadUsers()}
-        catch(err){if(err.code===401)return;aviso(err.message||'Falha ao remover usuário')}
+      tr.appendChild(td(u.username));tr.appendChild(td(u.role));tr.appendChild(td(fmtDate(u.created_at||u.createdAt),'mono'));
+      const act=document.createElement('td');
+      const del=btn('Remover','btn-sm btn-danger',async()=>{
+        if(!await confirmDlg('Remover usuário','Remover o usuário '+u.username+'?','Remover'))return;
+        try{await api('/api/users/'+encodeURIComponent(u.id),{method:'DELETE'});aviso('Usuário removido.');loadUsers(box)}
+        catch(e){aviso(errText(e))}
       });
-      td.appendChild(del);tr.appendChild(td);
-      body.appendChild(tr);
-    }
-  }catch(e){
-    if(e.code===401)return;
-    const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=4;td.className='mu';
-    td.textContent=e.code===404?'Usuários indisponíveis: este backend ainda não tem /api/users.':e.code===403?'Seu usuário não é administrador.':('Falha ao carregar usuários: '+(e.message||'erro'));
-    tr.appendChild(td);body.appendChild(tr);
-  }
+      if(currentUser&&u.username===currentUser.username){del.disabled=true;del.title='Você não pode remover a si mesmo'}
+      act.appendChild(del);tr.appendChild(act);return tr;
+    }),true));
+  }catch(e){if(e.code!==401)errorBox(listBox,e,()=>loadUsers(box))}
+  const form=el('div','toolbar');form.style.marginTop='14px';
+  const nameI=document.createElement('input');nameI.className='grow';nameI.placeholder='Novo usuário';nameI.setAttribute('aria-label','Novo usuário');
+  const passI=document.createElement('input');passI.type='password';passI.className='grow';
+  passI.placeholder='Senha (mín. 8 caracteres, letra e número)';passI.setAttribute('aria-label','Senha do novo usuário');
+  const roleS=document.createElement('select');roleS.setAttribute('aria-label','Papel');
+  ['user','admin'].forEach(r=>{const o=el('option',null,r);o.value=r;roleS.appendChild(o)});
+  form.appendChild(nameI);form.appendChild(passI);form.appendChild(roleS);
+  form.appendChild(btn('Criar usuário','btn-p',async()=>{
+    if(!nameI.value.trim()){aviso('Digite o nome do novo usuário.');return}
+    if(passI.value.length<8||!/[A-Za-z]/.test(passI.value)||!/[0-9]/.test(passI.value)){aviso('A senha precisa ter no mínimo 8 caracteres, com letra e número.');return}
+    try{await postJson('/api/users',{username:nameI.value.trim(),password:passI.value,role:roleS.value});aviso('Usuário criado.');loadUsers(box)}
+    catch(e){aviso(errText(e))}
+  }));
+  c.appendChild(form);
 }
-$('userAdd').addEventListener('click',async()=>{
-  const username=$('newUser').value.trim(), password=$('newUserPass').value, role=$('newUserRole').value;
-  if(!username){aviso('Digite o nome do novo usuário.');return}
-  if(password.length<8||!/[A-Za-z]/.test(password)||!/[0-9]/.test(password)){aviso('A senha precisa ter no mínimo 8 caracteres, com letra e número.');return}
-  try{
-    await api('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:username,password:password,role:role})});
-    $('newUser').value='';$('newUserPass').value='';aviso('Usuário criado');loadUsers();
-  }catch(err){if(err.code===401)return;aviso(err.message||'Falha ao criar usuário')}
-});
 
-function renderAuditLog(){
-  const q=($('auditFilter').value||'').toLowerCase();
-  const body=$('auditLogRows');clear(body);
-  const list=auditLogCache.filter(en=>!q||[en.user,en.action,en.target,en.result].some(v=>String(v||'').toLowerCase().includes(q)));
-  if(!list.length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=5;td.className='mu';td.textContent=q?'Nada encontrado para este filtro.':'Nenhuma entrada no log de auditoria.';tr.appendChild(td);body.appendChild(tr);return}
-  for(const en of list.slice(-100)){
-    const tr=document.createElement('tr');
-    tr.appendChild(el('td','mono',en.at?new Date(en.at).toLocaleString('pt-BR'):'—'));
-    tr.appendChild(el('td',null,en.user||'—'));
-    tr.appendChild(el('td',null,en.action||'—'));
-    tr.appendChild(el('td','mono',en.target||'—'));
-    const tdR=document.createElement('td');
-    const ok=String(en.result||'').toLowerCase();
-    const pill=el('span','pill '+(ok.indexOf('ok')===0||ok==='success'||ok==='sucesso'?'pill-ok':ok.indexOf('fail')===0||ok.indexOf('erro')===0||ok==='denied'?'pill-err':'pill-mut'),en.result||'—');
-    tdR.appendChild(pill);tr.appendChild(tdR);
-    body.appendChild(tr);
-  }
+/* ---------- Ajustes ---------- */
+const CORES={Preto:'',Azul:'#2f5d8a',Verde:'#3d6b4f',Vinho:'#8a3346'};
+let pref={t:'',c:'Preto',f:'1'};try{Object.assign(pref,JSON.parse(localStorage.getItem('pref'))||{})}catch(e){}
+function aplicaPref(){
+  const s=document.documentElement;
+  if(pref.t)s.dataset.theme=pref.t;else delete s.dataset.theme;
+  const c=CORES[pref.c];
+  if(c){s.style.setProperty('--k',c);s.style.setProperty('--on','#fff')}
+  else{s.style.removeProperty('--k');s.style.removeProperty('--on')}
+  s.style.zoom=pref.f;
+  document.querySelectorAll('[data-pref]').forEach(b=>{
+    b.setAttribute('aria-pressed',String(b.dataset.v===pref[b.dataset.pref]));
+  });
 }
-async function loadAuditLog(){
-  try{
-    const d=await api('/api/audit-log');
-    auditLogCache=d.entries||d||[];
-    renderAuditLog();
-  }catch(e){
-    if(e.code===401)return;
-    auditLogCache=[];renderAuditLog();
-    const body=$('auditLogRows');clear(body);
-    const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=5;td.className='mu';
-    td.textContent=e.code===404?'Log indisponível: este backend ainda não tem /api/audit-log.':e.code===403?'Seu usuário não é administrador.':('Falha ao carregar log: '+(e.message||'erro'));
-    tr.appendChild(td);body.appendChild(tr);
+function segControl(key,options){
+  const seg=el('div','seg');
+  for(const [v,label] of options){
+    const b=el('button',null,label);b.dataset.pref=key;b.dataset.v=v;
+    b.setAttribute('aria-pressed',String(pref[key]===v));
+    b.addEventListener('click',()=>{
+      pref[key]=v;aplicaPref();
+      try{localStorage.setItem('pref',JSON.stringify(pref))}catch(e){}
+    });
+    seg.appendChild(b);
   }
+  return seg;
 }
-$('auditFilter').addEventListener('input',renderAuditLog);
-function loadSecurityAll(){loadPolicies();loadUsers();loadAuditLog()}
+let conns={github:{connected:false},stripe:{connected:false}};
+LOADERS.ajustes=async()=>{
+  const sec=$('ajustes');clear(sec);
+  pageHead(sec,'Configuração','Ajustes','Aparência, atualizações, chaves de IA, conexões e sessão.');
+  const aparencia=card('Aparência');
+  const r1=el('div','row');r1.appendChild(el('span','grow','Tema'));
+  r1.appendChild(segControl('t',[['','Automático'],['light','Branco'],['dark','Preto']]));aparencia.appendChild(r1);
+  const r2=el('div','row');r2.appendChild(el('span','grow','Cor de destaque'));
+  const cores=el('div');
+  for(const n of Object.keys(CORES)){
+    const b=el('button','cor');b.dataset.pref='c';b.dataset.v=n;b.setAttribute('aria-label',n);
+    b.setAttribute('aria-pressed',String(pref.c===n));b.style.background=CORES[n]||'#141414';
+    b.addEventListener('click',()=>{pref.c=n;aplicaPref();try{localStorage.setItem('pref',JSON.stringify(pref))}catch(e){}});
+    cores.appendChild(b);
+  }
+  r2.appendChild(cores);aparencia.appendChild(r2);
+  const r3=el('div','row');r3.appendChild(el('span','grow','Tamanho da letra'));
+  r3.appendChild(segControl('f',[['0.9','Pequena'],['1','Normal'],['1.15','Grande']]));aparencia.appendChild(r3);
+  sec.appendChild(aparencia);
 
-/* ---------------- Init ---------------- */
-limpa();aplica();buildNav();
+  const upd=card('Atualizações','Compara o código local com o repositório remoto, sem inventar resultado.');
+  const updBox=el('div');updBox.style.marginTop='12px';
+  updBox.appendChild(el('p','mu','Toque em Verificar atualizações para consultar agora.'));
+  upd.appendChild(updBox);
+  const updRow=el('div','toolbar');updRow.style.marginTop='12px';
+  updRow.appendChild(btn('Verificar atualizações','btn-p',async()=>{
+    clear(updBox);loadingBox(updBox,'Consultando o repositório…');
+    try{
+      const d=await api('/api/update/check');clear(updBox);
+      if(d.error)updBox.appendChild(el('div','notice notice-warn','Verificação com erro: '+d.error));
+      if(d.isRepo===false){updBox.appendChild(el('p','mu','Esta instalação não é um repositório Git — atualização automática indisponível.'));return}
+      const rows=[
+        ['Branch',d.branch||'—'],['Versão local (HEAD)',d.localHead?String(d.localHead).slice(0,12):'—'],
+        ['Versão remota',d.remoteHead?String(d.remoteHead).slice(0,12):'—'],
+        ['Commits atrás',d.behind!=null?String(d.behind):'—'],['Commits à frente',d.ahead!=null?String(d.ahead):'—'],
+        ['Atualização disponível',d.updateAvailable?'Sim':'Não']
+      ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
+      updBox.appendChild(tableWrap(['Item','Valor'],rows,true));
+      if(d.updateAvailable){
+        const b=btn('Atualizar agora','btn-p',()=>{updateDismissed=false;$('updateBar').classList.add('show');$('updateNow').click()});
+        b.style.marginTop='12px';updBox.appendChild(b);
+      }
+    }catch(e){errorBox(updBox,e,null)}
+  }));
+  upd.appendChild(updRow);sec.appendChild(upd);
+
+  const keysCard=card('Chaves de IA','A IA usa de cima para baixo. As chaves ficam guardadas no aparelho e nunca aparecem na tela.');
+  const keysBox=el('div');keysCard.appendChild(keysBox);sec.appendChild(keysCard);
+  renderKeys(keysBox);
+  const addRow=el('div','toolbar');addRow.style.marginTop='12px';
+  const provS=document.createElement('select');provS.setAttribute('aria-label','Serviço');
+  PROVIDERS.forEach(p=>{const o=el('option',null,p);o.value=p;provS.appendChild(o)});
+  const keyI=document.createElement('input');keyI.type='password';keyI.className='grow';keyI.placeholder='Cole a chave';keyI.setAttribute('aria-label','Chave');
+  addRow.appendChild(provS);addRow.appendChild(keyI);
+  addRow.appendChild(btn('Adicionar chave','btn-p',async()=>{
+    if(!keyI.value.trim()){keyI.focus();return}
+    try{await postJson('/api/keys',{provider:provS.value,key:keyI.value.trim()});keyI.value='';aviso('Chave adicionada.');await loadKeys();renderKeys(keysBox)}
+    catch(e){aviso(errText(e))}
+  }));
+  keysCard.appendChild(addRow);
+
+  const connCard=card('Conexões','Ficam guardadas no aparelho e continuam conectadas depois de reiniciar a VPS. Token e chave nunca aparecem na tela.');
+  const connBox=el('div');connBox.style.marginTop='12px';connCard.appendChild(connBox);sec.appendChild(connCard);
+  loadConnections(connBox);
+
+  const sess=card('Sessão e sobre');
+  const sr=el('div','row');
+  const info=el('div','grow');
+  info.appendChild(el('h3',null,(currentUser&&currentUser.username)||'—'));
+  info.appendChild(el('span','mu','Papel: '+((currentUser&&currentUser.role)||(legacyMode?'modo sem login':'usuário'))
+    +(statusCache&&statusCache.version?' • painel v'+statusCache.version:'')
+    +(statusCache&&statusCache.hostname?' • '+statusCache.hostname:'')));
+  sr.appendChild(info);
+  sr.appendChild(btn('Sair da conta','btn-danger',doLogout));
+  sess.appendChild(sr);sec.appendChild(sess);
+};
+async function renderKeys(box){
+  await loadKeys();clear(box);
+  if(!keyState.length){box.appendChild(el('p','mu','Nenhuma chave ainda. Adicione a primeira abaixo.'));return}
+  keyOrder.forEach((p,i)=>{
+    const k=keyState.find(x=>x.provider===p);if(!k)return;
+    const row=el('div','row');
+    const info=el('div','grow');
+    info.appendChild(el('h3',null,(i+1)+'. '+k.provider));
+    info.appendChild(el('span','mu',k.has_key?'•••• guardada':'sem chave'));
+    row.appendChild(info);
+    if(i)row.appendChild(btn('Subir','btn-sm',()=>{
+      const t=keyOrder[i-1];keyOrder[i-1]=keyOrder[i];keyOrder[i]=t;
+      try{localStorage.setItem('keyOrder',JSON.stringify(keyOrder))}catch(e){}
+      renderKeys(box);
+    }));
+    if(k.has_key)row.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+      try{await api('/api/keys?provider='+encodeURIComponent(p),{method:'DELETE'});aviso('Chave removida.');renderKeys(box)}
+      catch(e){aviso(errText(e))}
+    }));
+    box.appendChild(row);
+  });
+}
+async function loadConnections(box){
+  try{conns=await api('/api/connections')}
+  catch(e){if(e.code===401)return;conns={github:{connected:false},stripe:{connected:false}};
+    clear(box);box.appendChild(el('p','mu','Conexões indisponíveis: '+errText(e)));return}
+  clear(box);
+  const defs=[
+    {id:'github',titulo:'GitHub',ajuda:'Crie um token em github.com/settings/tokens (clássico, escopo repo). Com ele, a VPS clona até repositórios privados.',ph:'Token do GitHub (ghp_...)'},
+    {id:'stripe',titulo:'Stripe',ajuda:'Dashboard > Developers > API keys > Secret key. Use sk_test_ para testes. Nunca compartilhe a chave.',ph:'Chave da Stripe (sk_test_...)'}
+  ];
+  for(const def of defs){
+    const c=conns[def.id]||{};
+    const cardEl=el('div','card');
+    cardEl.appendChild(el('h3',null,def.titulo));
+    const st=el('p','mu');
+    st.appendChild(el('span','dot'+(c.connected?' on':'')));
+    st.appendChild(document.createTextNode(c.connected?' Conectado':' Desconectado'));
+    if(c.connected&&c.login){st.appendChild(document.createTextNode(' como '));st.appendChild(el('b',null,c.login))}
+    if(c.connected&&c.name)st.appendChild(document.createTextNode(' — '+c.name));
+    if(c.connected&&c.livemode){st.appendChild(document.createTextNode(' • '));const w=el('b',null,'MODO LIVE');w.style.color='var(--md-danger-text)';st.appendChild(w)}
+    cardEl.appendChild(st);
+    cardEl.appendChild(el('p','mu small',def.ajuda));
+    const row=el('div','toolbar');row.style.marginTop='12px';
+    const input=document.createElement('input');input.type='password';input.className='grow';input.placeholder=def.ph;
+    input.setAttribute('aria-label',def.titulo);
+    row.appendChild(input);
+    row.appendChild(btn('Conectar','btn-p',async()=>{
+      const v=input.value.trim();
+      if(!v){aviso(def.id==='github'?'Cole o token do GitHub':'Cole a chave da Stripe');input.focus();return}
+      try{
+        const d=await postJson('/api/'+def.id+'/connect',def.id==='github'?{token:v}:{key:v});
+        input.value='';
+        aviso(d.livemode?'Stripe conectada — ATENÇÃO: modo LIVE (pagamentos reais)!':(def.id==='github'?'GitHub conectado como '+(d.login||''):'Stripe conectada'));
+      }catch(e){aviso(errText(e))}
+      loadConnections(box);
+    }));
+    if(c.connected)row.appendChild(btn('Desconectar','',async()=>{
+      try{await postJson('/api/'+def.id+'/disconnect',{});aviso(def.titulo+' desconectado.')}
+      catch(e){aviso(errText(e))}
+      loadConnections(box);
+    }));
+    cardEl.appendChild(row);box.appendChild(cardEl);
+  }
+}
+
+/* ---------- init ---------- */
+aplicaPref();buildNav();
 checkAuth();
-setInterval(()=>{if(authed)loadProjects()},15000);
-setInterval(()=>{if(authed&&(location.hash||'#geral')==='#logs')loadLogs()},15000);
+setInterval(()=>{if(authed&&(currentScreen==='inicio'||currentScreen==='projetos'))loadProjectsCache()},30000);
 </script></body></html>

@@ -1,0 +1,7 @@
+# Estado de runtime da VPS — nunca versionar (segredos, banco, projetos do usuário)
+data/
+logs/
+.vps/
+node_modules/
+projects/*
+!projects/README.md
