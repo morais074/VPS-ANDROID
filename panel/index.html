@@ -1568,7 +1568,7 @@ LOADERS.backups=async()=>{
     acts.appendChild(btn('Restaurar','btn-sm',async()=>{
       if(!await confirmDlg('Restaurar backup','Restaurar “'+b.name+'” substitui os dados atuais da VPS. Faça um backup novo antes, se precisar.','Restaurar'))return;
       aviso('Restaurando…');
-      try{await postJson('/api/backups/'+encodeURIComponent(b.name)+'/restore',{confirm:true});aviso('Backup restaurado.');LOADERS.backups()}
+      try{const d=await postJson('/api/backups/'+encodeURIComponent(b.name)+'/restore',{confirm:true});aviso(d&&d.restarting?'Backup restaurado. Servidor reiniciando — aguarde e recarregue a página.':'Backup restaurado.');LOADERS.backups()}
       catch(e){aviso(errText(e))}
     }));
     acts.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{

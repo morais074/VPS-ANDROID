@@ -1006,7 +1006,7 @@ function createRoutes(ctx) {
     const oldDir = path.join(ROOT, '.restore-old-' + rand);
     const keepBackups = path.join(ROOT, '.backups-keep-' + rand);
     ensureDir(staging);
-    const extract = await run('tar', ['-xzf', file, '-C', staging], { timeout: 600000 });
+    const extract = await run('tar', ['-xzf', file, '--no-same-owner', '-C', staging], { timeout: 600000 });
     if (extract.code !== 0) {
       try { fs.rmSync(staging, { recursive: true, force: true }); } catch (e) {}
       audit(user, 'backup_restore', name, 'fail', 'extração falhou');
@@ -1067,12 +1067,26 @@ function createRoutes(ctx) {
     }
     try { fs.rmSync(staging, { recursive: true, force: true }); } catch (e) {}
     try { fs.rmSync(oldDir, { recursive: true, force: true }); } catch (e) {}
-    audit(user, 'backup_restore', name, 'ok', 'snapshot pré-restauração: ' + snapshot);
+    // O banco aberto em memória aponta para o arquivo antigo (movido/apagado):
+    // sem reiniciar, toda escrita falha com "readonly database". Reinicia
+    // sozinho, igual à atualização, para reler o banco restaurado.
+    try { audit(user, 'backup_restore', name, 'ok', 'snapshot pré-restauração: ' + snapshot); } catch (e) {}
+    const canRestart = typeof ctx.requestRestart === 'function';
     send(res, 200, {
       ok: true,
       snapshot,
-      note: 'Backup restaurado. Reinicie o servidor da VPS para ele reler o banco de dados e as configurações restauradas.',
+      restarting: canRestart,
+      note: canRestart
+        ? 'Backup restaurado. O servidor está reiniciando sozinho para reler o banco — aguarde alguns segundos e recarregue a página.'
+        : 'Backup restaurado. Reinicie o servidor da VPS para ele reler o banco de dados e as configurações restauradas.',
     });
+    if (canRestart) {
+      setTimeout(() => {
+        try { ctx.requestRestart(); } catch (e) {
+          console.error('[restore] backup restaurado, mas o reinício automático falhou — reinicie o VPS manualmente.');
+        }
+      }, 500);
+    }
   }
 
   // =====================================================================

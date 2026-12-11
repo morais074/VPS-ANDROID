@@ -6,12 +6,9 @@ Painel web em `panel/index.html` servido pelo backend real `server.js` (Node, s�
 
 **Requisito: Node.js ≥ 22.5** (o banco usa o módulo built-in `node:sqlite`). Confira com `node -e "require('node:sqlite')"`; se der erro, atualize com `pkg upgrade nodejs` no Termux.
 
-## Aparelhos de exemplo no painel
+## Primeiro acesso
 
-- Tablet M10 — 1800 MB
-- A05 — 3800 MB
-
-Projetos de exemplo: `studio-backend`, `bot-vendas`, `9router`.
+Na primeira vez que abrir o painel, ele pede para **criar o administrador**: escolha um usuário e uma senha com no mínimo 8 caracteres, com letra e número, e confirme a senha. Guarde bem — é com ela que você entra depois. Sem login, ninguém acessa nada da VPS.
 
 ## Instalação no Android (Termux)
 
@@ -26,13 +23,17 @@ cd VPS-ANDROID
 bash install.sh
 ```
 
+> Se o repositório estiver **privado**, o `git clone` pede login do GitHub. Nesse caso, crie um token em `github.com/settings/tokens` (clássico, escopo `repo`) e cole o token quando ele pedir a senha. Depois de instalado, conecte o mesmo token em Ajustes > Conexões > GitHub para a atualização automática funcionar.
+
 4. Para ligar a VPS (isso já liga o servidor do painel junto):
 
 ```bash
-bash vps.sh start
+vps start
 ```
 
-5. Abra no navegador do celular: `http://localhost:8080`
+5. Abra no navegador do celular: `http://localhost:8080` e crie o administrador (primeiro acesso).
+
+Para desligar: `vps stop`. Para ver se está tudo ligado: `vps status`.
 
 Se quiser rodar só o painel, sem o resto: `bash scripts/serve-panel.sh`
 
@@ -70,7 +71,6 @@ Coloque cada projeto em `projects/<nome-do-projeto>/`. Pode ser bot, site, API, 
 - **Atualizações** — o servidor confere no boot (e em Ajustes > Verificar atualizações) se o repositório tem versão nova; se tiver, o painel pergunta "Há uma atualização disponível, deseja atualizar?" e, no sim, faz `git pull` e reinicia sozinho.
 - **Terminal** — roda comandos de verdade no servidor (`POST /api/exec`, 10 s de limite). `pm2 list` mostra os projetos, `ajuda` mostra os comandos, `limpar` limpa a tela.
 - **IA** — pergunta de verdade para a IA do provedor escolhido (OpenRouter, Google Gemini ou NVIDIA NIM), usando a chave guardada em Ajustes. Sem chave, avisa para adicionar uma.
-- **Banco** — guarda valores em `data/vps-data.json` (chave_api, meta_do_mes, estado_bot e outras). Os valores nunca aparecem na tela, só "••••••••".
 - **Registros** — mostra as últimas 200 linhas de `logs/*.log`, com filtro "Ver só erros".
 - **Ajustes** — guarda as chaves de IA em `data/keys.json` (permissão 600, nunca voltam para a tela). Tema, cor e tamanho da letra ficam no navegador.
 - **Conexões** (em Ajustes) — GitHub e Stripe, que ficam conectados mesmo depois de reiniciar a VPS. Veja a seção abaixo.
@@ -125,6 +125,20 @@ Node com só módulos built-in (`http`, `fs`, `child_process`, `path`, `url`), p
 | `GET /api/stripe/status` | `{connected, name, livemode}` (cache de 60 s) |
 | `POST /api/stripe/disconnect` | remove a chave guardada |
 | `POST /api/stripe/checkout` | cria uma sessão de Checkout (usa a chave guardada ou `STRIPE_TEST_SECRET`) |
+| `GET /api/files?project=&path=` · `DELETE` | listar / apagar arquivos do projeto (IDE e Arquivos) |
+| `GET/PUT /api/files/content` | ler / salvar arquivo no editor (máx. 2 MB) |
+| `POST /api/files/upload` · `GET /api/files/download` | upload (máx. 100 MB) / download de arquivo |
+| `POST /api/files/mkdir` · `POST /api/files/rename` | criar pasta / renomear-mover |
+| `GET /api/git/status` · `GET /api/git/log` | estado e histórico git do projeto |
+| `POST /api/git/init` · `add` · `commit` · `push` · `pull` | git do projeto (identidade local automática) |
+| `GET /api/monitor` · `GET /api/processes` · `POST /api/processes/:pid/kill` | monitor real de `/proc`, processos, encerrar (protegido) |
+| `GET /api/ports` | portas em escuta reais |
+| `GET /api/packages` · `POST /api/packages/install` · `remove` | pacotes do Termux (`pkg`) |
+| `GET/POST /api/cron` · `PUT/DELETE /api/cron/:id` · `POST /api/cron/:id/run` | agendamentos internos (sem crontab) |
+| `GET/POST /api/backups` · `GET .../download` · `POST .../restore` · `DELETE` | backups `.tar.gz` com snapshot antes de restaurar |
+| `GET /api/ssh` · `POST/DELETE /api/ssh/keys` · `POST /api/ssh/start` · `stop` | SSH: estado, chaves, ligar/desligar |
+| `GET /api/db/tables` · `GET /api/db/tables/:nome` | visualizador SQLite somente leitura (RLS + segredos mascarados) |
+| `GET /api/update/check` · `GET /api/update/status` · `POST /api/update/apply` | atualização da própria VPS via git + reinício automático |
 
 ## Segurança (v4-secure)
 
@@ -156,8 +170,17 @@ Backend com proteções de verdade (nível AWS/Supabase), sem nenhuma dependênc
 
 Mover um projeto para outro aparelho (ex: do Tablet M10 para o A05) por enquanto só **grava a escolha** — o projeto continua rodando neste aparelho. Para executar de verdade num segundo Android, os dois aparelhos precisam estar ligados na mesma rede e com o servidor rodando, e isso ainda não está feito.
 
-## Próximos passos
+## Problemas comuns
 
-- [ ] Executar projetos de verdade num segundo aparelho (multi-device)
-- [ ] Sistema de atualização (OTA): botão que analisa um arquivo e injeta atualização automática, sem reinstalar
+- **"Node antigo / node:sqlite não encontrado"** — o banco precisa de Node ≥ 22.5. Rode `pkg update && pkg upgrade nodejs`, confira com `node --version` e ligue de novo com `vps start`.
+- **sshd não liga / erro de pasta de serviço** — rode `ssh-keygen -A` e depois `sshd`. Se continuar, `pkg reinstall openssh termux-services` e `sv-enable sshd`. O instalador e o `vps start` já tentam isso sozinhos.
+- **Painel não abre em localhost:8080** — veja se o servidor está de pé com `vps status`. Se estiver parado, `vps start` e olhe o erro com `tail logs/server.log`.
+- **A VPS "dorme" / para sozinha** — desative a otimização de bateria do Termux (Configurações > Bateria > Termux > Sem restrições), deixe o carregador conectado e não feche o Termux deslizando nos recentes.
+- **Esqueci a senha do painel** — pare a VPS (`vps stop`), apague o banco com `rm data/vps.db` e ligue de novo: o painel volta a pedir a criação do administrador. Os projetos e arquivos não são apagados, só usuários/sessões.
+- **Atualização não aparece** — Ajustes > Verificar atualizações. Se o repositório for privado, conecte o token do GitHub em Ajustes > Conexões antes.
+
+## Limites honestos / próximos passos
+
+- [ ] Executar projetos de verdade num segundo aparelho (multi-device) — hoje mover só grava a escolha
+- [ ] OTA dentro dos apps do usuário final: injetar um verificador de atualização num arquivo/app para o usuário baixar uma vez e atualizar sozinho (a atualização da própria VPS já está pronta)
 - [ ] Testar os projetos Fábrica de Vídeos e o outro projeto de teste nesta VPS

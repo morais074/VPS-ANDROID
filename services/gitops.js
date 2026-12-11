@@ -82,9 +82,17 @@ function createRoutes(ctx) {
   }
 
   async function isRepo(dir) {
-    const r = await runGit(dir, ['rev-parse', '--is-inside-work-tree']);
+    // O projeto vive dentro do repo da própria VPS (projects/<nome>), então
+    // --is-inside-work-tree daria true pelo repo pai. Só é repo do projeto
+    // se a raiz (toplevel) for a própria pasta do projeto.
+    const r = await runGit(dir, ['rev-parse', '--show-toplevel']);
     if (r.spawnError) return { error: r.spawnError };
-    return { repo: r.code === 0 && r.stdout.trim() === 'true' };
+    if (r.code !== 0 || !r.stdout.trim()) return { repo: false };
+    let top = r.stdout.trim();
+    let self = dir;
+    try { top = fs.realpathSync(top); } catch (e) {}
+    try { self = fs.realpathSync(dir); } catch (e) {}
+    return { repo: top === self };
   }
 
   async function currentBranch(dir) {
