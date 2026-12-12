@@ -13,7 +13,7 @@ const PRODUCTS = ['fabrica', 'quadro', 'otimizador', 'bots', 'loja'];
 const PRODUCT_LABELS = { fabrica: 'Fábrica de Vídeos', quadro: 'Quadro', otimizador: 'Otimizador', bots: 'Bots', loja: 'Loja' };
 
 function createProductUsers(ctx) {
-  const { send, readBody, requireAdmin, audit, DATA_DIR } = ctx;
+  const { send, readBody, requireAdmin, audit, DATA_DIR, db, sec } = ctx;
   const FILE = path.join(DATA_DIR, 'product-users.json');
   const TOKEN_FILE = path.join(DATA_DIR, 'product-users-token.txt');
 
@@ -63,6 +63,59 @@ function createProductUsers(ctx) {
 
   async function handler(req, res, u, authUser) {
     const pathname = u.pathname;
+
+    // --- CONTA ÚNICA VPS + apps: mesma conta/senha nos dois lados ---
+    // O app (Fábrica) pergunta aqui se usuário+senha conferem com a conta
+    // criada na VPS, e cria a conta aqui quando ela nasce no app. Senha só
+    // trafega app->VPS na rede local com token de serviço; guardamos hash.
+    const unifiedPaths = ['/api/product-users/verify-login', '/api/product-users/create-account', '/api/product-users/change-password'];
+    if (unifiedPaths.includes(pathname) && req.method === 'POST') {
+      if (!tokenOk(req)) return send(res, 401, { error: 'token inválido' }), true;
+      if (!db || !sec) return send(res, 503, { error: 'conta única indisponível nesta VPS' }), true;
+      const body = await readBody(req);
+      const usernameRaw = clean(body.username, 64).replace(/^@/, '');
+      const password = String(body.password || '');
+      const findUser = (name) => {
+        const exact = db.getUserByUsername(name);
+        if (exact) return exact;
+        const pub = (db.listUsers() || []).find((u) => String(u.username).toLowerCase() === String(name).toLowerCase());
+        return pub ? db.getUserByUsername(pub.username) : null;
+      };
+      if (pathname.endsWith('/verify-login')) {
+        const user = usernameRaw ? findUser(usernameRaw) : null;
+        const ok = user ? sec.verifyPassword(password, user.password_hash) : sec.verifyDummyPassword(password || 'x');
+        audit(null, 'unified_login_verify', usernameRaw || null, ok && user ? 'ok' : 'fail');
+        if (!user || !ok) return send(res, 401, { ok: false, error: 'usuário ou senha inválidos' }), true;
+        return send(res, 200, { ok: true, user: { id: user.id, username: user.username, role: user.role } }), true;
+      }
+      if (pathname.endsWith('/create-account')) {
+        if (!sec.validateUsername(usernameRaw)) return send(res, 400, { ok: false, error: 'Usuário inválido para a VPS (3 a 32: letras, números, . _ -)' }), true;
+        const existing = findUser(usernameRaw);
+        if (existing) {
+          const ok = sec.verifyPassword(password, existing.password_hash);
+          if (!ok) return send(res, 409, { ok: false, error: 'Essa conta já existe na VPS com outra senha. Entre com a senha dela.' }), true;
+          return send(res, 200, { ok: true, existed: true, user: { id: existing.id, username: existing.username, role: existing.role } }), true;
+        }
+        const pwErr = sec.validatePassword(password);
+        if (pwErr) return send(res, 400, { ok: false, error: pwErr + ' (regra da conta única VPS + Fábrica)' }), true;
+        const u = db.createUser(usernameRaw, sec.hashPassword(password), 'user');
+        audit(null, 'unified_account_create', usernameRaw, 'ok', 'criada pelo app ' + clean(body.product, 40));
+        return send(res, 201, { ok: true, existed: false, user: { id: u.id, username: usernameRaw, role: 'user' } }), true;
+      }
+      // change-password: exige senha atual, troca nos dois lados
+      const user = usernameRaw ? findUser(usernameRaw) : null;
+      const current = String(body.currentPassword || '');
+      const next = String(body.newPassword || '');
+      if (!user || !sec.verifyPassword(current, user.password_hash)) {
+        return send(res, 401, { ok: false, error: 'senha atual incorreta' }), true;
+      }
+      const pwErr = sec.validatePassword(next);
+      if (pwErr) return send(res, 400, { ok: false, error: pwErr }), true;
+      db.updateUserPassword(user.id, sec.hashPassword(next));
+      db.deleteSessionsForUser(user.id, null);
+      audit(null, 'unified_password_change', user.username, 'ok');
+      return send(res, 200, { ok: true }), true;
+    }
 
     // --- ingestão dos apps (token de serviço) ---
     if (pathname === '/api/product-users/events' && req.method === 'POST') {

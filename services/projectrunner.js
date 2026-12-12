@@ -21,7 +21,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 function createProjectRunner(ctx) {
-  const { PROJECTS_DIR, LOGS_DIR, VPS_DIR } = ctx;
+  const { PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT } = ctx;
   const running = new Map(); // name -> { cancelled: boolean }
 
   const pidFile = (name) => path.join(VPS_DIR, name + '.pid');
@@ -162,6 +162,30 @@ function createProjectRunner(ctx) {
     });
   }
 
+
+  // Conta única: projeto que roda dentro da VPS (Fábrica) recebe endereço +
+  // token do registro de usuários sozinho, sem o dono configurar nada.
+  // Assim a conta criada na VPS entra na Fábrica e vice-versa.
+  function unifiedAccountEnv() {
+    try {
+      let token = String(process.env.VPS_USERS_TOKEN || '').trim();
+      if (!token && DATA_DIR) {
+        const f = path.join(DATA_DIR, 'product-users-token.txt');
+        try { token = fs.readFileSync(f, 'utf8').trim(); } catch (e) {}
+        if (!token) {
+          token = require('crypto').randomBytes(32).toString('hex');
+          fs.mkdirSync(DATA_DIR, { recursive: true });
+          fs.writeFileSync(f, token, { mode: 0o600 });
+        }
+      }
+      if (!token) return {};
+      return {
+        VPS_USERS_URL: 'http://127.0.0.1:' + (PANEL_PORT || process.env.PORT || 8080),
+        VPS_USERS_TOKEN: token,
+      };
+    } catch (e) { return {}; }
+  }
+
   function spawnStart(name, dir, start, port, token) {
     return new Promise((resolve) => {
       let child;
@@ -170,7 +194,7 @@ function createProjectRunner(ctx) {
         const logFd = fs.openSync(logFile(name), 'a');
         child = spawn(start.cmd, start.args, {
           cwd: dir, detached: true, stdio: ['ignore', logFd, logFd],
-          env: { ...process.env, PORT: String(port), NODE_ENV: 'production' },
+          env: { ...process.env, ...unifiedAccountEnv(), PORT: String(port), NODE_ENV: 'production' },
         });
         fs.closeSync(logFd);
       } catch (e) {

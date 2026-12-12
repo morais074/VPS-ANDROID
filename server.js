@@ -57,7 +57,7 @@ process.on('uncaughtException', (e) => {
 process.on('unhandledRejection', (e) => {
   console.error('[vps] rejeição não tratada (painel continua no ar):', e && e.stack || e);
 });
-const projectRunner = projectRunnerSvc.createProjectRunner({ PROJECTS_DIR, LOGS_DIR, VPS_DIR });
+const projectRunner = projectRunnerSvc.createProjectRunner({ PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT: PORT });
 
 // ---------- segurança v4-secure: SQLite, auth, RLS, auditoria ----------
 // Cria data/vps.db (chmod 600), tabelas versionadas e importa os dados legados
@@ -665,7 +665,7 @@ const server = http.createServer(async (req, res) => {
         || pathname.startsWith('/api/cluster/node/') // nó: token próprio do aparelho
         || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
         || (pathname === '/api/accountsync/pair' && req.method === 'POST') // pareamento: código uso único + senha admin conferida localmente
-        || pathname.startsWith('/api/product-users/events') || pathname.startsWith('/api/product-users/commands') // apps: token de serviço próprio
+        || pathname.startsWith('/api/product-users/') // apps: token de serviço próprio (eventos, comandos, conta única)
         || (pathname === '/api/updates/manifest' && req.method === 'GET'); // manifesto OTA público assinado (sem segredos)
       if (!publicApi) {
         authUser = getSessionUser(req);
