@@ -5,7 +5,7 @@
 <style>
 /* MORAIS Design System — tokens (mesmos do painel v4). Sem fontes/CDN: funciona offline no Termux. */
 :root{
-  --md-bg-primary:#f5f3ef; --md-bg-secondary:#faf8f5; --md-bg-hover:#ece8e2; --md-bg-overlay:rgba(23,21,18,.40);
+  --md-bg-primary:#f5f3ef; --md-bg-secondary:#faf8f5; --md-bg-hover:#ece8e2; --md-bg-overlay:rgba(23,21,18,.58);
   --md-border-primary:#e8e6e1; --md-border-secondary:#d8d3cb; --md-divider:#f0ede8;
   --md-text-primary:#171512; --md-text-secondary:#55504a; --md-text-muted:#8a847c;
   --md-sidebar-bg:#f5f3ef; --md-sidebar-border:#e8e6e1;
@@ -24,10 +24,32 @@
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
   --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
   --code-bg:#141414; --code-fg:#f5f5f4; --code-border:#262626;
+  /* Corner Concentricity (Apple iOS 26): elemento aninhado que compartilha o canto
+     do contêiner curva em volta do MESMO centro:
+       raio interno = raio do contêiner - distância até a borda (borda+padding/gap), mínimo 0.
+     Uso: o contêiner declara --radius-outer (seu raio), --radius-inset (borda+padding
+     até o filho) e --radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));
+     o filho usa border-radius:var(--radius-inner). O --radius-inner tem de nascer no
+     contêiner: var() em custom property resolve onde ela é definida, então defini-lo
+     no :root daria sempre 0. Nunca raio interno igual ao externo com padding no meio.
+     Escopo: vale para filho encostado no canto (sheet, tabbar, terminal do IDE, seg, switch).
+     Controle longe do canto (padding >= raio do card, ex.: botão/input em .card 16px/20px)
+     não compartilha centro: a fórmula daria 0 e ele mantém --radius-control, sempre
+     menor que o raio do card. Painel interno de card idem: usa --radius-control. */
+  --radius-card:16px; --radius-control:10px; --radius-sheet:24px;
+  /* 10 detalhes @jorgedaweb (§20): 10) teto 400ms; 7) frequente instantâneo;
+     8) Fitts alvo >=44px; 6) scrim = --md-bg-overlay escurecido. */
+  --dur-instant:0ms; --dur-fast:140ms; --dur-base:220ms; --dur-slow:340ms; --dur-max:400ms;
+  --target-min:44px;
+  /* 19 princípios @jorgedaweb: overshoot/elástico (exagero com retorno),
+     stagger curto e contador <= Doherty (400ms). Loops de carregamento
+     (skeleton/progresso) são a única exceção: indicam espera, não transição. */
+  --ease-overshoot:cubic-bezier(.34,1.56,.64,1);
+  --stagger-step:24ms; --stagger-max:5; --dur-count:360ms;
   color-scheme:light;
 }
 :root[data-theme=dark]{
-  --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
+  --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.78);
   --md-border-primary:#272727; --md-border-secondary:#383838; --md-divider:#202020;
   --md-text-primary:#f5f5f4; --md-text-secondary:#aba7a1; --md-text-muted:#86827c;
   --md-sidebar-bg:#141414; --md-sidebar-border:#272727;
@@ -42,7 +64,7 @@
 }
 @media(prefers-color-scheme:dark){
   :root:not([data-theme=light]){
-    --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.72);
+    --md-bg-primary:#0d0d0d; --md-bg-secondary:#131313; --md-bg-hover:#252525; --md-bg-overlay:rgba(0,0,0,.78);
     --md-border-primary:#272727; --md-border-secondary:#383838; --md-divider:#202020;
     --md-text-primary:#f5f5f4; --md-text-secondary:#aba7a1; --md-text-muted:#86827c;
     --md-sidebar-bg:#141414; --md-sidebar-border:#272727;
@@ -83,14 +105,14 @@ body.sb-collapsed #sidebar{width:68px}
 .brand .mark svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .brand .name{font-weight:700;font-size:15px;letter-spacing:-.02em;line-height:1.2}
 .brand .sub{font-size:11px;color:var(--md-text-muted);line-height:1.2}
-#collapseBtn{margin:2px 12px 8px;flex:none;display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--md-border-primary);border-radius:10px;background:var(--md-card-bg);color:var(--md-text-secondary);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
+#collapseBtn{margin:2px 12px 8px;flex:none;display:flex;align-items:center;gap:8px;height:var(--target-min);padding:0 10px;border:1px solid var(--md-border-primary);border-radius:10px;background:var(--md-card-bg);color:var(--md-text-secondary);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap}
 #collapseBtn:hover{background:var(--md-bg-hover)}
 #collapseBtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;transition:transform 240ms var(--md-ease)}
 body.sb-collapsed #collapseBtn svg{transform:rotate(180deg)}
 body.sb-collapsed .brand .name,body.sb-collapsed .brand .sub,body.sb-collapsed #collapseBtn span,body.sb-collapsed .nav-label,body.sb-collapsed .nav-group,body.sb-collapsed .sb-foot .who,body.sb-collapsed .sb-foot .status-text{display:none}
 #sidenav{flex:1;overflow-y:auto;overflow-x:hidden;padding:4px 10px 12px}
 .nav-group{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--md-text-muted);padding:16px 10px 6px;white-space:nowrap}
-.nav-item{display:flex;align-items:center;gap:11px;width:100%;height:36px;padding:0 10px;border:0;border-radius:10px;background:none;color:var(--md-text-secondary);font-size:13.5px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background 160ms var(--md-ease),color 160ms var(--md-ease)}
+.nav-item{display:flex;align-items:center;gap:11px;width:100%;height:var(--target-min);padding:0 10px;border:0;border-radius:10px;background:none;color:var(--md-text-secondary);font-size:13.5px;font-weight:500;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background 160ms var(--md-ease),color 160ms var(--md-ease)}
 .nav-item:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
 .nav-item.on{background:var(--md-accent-base);color:var(--md-accent-fg)}
 .sb-foot{flex:none;border-top:1px solid var(--md-sidebar-border);padding:12px}
@@ -113,7 +135,7 @@ body.sb-collapsed #main{margin-left:68px}
 .head-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
 /* ---------- Componentes ---------- */
-.card{background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:16px;box-shadow:var(--md-shadow-sm);padding:20px;margin-bottom:16px;min-width:0}
+.card{background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-card);box-shadow:var(--md-shadow-sm);padding:20px;margin-bottom:16px;min-width:0}
 .card h2{font-size:15px;font-weight:600}
 .card h3{font-size:14px;font-weight:600}
 .card .card-sub{color:var(--md-text-secondary);font-size:12.5px;margin-top:2px}
@@ -123,17 +145,17 @@ body.sb-collapsed #main{margin-left:68px}
 .grid2>.card,.grid3>.card,.grid4>.card{margin-bottom:0}
 .big{font-size:30px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1.1}
 .stat-label{font-size:12.5px;color:var(--md-text-secondary);margin-top:2px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;border:1px solid var(--md-border-primary);background:var(--md-card-bg);font-weight:600;font-size:13.5px;cursor:pointer;white-space:nowrap;transition:background 160ms var(--md-ease),transform 120ms var(--md-ease)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:var(--target-min);padding:0 16px;border-radius:var(--radius-control);border:1px solid var(--md-border-primary);background:var(--md-card-bg);font-weight:600;font-size:13.5px;cursor:pointer;white-space:nowrap;transition:background 160ms var(--md-ease),transform 120ms var(--md-ease)}
 .btn:hover{background:var(--md-bg-hover)}
 .btn:active:not(:disabled){transform:scale(.97)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn-p{background:var(--k);border-color:var(--k);color:var(--on)}
 .btn-p:hover{background:var(--md-accent-hover)}
 .btn-danger{background:var(--md-danger-bg);border-color:var(--md-danger-border);color:var(--md-danger-text)}
-.btn-sm{height:32px;padding:0 11px;font-size:12.5px}
-.btn-icon{width:38px;padding:0;flex:none}
-.btn-icon.btn-sm{width:32px}
-input,select,textarea{background:var(--md-input-bg);border:1px solid var(--md-border-primary);border-radius:10px;padding:0 12px;height:40px;max-width:100%}
+.btn-sm{height:40px;padding:0 11px;font-size:12.5px}
+.btn-icon{width:var(--target-min);padding:0;flex:none}
+.btn-icon.btn-sm{width:40px}
+input,select,textarea{background:var(--md-input-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-control);padding:0 12px;height:var(--target-min);max-width:100%}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--md-accent-base);outline-offset:1px;border-color:var(--md-accent-base)}
 textarea{height:auto;padding:12px;line-height:1.6}
 .full{width:100%}
@@ -148,15 +170,17 @@ textarea{height:auto;padding:12px;line-height:1.6}
 .pill-err{background:var(--md-danger-bg);color:var(--md-danger-text);border-color:var(--md-danger-border)}
 .pill-info{background:var(--md-info-bg);color:var(--md-info-text);border-color:var(--md-info-border)}
 .pill-mut{background:var(--md-bg-hover);color:var(--md-text-secondary);border-color:var(--md-border-primary)}
-.seg{display:inline-flex;background:var(--md-bg-primary);padding:3px;border-radius:999px;border:1px solid var(--md-border-primary)}
-.seg button{border:0;background:none;height:30px;padding:0 12px;border-radius:999px;font-weight:500;cursor:pointer;color:var(--md-text-secondary)}
+.seg{--radius-outer:19px;--radius-inset:4px;--radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));display:inline-flex;background:var(--md-bg-primary);padding:3px;border-radius:var(--radius-outer);border:1px solid var(--md-border-primary)}
+.seg button{border:0;background:none;height:36px;padding:0 12px;border-radius:var(--radius-inner);font-weight:500;cursor:pointer;color:var(--md-text-secondary)}
 .seg button[aria-pressed=true]{background:var(--md-card-bg);color:var(--md-text-primary);box-shadow:var(--md-shadow-sm)}
-.sw{width:46px;height:26px;padding:2px;border:0;border-radius:999px;background:var(--md-border-secondary);flex:none;cursor:pointer;transition:background 160ms var(--md-ease)}
-.sw::before{content:"";display:block;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform 200ms var(--md-ease)}
+.sw{position:relative;--radius-outer:13px;--radius-inset:2px;--radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));width:46px;height:26px;padding:2px;border:0;border-radius:var(--radius-outer);background:var(--md-border-secondary);flex:none;cursor:pointer;transition:background 160ms var(--md-ease)}
+.sw::before{content:"";display:block;width:22px;height:22px;border-radius:var(--radius-inner);background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform var(--dur-base) var(--ease-overshoot),width var(--dur-fast) var(--md-ease),filter var(--dur-fast) var(--md-ease)}
+.sw::after{content:"";position:absolute;inset:-9px 0}/* Fitts: toque 44px, visual 26px */
+.sw:active::before{filter:blur(1.6px)}/* 3) desfoque na troca */
 .sw[aria-checked=true]{background:var(--k)}
 .sw[aria-checked=true]::before{transform:translateX(20px)}
 .bar{height:10px;background:var(--md-bg-hover);border-radius:999px;overflow:hidden;margin:12px 0 8px}
-.bar i{display:block;height:100%;background:var(--k);transition:width 240ms var(--md-ease)}
+.bar i{display:block;height:100%;border-radius:999px;background:var(--k);transition:width 240ms var(--md-ease)}
 pre.term{background:var(--code-bg);color:var(--code-fg);border-radius:16px;padding:16px;overflow:auto;height:320px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.7 var(--mono);border:1px solid var(--code-border)}
 table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 table.tbl th{text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);padding:8px 10px;border-bottom:1px solid var(--md-border-primary);white-space:nowrap}
@@ -165,7 +189,9 @@ table.tbl tr:last-child td{border-bottom:0}
 .tbl-wrap{overflow-x:auto;max-width:100%}
 .tbl-wrap table{min-width:540px}
 .tbl-wrap.narrow table{min-width:420px}
-.notice{border-radius:14px;padding:14px 16px;font-size:13px;border:1px solid;margin-bottom:16px}
+.notice{border-radius:14px;}
+.card .notice,.card pre.term,.card .msg.sys{border-radius:var(--radius-control)}
+.notice{padding:14px 16px;font-size:13px;border:1px solid;margin-bottom:16px}
 .notice-warn{background:var(--md-warning-bg);color:var(--md-warning-text);border-color:var(--md-warning-border)}
 .notice-err{background:var(--md-danger-bg);color:var(--md-danger-text);border-color:var(--md-danger-border)}
 .notice-info{background:var(--md-info-bg);color:var(--md-info-text);border-color:var(--md-info-border)}
@@ -180,12 +206,12 @@ table.tbl tr:last-child td{border-bottom:0}
 #updateBar{display:none;align-items:center;gap:12px;flex-wrap:wrap}
 #updateBar.show{display:flex}
 section{display:none}
-section.on{display:block;animation:fadeSlide 220ms var(--md-ease) both}
+section.on{display:block}/* 7) troca de tela frequente: instantânea, sem animação */
 @keyframes fadeSlide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes popIn{from{opacity:0;transform:scale(.96) translateY(6px)}to{opacity:1;transform:none}}
 canvas.chart{width:100%;height:110px;display:block}
 .crumb{display:flex;gap:4px;flex-wrap:wrap;align-items:center;font-size:13px}
-.crumb button{border:0;background:none;cursor:pointer;font-weight:600;padding:4px 6px;border-radius:8px;color:var(--md-text-secondary)}
+.crumb button{border:0;background:none;cursor:pointer;font-weight:600;padding:4px 6px;min-height:var(--target-min);border-radius:8px;color:var(--md-text-secondary)}
 .crumb button:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
 .file-row{display:flex;align-items:center;gap:10px;padding:10px 8px;border-top:1px solid var(--md-divider);flex-wrap:wrap}
 .file-row:first-child{border-top:0}
@@ -194,25 +220,25 @@ canvas.chart{width:100%;height:110px;display:block}
 
 /* ---------- Chat IA ---------- */
 #chat{height:320px;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0}
-.msg{align-self:flex-start;max-width:88%;padding:10px 14px;border-radius:16px 16px 16px 6px;background:var(--md-bg-primary);white-space:pre-wrap;word-break:break-word}
-.msg.eu{align-self:flex-end;background:var(--k);color:var(--on);border-radius:16px 16px 6px 16px}
+.msg{align-self:flex-start;max-width:88%;padding:10px 14px;border-radius:12px 12px 12px 6px;background:var(--md-bg-primary);white-space:pre-wrap;word-break:break-word}
+.msg.eu{align-self:flex-end;background:var(--k);color:var(--on);border-radius:12px 12px 6px 12px}
 .msg.sys{align-self:stretch;max-width:100%;background:var(--md-info-bg);color:var(--md-info-text);border:1px solid var(--md-info-border);border-radius:14px}
 .sug{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
 
 /* ---------- Editor IDE ---------- */
-.ide{border:1px solid var(--md-border-primary);border-radius:16px;background:var(--md-card-bg);box-shadow:var(--md-shadow-sm);overflow:hidden;margin-bottom:16px}
+.ide{border:1px solid var(--md-border-primary);border-radius:var(--radius-card);background:var(--md-card-bg);box-shadow:var(--md-shadow-sm);overflow:hidden;margin-bottom:16px}
 .ide-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;border-bottom:1px solid var(--md-divider)}
 .ide-bar select{height:36px}
 .ide-body{display:flex;min-width:0}
 .ide-tree{width:238px;flex:none;border-right:1px solid var(--md-divider);overflow:auto;height:520px;padding:8px 4px;background:var(--md-bg-secondary)}
-.tree-item{display:flex;align-items:center;gap:6px;width:100%;text-align:left;border:0;background:none;padding:5px 8px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--md-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-item{display:flex;align-items:center;gap:6px;width:100%;min-height:36px;text-align:left;border:0;background:none;padding:5px 8px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--md-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tree-item:hover{background:var(--md-bg-hover);color:var(--md-text-primary)}
 .tree-item.on{background:var(--md-accent-base);color:var(--md-accent-fg)}
 .tree-item .tw{flex:none;width:14px;text-align:center;font-size:10px}
 .tree-kids{margin-left:14px;border-left:1px solid var(--md-divider);padding-left:2px}
 .ide-main{flex:1;min-width:0;display:flex;flex-direction:column}
-.ide-tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--md-divider);padding:6px 8px 0;scrollbar-width:thin}
-.ide-tab{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;background:none;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--md-text-secondary);white-space:nowrap}
+.ide-tabs{display:flex;gap:2px;overflow-x:auto;scroll-snap-type:x proximity;scroll-padding-left:8px;-webkit-overflow-scrolling:touch;border-bottom:1px solid var(--md-divider);padding:6px 8px 0;scrollbar-width:thin}
+.ide-tab{display:inline-flex;align-items:center;gap:8px;height:var(--target-min);scroll-snap-align:start;padding:0 10px;border:1px solid transparent;border-bottom:0;border-radius:10px 10px 0 0;background:none;cursor:pointer;font-size:12.5px;font-weight:500;color:var(--md-text-secondary);white-space:nowrap}
 .ide-tab.on{background:var(--code-bg);color:var(--code-fg);border-color:var(--code-border)}
 .ide-tab .dirty{width:8px;height:8px;border-radius:50%;background:var(--md-terra);flex:none}
 .ide-tab .x{border:0;background:none;cursor:pointer;color:inherit;font-size:14px;line-height:1;padding:2px}
@@ -229,15 +255,15 @@ canvas.chart{width:100%;height:110px;display:block}
 .tok-fn{color:#82aaff}.tok-tag{color:#ff8a80}.tok-attr{color:#ffcb6b}.tok-prop{color:#89ddff}
 .minimap{flex:none;width:72px;border-left:1px solid var(--code-border);cursor:pointer;background:#101010}
 .ide-status{display:flex;gap:14px;flex-wrap:wrap;padding:7px 12px;border-top:1px solid var(--md-divider);font-size:12px;color:var(--md-text-muted)}
-.ide-panel{border-top:1px solid var(--md-divider);padding:12px;display:none}
+.ide-panel{--radius-outer:var(--radius-card);--radius-inset:13px;--radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));border-top:1px solid var(--md-divider);padding:12px;display:none}
 .ide-panel.show{display:block}
-.ide-panel pre.term{height:180px;border-radius:12px}
+.ide-panel pre.term{height:180px;border-radius:var(--radius-inner)}
 .ide-empty{padding:40px 20px;text-align:center;color:var(--md-text-secondary)}
 
 /* ---------- Login / dialog / toast / sheet ---------- */
 #loginView{display:none;min-height:100vh;align-items:center;justify-content:center;padding:24px}
 #loginView.show{display:flex}
-.login-card{width:min(420px,100%);background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:16px;box-shadow:var(--md-shadow-lg);padding:28px;animation:popIn 240ms var(--md-ease) both}
+.login-card{width:min(420px,100%);background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-card);box-shadow:var(--md-shadow-lg);padding:28px;animation:curtainReveal var(--dur-slow) var(--md-ease) both}
 .login-card .brand{display:flex;align-items:center;gap:10px;margin-bottom:20px}
 .login-card .brand .mark{width:38px;height:38px}
 .login-card h1{font-size:22px;font-weight:600}
@@ -247,9 +273,9 @@ canvas.chart{width:100%;height:110px;display:block}
 .login-err{display:none;background:var(--md-danger-bg);color:var(--md-danger-text);border:1px solid var(--md-danger-border);border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
 .login-err.show{display:block}
 .hint{font-size:12px;color:var(--md-text-muted);margin-top:4px}
-dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,calc(100% - 32px));border:1px solid var(--md-border-primary);border-radius:16px;background:var(--md-card-bg);color:var(--md-text-primary);padding:24px;box-shadow:var(--md-shadow-lg)}
-dialog::backdrop{background:var(--md-bg-overlay)}
-dialog[open]{animation:popIn 200ms var(--md-ease) both}
+dialog{position:fixed;inset:0;margin:auto;height:fit-content;width:min(520px,calc(100% - 32px));border:1px solid var(--md-border-primary);border-radius:var(--radius-card);background:var(--md-card-bg);color:var(--md-text-primary);padding:24px;box-shadow:var(--md-shadow-lg)}
+dialog::backdrop{background:var(--md-bg-overlay);backdrop-filter:blur(3px) saturate(120%)}
+dialog[open]{animation:popOvershoot var(--dur-slow) var(--md-ease) both;transform-origin:center}
 dialog input,dialog select,dialog textarea{width:100%;margin-top:10px}
 dialog h2{font-size:18px;margin-bottom:4px}
 #toast{position:fixed;left:50%;translate:-50% 8px;bottom:24px;z-index:90;background:var(--k);color:var(--on);padding:10px 18px;border-radius:999px;text-align:center;max-width:88vw;opacity:0;pointer-events:none;transition:opacity 240ms var(--md-ease),translate 240ms var(--md-ease);box-shadow:var(--md-shadow-md);font-size:13.5px}
@@ -258,6 +284,28 @@ dialog h2{font-size:18px;margin-bottom:4px}
 .cor{width:30px;height:30px;padding:0;margin-left:8px;border:2px solid var(--md-card-bg);border-radius:50%;cursor:pointer}
 .cor[aria-pressed=true]{outline:2px solid var(--md-text-primary)}
 .audit-ev{font-family:var(--mono);font-size:12px;color:var(--md-text-secondary);word-break:break-word}
+/* ---------- Central de Atualizações ---------- */
+.upd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:16px;margin-bottom:16px}
+.upd-grid>.card{margin-bottom:0;min-width:0}
+.upd-vers{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:center;margin:14px 0}
+.upd-ver{background:var(--md-bg-secondary);border:1px solid var(--md-border-primary);border-radius:var(--radius-control);padding:10px 12px;min-width:0}
+.upd-ver .lb{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted)}
+.upd-ver .vl{font-family:var(--mono);font-size:13px;font-weight:600;word-break:break-all;margin-top:2px}
+.upd-arrow{color:var(--md-text-muted);font-weight:700}
+.upd-log{margin:10px 0 4px;padding:0;list-style:none}
+.upd-log li{display:flex;gap:8px;padding:7px 0;border-top:1px solid var(--md-divider);font-size:12.5px;min-width:0}
+.upd-log .sha{font-family:var(--mono);font-size:11.5px;color:var(--md-text-muted);flex:none;padding-top:1px}
+.upd-log .msg{flex:1;min-width:0;word-break:break-word}
+.upd-log .dt{color:var(--md-text-muted);font-size:11.5px;white-space:nowrap}
+.upd-ctl{margin-top:12px;border-top:1px solid var(--md-divider);padding-top:12px}
+.upd-ctl label{display:block;font-size:12px;font-weight:600;color:var(--md-text-secondary);margin:10px 0 4px}
+.upd-ctl input[type=text]{width:100%}
+.upd-roll{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.upd-roll input[type=range]{flex:1;min-width:140px;padding:0;border:0;background:none;accent-color:var(--k)}
+.upd-roll input[type=number]{width:84px}
+details.upd-cfg{margin-top:12px;border-top:1px solid var(--md-divider);padding-top:10px}
+details.upd-cfg summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--md-text-secondary)}
+.upd-key{word-break:break-all}
 .check-row{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--md-divider)}
 .check-row:first-child{border-top:0;padding-top:0}
 .score-num{font-size:40px;font-weight:600;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
@@ -268,17 +316,17 @@ dialog h2{font-size:18px;margin-bottom:4px}
   #main{margin-left:0!important}
   .page{padding:20px 16px 124px}
   .page-head h1{font-size:26px}
-  #tabbar{display:flex;position:fixed;z-index:40;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;padding:6px;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:24px;box-shadow:var(--md-shadow-md)}
-  #tabbar a,#tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:18px;border:0;background:none;color:var(--md-text-muted);text-decoration:none;font-size:11px;font-weight:500;cursor:pointer;min-width:0}
+  #tabbar{--radius-outer:var(--radius-sheet);--radius-inset:7px;--radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));display:flex;position:fixed;z-index:40;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;padding:6px;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-outer);box-shadow:var(--md-shadow-md)}
+  #tabbar a,#tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:var(--radius-inner);border:0;background:none;color:var(--md-text-muted);text-decoration:none;font-size:11px;font-weight:500;cursor:pointer;min-width:0}
   #tabbar a.on,#tabbar button.on{background:var(--k);color:var(--on)}
   #tabbar svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-  #moreSheet{position:fixed;inset:0;z-index:60;background:var(--md-bg-overlay)}
+  #moreSheet{position:fixed;inset:0;z-index:60;background:var(--md-bg-overlay);backdrop-filter:blur(3px) saturate(120%)}
   #moreSheet.show{display:block}
-  .sheet{position:absolute;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-height:78vh;overflow:auto;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:24px;padding:16px;box-shadow:var(--md-shadow-lg);animation:popIn 200ms var(--md-ease) both}
+  .sheet{--radius-outer:var(--radius-sheet);--radius-inset:17px;--radius-inner:max(0px,calc(var(--radius-outer) - var(--radius-inset)));position:absolute;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-height:78vh;overflow:auto;background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-outer);padding:16px;box-shadow:var(--md-shadow-lg);animation:popOvershoot var(--dur-slow) var(--md-ease) both;transform-origin:bottom center}
   .sheet h2{font-size:16px;margin-bottom:4px}
   .sheet .nav-group{padding:14px 4px 6px}
   .sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-  .sheet-item{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--md-border-primary);border-radius:14px;text-decoration:none;font-weight:500;color:var(--md-text-secondary);background:var(--md-bg-secondary)}
+  .sheet-item{display:flex;align-items:center;gap:10px;min-height:52px;padding:12px;border:1px solid var(--md-border-primary);border-radius:var(--radius-inner);text-decoration:none;font-weight:500;color:var(--md-text-secondary);background:var(--md-bg-secondary)}
   .sheet-item.on{background:var(--k);color:var(--on);border-color:var(--k)}
   #toast{bottom:100px}
   pre.term{height:240px}
@@ -294,7 +342,85 @@ dialog h2{font-size:18px;margin-bottom:4px}
   .btn{padding:0 12px}
   .gutter{width:42px}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+/* ===== 10 detalhes de design (@jorgedaweb) ===== */
+/* 1) pulsar pra confirmar ao salvar/ligar (toast + switch). */
+@keyframes confirmPulse{0%{transform:scale(1);box-shadow:0 0 0 0 rgba(29,122,67,.45)}45%{transform:scale(1.07);box-shadow:0 0 0 7px rgba(29,122,67,0)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(29,122,67,0)}}
+.pulse-confirm{animation:confirmPulse var(--dur-slow) var(--md-ease)}
+#toast.show{animation:confirmPulse var(--dur-slow) var(--md-ease)}
+/* 3) ícone com desfoque na troca. */
+@keyframes iconBlurIn{from{filter:blur(5px);transform:scale(.78);opacity:.35}to{filter:blur(0);transform:scale(1);opacity:1}}
+.nav-item.on .ic,#tabbar a.on svg,#tabbar button.on svg{animation:iconBlurIn var(--dur-base) var(--md-ease)}
+/* 5) revelar com máscara/cortina. */
+@keyframes curtainReveal{from{clip-path:inset(0 100% 0 0);opacity:.4}to{clip-path:inset(0 0 0 0);opacity:1}}
+.notice{animation:curtainReveal var(--dur-slow) var(--md-ease) both}
+.proj-detail{animation:curtainReveal var(--dur-slow) var(--md-ease) both;flex-basis:100%;padding:10px 12px;background:var(--md-bg-secondary);border:1px solid var(--md-divider);border-radius:var(--radius-control)}
+/* 4) elástico no fim da lista: overscroll nativo; listas internas contidas. */
+#sidenav,.sheet,pre.term,#chat,.ide-tree,.tbl-wrap{overscroll-behavior:contain}
+body{overscroll-behavior-y:auto}
+@media(max-width:900px){.btn-sm{height:var(--target-min)}}
+/* ===== 19 princípios de UX/animação (@jorgedaweb) =====
+   Já existiam (10 detalhes, não duplicar): Doherty/teto 400ms, Fitts 44px,
+   troca frequente instantânea, pulso de confirmação, overscroll elástico.
+   Aqui entra o que faltava:
+   1 contador rolando (JS countUp) · 2 stagger · 3 overshoot/exagero ·
+   4 elemento compartilhado: NÃO (nav frequente é instantânea; morph entre
+   telas quebraria isso — origem indicada por transform-origin) ·
+   5 noção de origem (sheet/dialog/detalhe/toast) · 6 scroll snap (abas do
+   editor; tabbar não rola, tabela não encaixa) · 7 squash & stretch
+   (knob do switch estica no toque, botão achata) · 8 elástico
+   (--ease-overshoot no switch/sheet/dialog) · 9 ilusão de trabalho
+   (#workBar indeterminada + tempo real, sem % inventada) · 10 Doherty
+   (feedback imediato no :active, tudo <=400ms) · 11 antecipação (pop
+   começa menor, passa do ponto e assenta) · 12 skeleton · 13 Fitts
+   (crumb/abas 44px) · 14 Von Restorff (um CTA diferente por tela) ·
+   15 cegueira à mudança (flash no valor que mudou) · 16 interrompível
+   (transition, não keyframe, no que o usuário pode reverter; countUp
+   cancela o anterior) · 17 pico e fim (workBar termina cheia+pulsando)
+   · 18 arremesso/momentum (scroll nativo + snap proximity). */
+/* 2) entrada em sequência: atraso total teto 5x24=120ms + 200ms = 320ms. */
+@keyframes staggerIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.stagger>*{animation:staggerIn 200ms var(--md-ease) both;animation-delay:calc(min(var(--i,0),var(--stagger-max))*var(--stagger-step))}
+/* 3+8+11) antecipação -> overshoot -> assenta (squash leve no eixo Y). */
+@keyframes popOvershoot{0%{opacity:0;transform:scale(.94,.96) translateY(6px)}60%{opacity:1;transform:scale(1.015,1.02)}100%{opacity:1;transform:none}}
+/* 7) squash & stretch no knob enquanto pressionado. */
+.sw:active::before{width:26px}
+.sw[aria-checked=true]:active::before{transform:translateX(16px)}
+/* 10) Doherty: resposta visual no mesmo frame do toque. */
+.nav-item:active,.sheet-item:active,#tabbar a:active,#tabbar button:active{transform:scale(.98)}
+.nav-item,.sheet-item,#tabbar a,#tabbar button{transition:background 160ms var(--md-ease),color 160ms var(--md-ease),transform 100ms var(--md-ease)}
+/* 14) Von Restorff: o CTA principal do cabeçalho é o único diferente
+   (sombra/anel + leve lift); o de atualização usa o terra, cor de nenhum
+   outro botão da tela. Regra: no máximo um .btn-p por tela/bloco. */
+.head-actions .btn-p{box-shadow:var(--md-shadow-md),0 0 0 1px var(--k);padding:0 20px}
+.head-actions .btn-p:hover{transform:translateY(-1px)}
+#updateNow{background:var(--md-terra);border-color:var(--md-terra);color:#fff}
+#updateNow:hover{filter:brightness(1.08)}
+/* 15) valor que mudou pisca uma vez (não só troca em silêncio). */
+@keyframes valueFlash{0%{background:var(--md-info-bg)}100%{background:transparent}}
+.big.changed,.score-num.changed{animation:valueFlash var(--dur-max) var(--md-ease);border-radius:6px}
+/* 12) skeleton: ocupa o lugar do conteúdo (sem salto de layout). */
+.skel{padding:6px 0 2px}
+.skel-line{height:14px;border-radius:7px;margin-bottom:12px;background:linear-gradient(90deg,var(--md-bg-hover) 25%,var(--md-divider) 50%,var(--md-bg-hover) 75%);background-size:200% 100%;animation:skelShimmer 1.2s linear infinite}
+.skel-line.big{height:30px;width:42%}
+.skel-line.w70{width:70%}.skel-line.w50{width:50%}
+@keyframes skelShimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.skel-msg{color:var(--md-text-muted);font-size:12.5px;margin-top:2px}
+/* 9+17) ilusão de trabalho honesta + pico/fim. */
+#workBar{position:fixed;left:50%;translate:-50% 12px;bottom:72px;z-index:91;width:min(420px,calc(100vw - 32px));background:var(--md-card-bg);border:1px solid var(--md-border-primary);border-radius:var(--radius-card);box-shadow:var(--md-shadow-lg);padding:14px 16px;opacity:0;pointer-events:none;transition:opacity var(--dur-base) var(--md-ease),translate var(--dur-base) var(--ease-overshoot);transform-origin:bottom center}
+#workBar.show{opacity:1;translate:-50% 0}
+#workBar .wb-label{font-weight:600;font-size:13.5px;display:flex;justify-content:space-between;gap:12px}
+#workBar .wb-time{color:var(--md-text-muted);font-variant-numeric:tabular-nums;font-weight:500}
+#workBar .wb-track{height:8px;border-radius:999px;background:var(--md-bg-hover);overflow:hidden;margin-top:10px}
+#workBar .wb-fill{height:100%;width:38%;border-radius:999px;background:var(--k);animation:wbSlide 1s ease-in-out infinite alternate}
+@keyframes wbSlide{from{transform:translateX(0)}to{transform:translateX(163%)}}
+#workBar.done .wb-fill,#workBar.fail .wb-fill{width:100%;animation:none;transform:none;transition:width var(--dur-base) var(--md-ease)}
+#workBar.done{animation:confirmPulse var(--dur-slow) var(--md-ease)}
+#workBar.fail .wb-fill{background:var(--md-danger-text)}
+@media(max-width:900px){#workBar{bottom:calc(96px + env(safe-area-inset-bottom,0px))}}
+/* 18) momentum nas listas internas que rolam. */
+#sidenav,.sheet,pre.term,#chat,.ide-tree,.tbl-wrap{-webkit-overflow-scrolling:touch}
+.proj-detail{transform-origin:top left}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 </style></head>
 <body>
 
@@ -360,6 +486,8 @@ dialog h2{font-size:18px;margin-bottom:4px}
     <section id="registros"></section>
     <section id="ia"></section>
     <section id="seguranca"></section>
+    <section id="usuarios"></section>
+    <section id="atualizacoes"></section>
     <section id="ajustes"></section>
   </div></div>
 
@@ -368,6 +496,7 @@ dialog h2{font-size:18px;margin-bottom:4px}
 </div>
 
 <div id="toast" role="status"></div>
+<div id="workBar" role="status" aria-live="polite"><div class="wb-label"><span id="wbLabel"></span><span class="wb-time" id="wbTime"></span></div><div class="wb-track"><div class="wb-fill"></div></div></div>
 <dialog id="folha"><h2>Adicionar projeto</h2><p class="mu">O nome só aceita letras, números, <span class="mono">-</span> e <span class="mono">_</span>.</p><input id="nome" placeholder="Nome do projeto" aria-label="Nome"><input id="repo" placeholder="Link do GitHub (opcional)" aria-label="Link do GitHub"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="fechar">Cancelar</button><button class="btn btn-p" id="add">Adicionar</button></div></dialog>
 <dialog id="confirmDlg"><h2 id="confirmTitle">Confirmar</h2><p class="mu" id="confirmText"></p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="confirmNo">Cancelar</button><button class="btn btn-danger" id="confirmYes">Confirmar</button></div></dialog>
 <dialog id="promptDlg"><h2 id="promptTitle">Valor</h2><p class="mu" id="promptText"></p><input id="promptInput" aria-label="Valor"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="promptNo">Cancelar</button><button class="btn btn-p" id="promptYes">Salvar</button></div></dialog>
@@ -392,7 +521,54 @@ function fmtMB(mb){if(mb==null||isNaN(mb))return '—';return mb>=1024?(mb/1024)
 function fmtUptime(s){if(s==null||isNaN(s))return '—';s=Math.floor(s);const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+'d ':'')+(h?h+'h ':'')+m+'min'}
 function fmtDate(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString('pt-BR')}
 function pct(v){return v==null||isNaN(v)?'—':Math.round(v)+'%'}
+document.addEventListener('click',e=>{const sw=e.target.closest&&e.target.closest('.sw');if(sw){sw.classList.remove('pulse-confirm');void sw.offsetWidth;sw.classList.add('pulse-confirm');sw.addEventListener('animationend',()=>sw.classList.remove('pulse-confirm'),{once:true})}});
 let toastTm;function aviso(t){const n=$('toast');n.textContent=t;n.classList.add('show');clearTimeout(toastTm);toastTm=setTimeout(()=>{n.classList.remove('show');setTimeout(()=>{if(!n.classList.contains('show'))n.textContent=''},250)},2800)}
+
+/* ---------- 19 princípios: contador, stagger, trabalho ---------- */
+const REDUCED=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+/* 1) números rolando: anima do valor anterior da MESMA métrica (poll do
+   monitor rola de um valor pro outro, não do zero); 15) flash se mudou;
+   16) interrompível: novo valor cancela a animação anterior. Sem overshoot
+   no número: passar do valor real seria mostrar métrica falsa. */
+const lastMetric=new Map();
+function countUp(node,text,key){
+  const m=String(text).match(/^(-?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?(.*)$/);
+  if(!m||/\d/.test(m[3]||'')||REDUCED){node.textContent=text;/* uptime '1d 2h 3min' não rola: sufixo com dígito */if(m)lastMetric.set(key,[+m[1],m[2]!=null?+m[2]:null]);return}
+  const dec=v=>(String(v).split('.')[1]||'').length;
+  const to=[+m[1],m[2]!=null?+m[2]:null],decs=[dec(m[1]),m[2]!=null?dec(m[2]):0],suffix=m[3]||'';
+  const from=lastMetric.get(key)||[0,to[1]!=null?0:null];
+  const changed=lastMetric.has(key)&&from.some((v,i)=>v!==to[i]);
+  lastMetric.set(key,to);
+  if(node._raf)cancelAnimationFrame(node._raf);
+  if(changed){node.classList.remove('changed');void node.offsetWidth;node.classList.add('changed')}
+  const t0=performance.now(),dur=360;
+  const fmt=(v,d)=>v.toFixed(d);
+  const step=t=>{
+    if(!node.isConnected)return;
+    const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,3);
+    node.textContent=fmt(from[0]+(to[0]-from[0])*e,decs[0])+(to[1]!=null?' / '+fmt(from[1]+(to[1]-from[1])*e,decs[1]):'')+suffix;
+    if(k<1)node._raf=requestAnimationFrame(step);else node.textContent=text;
+  };
+  node._raf=requestAnimationFrame(step);
+}
+/* 2) stagger: --i por item, teto no CSS. Só na entrada da tela, nunca em
+   poll/re-render frequente (senão pisca a cada atualização). */
+function stagger(items){items.forEach((n,i)=>{n.style.setProperty('--i',i)});const p=items[0]&&items[0].parentNode;if(p)p.classList.add('stagger')}
+/* 9+17) operação longa: barra indeterminada + tempo REAL decorrido (sem %
+   inventada, sem botão cancelar falso); fim = barra cheia + pulso. */
+let workTm=null,workT0=0;
+function workStart(label){
+  const bar=$('workBar');clearInterval(workTm);workT0=Date.now();
+  bar.classList.remove('done','fail');bar.classList.add('show');
+  $('wbLabel').textContent=label;$('wbTime').textContent='0s';
+  workTm=setInterval(()=>{$('wbTime').textContent=Math.round((Date.now()-workT0)/1000)+'s'},500);
+}
+function workEnd(ok,label){
+  const bar=$('workBar');clearInterval(workTm);
+  if(label)$('wbLabel').textContent=label;
+  bar.classList.add(ok?'done':'fail');
+  setTimeout(()=>bar.classList.remove('show','done','fail'),ok?900:1600);
+}
 
 /* ---------- diálogos ---------- */
 function confirmDlg(title,text,yesLabel){return new Promise(res=>{
@@ -418,7 +594,12 @@ function stateBox(box,kind,title,msg,retry){
   if(retry){const b=el('button','btn btn-sm','Tentar de novo');b.addEventListener('click',retry);s.appendChild(b)}
   box.appendChild(s);return s;
 }
-const loadingBox=(box,msg)=>stateBox(box,'loading',msg||'Carregando…');
+/* 12) skeleton no lugar do spinner seco: mesmo espaço do conteúdo que vem. */
+function loadingBox(box,msg){
+  clear(box);const s=el('div','skel');s.setAttribute('role','status');s.setAttribute('aria-busy','true');
+  s.appendChild(el('div','skel-line big'));s.appendChild(el('div','skel-line w70'));s.appendChild(el('div','skel-line w50'));
+  s.appendChild(el('p','skel-msg',msg||'Carregando…'));box.appendChild(s);return s;
+}
 const emptyBox=(box,title,msg)=>stateBox(box,'empty',title,msg);
 function errText(e){
   if(!e)return 'Erro desconhecido.';
@@ -437,7 +618,7 @@ function pageHead(sec,kicker,title,sub,actions){
   sec.appendChild(head);return head;
 }
 function card(title,sub){const c=el('div','card');if(title)c.appendChild(el('h2',null,title));if(sub)c.appendChild(el('p','card-sub',sub));return c}
-function statCard(value,label){const c=el('div','card');c.appendChild(el('div','big',value));c.appendChild(el('div','stat-label',label));return c}
+function statCard(value,label){const c=el('div','card');const b=el('div','big');c.appendChild(b);c.appendChild(el('div','stat-label',label));countUp(b,String(value),label);return c}
 function pill(cls,text){return el('span','pill '+cls,text)}
 function tableWrap(headers,rows,narrow){
   const w=el('div','tbl-wrap'+(narrow?' narrow':''));const t=el('table','tbl');
@@ -465,7 +646,9 @@ const ICONS={
   registros:'M5 6h14M5 12h14M5 18h9',
   ia:'M5 5h14v11H10l-5 4z',
   seguranca:'M12 3l7 3v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6zM9 12l2 2 4-4',
+  usuarios:'M16 19c0-2.2-1.8-4-4-4s-4 1.8-4 4M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM19 19c0-1.8-1-3.3-2.5-3.9M17.5 4.6a3.5 3.5 0 0 1 0 6.8',
   ajustes:'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M8 14v6',
+  atualizacoes:'M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6',
   mais:'M5 12h.01M12 12h.01M19 12h.01'
 };
 const GROUPS=[
@@ -473,7 +656,7 @@ const GROUPS=[
   {label:'Trabalho',tabs:[['editor','Editor'],['terminal','Terminal'],['arquivos','Arquivos']]},
   {label:'Sistema',tabs:[['monitor','Monitor'],['portas','Portas'],['pacotes','Pacotes'],['agendamentos','Agendamentos'],['backups','Backups'],['ssh','SSH']]},
   {label:'Dados',tabs:[['banco','Banco'],['registros','Registros'],['ia','IA']]},
-  {label:'Administração',tabs:[['seguranca','Segurança'],['ajustes','Ajustes']]}
+  {label:'Administração',tabs:[['usuarios','Usuários'],['atualizacoes','Atualizações'],['seguranca','Segurança'],['ajustes','Ajustes']]}
 ];
 const ALL_TABS=GROUPS.flatMap(g=>g.tabs);
 const MOBILE_TABS=[['inicio','Início'],['projetos','Projetos'],['editor','Editor'],['terminal','Terminal']];
@@ -645,16 +828,17 @@ $('updateLater').addEventListener('click',()=>{updateDismissed=true;$('updateBar
 $('updateNow').addEventListener('click',async()=>{
   if(!await confirmDlg('Atualizar a VPS','O servidor vai baixar a atualização e reiniciar. Projetos em execução podem parar durante o reinício.','Atualizar'))return;
   const b=$('updateNow');b.disabled=true;b.textContent='Atualizando…';
+  workStart('Baixando atualização e reiniciando…');
   try{await postJson('/api/update/apply',{confirm:true})}
-  catch(e){if(e.code!==0){aviso(errText(e));b.disabled=false;b.textContent='Atualizar';return}}
+  catch(e){if(e.code!==0){workEnd(false,'Atualização falhou');aviso(errText(e));b.disabled=false;b.textContent='Atualizar';return}}
   $('updateText').textContent='Atualizando e reiniciando o servidor… aguardando voltar.';
   const t0=Date.now();
   const poll=async()=>{
     try{
       const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include'});
-      if(r.ok||r.status===401){aviso('Servidor de volta. Recarregando o painel.');location.reload();return}
+      if(r.ok||r.status===401){workEnd(true,'Servidor de volta');aviso('Servidor de volta. Recarregando o painel.');location.reload();return}
     }catch(e){}
-    if(Date.now()-t0>120000){$('updateText').textContent='O servidor ainda não voltou depois de 2 minutos. Verifique o Termux e recarregue a página.';b.disabled=false;b.textContent='Atualizar';return}
+    if(Date.now()-t0>120000){workEnd(false,'Servidor não voltou em 2 min');$('updateText').textContent='O servidor ainda não voltou depois de 2 minutos. Verifique o Termux e recarregue a página.';b.disabled=false;b.textContent='Atualizar';return}
     setTimeout(poll,2000);
   };
   setTimeout(poll,2500);
@@ -689,7 +873,8 @@ function projectRow(p,full){
   const row=el('div','row');
   const info=el('div','grow');
   const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
-  title.appendChild(el('h3',null,p.name));
+  const nameBtn=el('button',null,p.name);nameBtn.style.cssText='background:none;border:0;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0;text-align:left';nameBtn.setAttribute('aria-expanded','false');
+  title.appendChild(nameBtn);
   title.appendChild(pill(p.online?'pill-ok':'pill-mut',p.online?'Online':'Parado'));
   info.appendChild(title);
   info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device));
@@ -709,7 +894,16 @@ function projectRow(p,full){
   const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(p.online));
   sw.setAttribute('aria-label','Ligar '+p.name);
   sw.addEventListener('click',()=>toggleProject(p,sw));
-  row.appendChild(sw);return row;
+  row.appendChild(sw);
+  /* 2) expandir o próprio cartão em vez de trocar de tela. */
+  const detail=el('div','proj-detail');detail.style.display='none';
+  detail.appendChild(el('p','mu',(p.online?'Online':'Parado')+' • '+(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device));
+  const acts=el('div','toolbar');acts.style.marginTop='8px';
+  acts.appendChild(btn('Editor','btn-sm',()=>{editorProject=p.name;location.hash='editor'}));
+  acts.appendChild(btn('Arquivos','btn-sm',()=>{filesProject=p.name;filesPath='';location.hash='arquivos'}));
+  detail.appendChild(acts);row.appendChild(detail);
+  nameBtn.addEventListener('click',()=>{const open=detail.style.display==='none';detail.style.display=open?'':'none';nameBtn.setAttribute('aria-expanded',String(open))});
+  return row;
 }
 
 /* ---------- Início ---------- */
@@ -727,7 +921,7 @@ LOADERS.inicio=async()=>{
   grid.appendChild(statCard(fmtMB(st.freeMB),'Memória livre'));
   grid.appendChild(statCard(fmtMB(st.totalMB),'Memória total'));
   grid.appendChild(statCard(fmtUptime(st.uptimeSec),'Tempo ligado'+(st.hostname?' • '+st.hostname:'')));
-  box.appendChild(grid);
+  box.appendChild(grid);stagger([...grid.children]);
   if(st.totalMB){
     const c=card('Memória do aparelho');const used=st.totalMB-(st.freeMB||0);
     const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,Math.round(used/st.totalMB*100))+'%';bar.appendChild(i);c.appendChild(bar);
@@ -736,11 +930,11 @@ LOADERS.inicio=async()=>{
   }
   const c2=card('Projetos',projects.length?'Ligue ou pare direto daqui.':'');
   if(!projects.length)emptyBox(c2,'Nenhum projeto ainda','Crie o primeiro em Projetos.');
-  else projects.forEach(p=>c2.appendChild(projectRow(p,false)));
+  else{const rows=projects.map(p=>projectRow(p,false));rows.forEach(r=>c2.appendChild(r));stagger(rows)}
   box.appendChild(c2);
   const quick=card('Acesso rápido');
   const t=el('div','toolbar');
-  [['editor','Abrir editor'],['terminal','Abrir terminal'],['monitor','Ver monitor'],['backups','Fazer backup'],['seguranca','Está seguro?']].forEach(([id,label])=>{
+  [['editor','Abrir editor'],['terminal','Abrir terminal'],['monitor','Ver monitor'],['seguranca','Está seguro?']].forEach(([id,label])=>{
     t.appendChild(btn(label,'btn-sm',()=>{location.hash=id}));
   });
   quick.appendChild(t);box.appendChild(quick);
@@ -760,7 +954,7 @@ LOADERS.projetos=async()=>{
   if(!backendOnline&&!projects.length){errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.projetos());return}
   const c=card(null,null);
   if(!projects.length)emptyBox(c,'Nenhum projeto ainda','Toque em Adicionar projeto para criar o primeiro.');
-  else projects.forEach(p=>c.appendChild(projectRow(p,true)));
+  else{const rows=projects.map(p=>projectRow(p,true));rows.forEach(r=>c.appendChild(r));stagger(rows)}
   box.appendChild(c);
 };
 $('fechar').addEventListener('click',()=>$('folha').close());
@@ -1286,7 +1480,7 @@ LOADERS.arquivos=async()=>{
 };
 
 /* ---------- Monitor ---------- */
-let monitorTimer=null,monitorAuto=true,monHist={cpu:[],ram:[],rx:[],tx:[]},lastNet=null;
+let monitorTimer=null,monitorAuto=true,monStaggered=false,monHist={cpu:[],ram:[],rx:[],tx:[]},lastNet=null;
 function stopMonitorPoll(){if(monitorTimer){clearInterval(monitorTimer);monitorTimer=null}}
 function drawChart(canvas,data,max,color,label){
   if(!canvas)return;
@@ -1314,6 +1508,7 @@ LOADERS.monitor=()=>{
   const autoBtn=btn(monitorAuto?'Pausar atualização':'Retomar atualização','',()=>{
     monitorAuto=!monitorAuto;LOADERS.monitor();
   });
+  monStaggered=false;
   pageHead(sec,'Sistema','Monitor','CPU, memória, disco, rede e processos em tempo real (admin).',[
     autoBtn,btn('Atualizar agora','',()=>pollMonitor(true))
   ]);
@@ -1346,6 +1541,7 @@ async function pollMonitor(force){
   grid.appendChild(statCard(pct(disk.percent),'Disco'+(disk.totalMB?' • '+fmtMB(disk.usedMB)+' de '+fmtMB(disk.totalMB):'')));
   grid.appendChild(statCard(fmtUptime(d.uptimeSec),'Tempo ligado'+(d.hostname?' • '+d.hostname:'')));
   box.appendChild(grid);
+  if(!monStaggered){monStaggered=true;stagger([...grid.children])}
   const charts=el('div','grid2');
   const mk=(title,id)=>{const c=card(title);const cv=document.createElement('canvas');cv.className='chart';cv.id=id;c.appendChild(cv);return c};
   charts.appendChild(mk('CPU (%)','chCpu'));charts.appendChild(mk('Memória (%)','chRam'));
@@ -1541,9 +1737,9 @@ LOADERS.backups=async()=>{
   pageHead(sec,'Sistema','Backups','Cópias dos projetos e dados da VPS (admin).',[
     btn('Atualizar','',()=>LOADERS.backups()),
     btn('Criar backup agora','btn-p',async()=>{
-      aviso('Criando backup…');
-      try{const d=await postJson('/api/backups',{});aviso('Backup criado'+(d.name?': '+d.name:'.'));LOADERS.backups()}
-      catch(e){aviso(errText(e))}
+      workStart('Criando backup…');
+      try{const d=await postJson('/api/backups',{});workEnd(true,'Backup criado');aviso('Backup criado'+(d.name?': '+d.name:'.'));LOADERS.backups()}
+      catch(e){workEnd(false,'Backup falhou');aviso(errText(e))}
     })
   ]);
   const box=el('div');sec.appendChild(box);loadingBox(box);
@@ -1567,9 +1763,9 @@ LOADERS.backups=async()=>{
     }));
     acts.appendChild(btn('Restaurar','btn-sm',async()=>{
       if(!await confirmDlg('Restaurar backup','Restaurar “'+b.name+'” substitui os dados atuais da VPS. Faça um backup novo antes, se precisar.','Restaurar'))return;
-      aviso('Restaurando…');
-      try{const d=await postJson('/api/backups/'+encodeURIComponent(b.name)+'/restore',{confirm:true});aviso(d&&d.restarting?'Backup restaurado. Servidor reiniciando — aguarde e recarregue a página.':'Backup restaurado.');LOADERS.backups()}
-      catch(e){aviso(errText(e))}
+      workStart('Restaurando backup…');
+      try{const d=await postJson('/api/backups/'+encodeURIComponent(b.name)+'/restore',{confirm:true});workEnd(true,'Backup restaurado');aviso(d&&d.restarting?'Backup restaurado. Servidor reiniciando — aguarde e recarregue a página.':'Backup restaurado.');LOADERS.backups()}
+      catch(e){workEnd(false,'Restauração falhou');aviso(errText(e))}
     }));
     acts.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
       if(!await confirmDlg('Excluir backup','Excluir “'+b.name+'” para sempre?','Excluir'))return;
@@ -1596,13 +1792,14 @@ LOADERS.backups=async()=>{
     secretChk.addEventListener('change',()=>{passI.style.display=secretChk.checked?'':'none'});
     row1.appendChild(secretChk);row1.appendChild(secretLbl);row1.appendChild(passI);
     row1.appendChild(btn('Exportar tudo e baixar','btn-p',async()=>{
-      aviso('Gerando pacote com todos os dados…');
+      workStart('Gerando pacote com todos os dados…');
       try{
         const d=await postJson('/api/portability/export',{includeSecrets:secretChk.checked,passphrase:passI.value});
         aviso('Pacote pronto: '+d.counts.files+' arquivos. Baixando…');
         await apiDownload(d.download,d.name);
+        workEnd(true,'Pacote exportado');
         LOADERS.backups();
-      }catch(e){aviso(errText(e))}
+      }catch(e){workEnd(false,'Exportação falhou');aviso(errText(e))}
     }));
     pc.appendChild(row1);
     const exps=pd.exports||[];
@@ -1633,13 +1830,13 @@ LOADERS.backups=async()=>{
       const f=fileI.files&&fileI.files[0];
       if(!f){aviso('Escolha o arquivo do pacote primeiro.');return}
       if(!await confirmDlg('Importar pacote','Importar substitui os dados atuais pelos do pacote. Um backup automático do estado atual é criado antes, e pacote corrompido é recusado sem mexer em nada.','Importar'))return;
-      aviso('Enviando e verificando o pacote…');
+      workStart('Enviando e verificando o pacote…');
       try{
         const headers={'x-confirm-import':'true'};
         if(impPass.value)headers['x-vps-passphrase']=impPass.value;
         const d=await api('/api/portability/import',{method:'POST',headers:headers,body:f});
-        aviso(d.note||'Importação concluída.');
-      }catch(e){aviso(errText(e))}
+        workEnd(true,'Importação concluída');aviso(d.note||'Importação concluída.');
+      }catch(e){workEnd(false,'Importação falhou');aviso(errText(e))}
     }));
     pc.appendChild(row2);
     /* Backup automático agendado */
@@ -1663,9 +1860,9 @@ LOADERS.backups=async()=>{
       }catch(e){aviso(errText(e))}
     }));
     row3.appendChild(btn('Rodar agora','',async()=>{
-      aviso('Criando backup automático…');
-      try{const d=await postJson('/api/portability/auto-backup/run',{});aviso('Backup automático criado: '+d.file);LOADERS.backups()}
-      catch(e){aviso(errText(e))}
+      workStart('Criando backup automático…');
+      try{const d=await postJson('/api/portability/auto-backup/run',{});workEnd(true,'Backup automático criado');aviso('Backup automático criado: '+d.file);LOADERS.backups()}
+      catch(e){workEnd(false,'Backup automático falhou');aviso(errText(e))}
     }));
     ac.appendChild(row3);
     pc.appendChild(ac);
@@ -1938,6 +2135,64 @@ function formatAuditText(d){
   return lines.join('\n');
 }
 
+/* ---------- Usuários por produto ---------- */
+let puProduct='todos',puQuery='';
+LOADERS.usuarios=async()=>{
+  const sec=$('usuarios');clear(sec);
+  pageHead(sec,'Administração','Usuários','Contas das pessoas separadas por produto: Fábrica, Quadro, Otimizador, Bots e Loja.',[
+    btn('Atualizar','',()=>LOADERS.usuarios())
+  ]);
+  sec.appendChild(el('div','notice notice-info','Senha nunca aparece aqui — nem para você. Cada app guarda só o hash scrypt da senha; se vazar, ninguém descobre a senha da pessoa. Para ajudar alguém, use Redefinir senha: o sistema gera uma temporária para você passar uma vez.'));
+  const box=el('div');sec.appendChild(box);loadingBox(box,'Carregando usuários…');
+  let data;
+  try{data=await api('/api/product-users?product='+encodeURIComponent(puProduct)+'&q='+encodeURIComponent(puQuery))}
+  catch(e){errorBox(box,e,()=>LOADERS.usuarios());return}
+  clear(box);
+  const chips=el('div','toolbar');chips.style.flexWrap='wrap';chips.style.gap='8px';
+  const all=[['todos','Todos']].concat((data.products||[]).map(p=>[p.id,p.label+' ('+((data.counts||{})[p.id]||0)+')']));
+  for(const [id,label] of all){
+    const b=btn(label,'btn-sm'+(puProduct===id?' btn-p':''),()=>{puProduct=id;LOADERS.usuarios()});
+    chips.appendChild(b);
+  }
+  const search=document.createElement('input');search.className='grow';search.placeholder='Buscar por login, e-mail ou nome…';search.value=puQuery;
+  search.setAttribute('aria-label','Buscar usuário');
+  let tm;search.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>{puQuery=search.value.trim();LOADERS.usuarios()},350)});
+  chips.appendChild(search);box.appendChild(chips);
+  if(!data.accounts.length){
+    emptyBox(box,'Nenhuma conta ainda','Quando alguém criar login num app conectado, a conta aparece aqui, no produto certo. Configure o token abaixo no app.');
+  }else{
+    const rows=data.accounts.map(a=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(a.login));tr.appendChild(td(a.productLabel));tr.appendChild(td(a.plan));
+      tr.appendChild(td(fmtDate(a.createdAt)));tr.appendChild(td(fmtDate(a.lastLoginAt)));
+      const st=el('td');st.appendChild(pill(a.status==='bloqueado'?'pill-err':'pill-ok',a.status));tr.appendChild(st);
+      const acts=el('td');
+      const act=async(action,label,confirmText)=>{
+        if(confirmText&&!(await confirmDlg(label,confirmText,label)))return;
+        try{
+          const r=await postJson('/api/product-users/'+encodeURIComponent(a.id)+'/action',{action});
+          if(r.tempPassword)await promptDlg('Senha temporária','Passe esta senha uma vez para '+a.login+' e peça para trocar no app. Ela não fica guardada.',r.tempPassword);
+          else aviso('Feito: '+label.toLowerCase()+' em '+a.login+'.');
+          LOADERS.usuarios();
+        }catch(e){aviso(errText(e))}
+      };
+      acts.appendChild(btn(a.status==='bloqueado'?'Desbloquear':'Bloquear','btn-sm',()=>act(a.status==='bloqueado'?'unblock':'block',a.status==='bloqueado'?'Desbloquear':'Bloquear')));
+      acts.appendChild(btn('Redefinir senha','btn-sm',()=>act('reset','Redefinir senha','Gerar senha temporária para '+a.login+'? A senha atual para de funcionar.')));
+      acts.appendChild(btn('Excluir','btn-sm',()=>act('delete','Excluir','Excluir a conta '+a.login+' de '+a.productLabel+'?')));
+      tr.appendChild(acts);return tr;
+    });
+    box.appendChild(tableWrap(['Login','Produto','Plano','Criada em','Último login','Status','Ações'],rows));
+  }
+  const cfg=card('Conectar um app','Cole no app o endereço desta VPS e o token. A conta da pessoa passa a aparecer aqui sozinha.');
+  const cfgBox=el('div');cfg.appendChild(cfgBox);box.appendChild(cfg);
+  try{
+    const c=await api('/api/product-users/config');
+    const pre=el('pre','mono','VPS_USERS_URL=http://<endereço-da-vps>:8080\nVPS_USERS_TOKEN='+c.token);
+    pre.style.whiteSpace='pre-wrap';pre.style.wordBreak='break-all';cfgBox.appendChild(pre);
+    cfgBox.appendChild(el('p','card-sub',c.how));
+  }catch(e){errorBox(cfgBox,e,null)}
+};
+
 /* ---------- Segurança ---------- */
 LOADERS.seguranca=()=>{
   const sec=$('seguranca');clear(sec);
@@ -1974,9 +2229,9 @@ function renderAudit(d){
    [String(s.pass!=null?s.pass:0),'Itens que passaram'],
    [String(s.fail!=null?s.fail:0),'Itens que falharam'],
    [String(s.not_verified!=null?s.not_verified:0),'Não verificados']].forEach(([v,l])=>{
-    const c=el('div','card');c.appendChild(el('div','score-num',v));c.appendChild(el('div','stat-label',l));grid.appendChild(c);
+    const c=el('div','card');const n=el('div','score-num');c.appendChild(n);c.appendChild(el('div','stat-label',l));grid.appendChild(c);countUp(n,v,'audit:'+l);
   });
-  score.appendChild(grid);
+  score.appendChild(grid);stagger([...grid.children]);
   const when=$('auditWhen');if(when)when.textContent='Última auditoria: '+(d.generatedAt?fmtDate(d.generatedAt):'agora');
   const list=$('auditChecks');if(!list)return;clear(list);
   if(!d.checks||!d.checks.length){list.appendChild(el('p','mu','A auditoria não retornou itens.'));return}
@@ -1988,15 +2243,18 @@ function renderAudit(d){
     info.appendChild(el('div','audit-ev',c.evidence||'Sem evidência retornada — tratado como não verificado.'));
     row.appendChild(info);list.appendChild(row);
   }
+  stagger([...list.children]);
 }
 async function runAudit(){
-  aviso('Rodando a auditoria…');
+  workStart('Rodando a auditoria…');
   try{
     const d=await api('/api/security/audit');
     if(currentScreen!=='seguranca')location.hash='seguranca';
     setTimeout(()=>renderAudit(d),30);
+    workEnd(true,'Auditoria concluída');
     aviso('Auditoria concluída — score '+(d.score!=null?d.score:'—'));
   }catch(e){
+    workEnd(false,'Auditoria falhou');
     if(e.code===401)return;
     aviso(errText(e));
     const list=$('auditChecks');
@@ -2177,6 +2435,22 @@ LOADERS.ajustes=async()=>{
   const connBox=el('div');connBox.style.marginTop='12px';connCard.appendChild(connBox);sec.appendChild(connCard);
   loadConnections(connBox);
 
+  const remoteCard=card('Acesso remoto','Abra esta VPS de qualquer lugar do mundo: link HTTPS público (Cloudflare) ou rede privada (Tailscale), sempre com login.');
+  const remoteBox=el('div');remoteBox.style.marginTop='12px';remoteCard.appendChild(remoteBox);sec.appendChild(remoteCard);
+  loadRemote(remoteBox);
+
+  const ownCard=card('Nosso túnel — link fixo','Infraestrutura nossa, sem mensalidade: um relay com endereço público fixo recebe o cliente de qualquer país e devolve o pedido para este aparelho. O link nunca muda.');
+  const ownBox=el('div');ownBox.style.marginTop='12px';ownCard.appendChild(ownBox);sec.appendChild(ownCard);
+  loadOwnTunnel(ownBox);
+
+  const clusterCard=card('Dispositivos trabalhando juntos','Outros aparelhos entram com código e executam tarefas da fila com a própria CPU, RAM e disco. Mais aparelhos = mais tarefas ao mesmo tempo.');
+  const clusterBox=el('div');clusterBox.style.marginTop='12px';clusterCard.appendChild(clusterBox);sec.appendChild(clusterCard);
+  loadCluster(clusterBox);
+
+  const adsCard=card('Anúncios — controle central','Um painel só manda nos anúncios de todos os apps: Quadro, Fábrica, Otimizador, Bots e o tempo extra do link. Só anúncio caro (países tier-1, GBP/EUR/USD). Assistiu = +20 minutos, empilha.');
+  const adsBox=el('div');adsBox.style.marginTop='12px';adsCard.appendChild(adsBox);sec.appendChild(adsCard);
+  loadAds(adsBox);
+
   const sess=card('Sessão e sobre');
   const sr=el('div','row');
   const info=el('div','grow');
@@ -2217,7 +2491,7 @@ async function loadConnections(box){
   clear(box);
   const defs=[
     {id:'github',titulo:'GitHub',ajuda:'Crie um token em github.com/settings/tokens (clássico, escopo repo). Com ele, a VPS clona até repositórios privados.',ph:'Token do GitHub (ghp_...)'},
-    {id:'stripe',titulo:'Stripe',ajuda:'Dashboard > Developers > API keys > Secret key. Use sk_test_ para testes. Nunca compartilhe a chave.',ph:'Chave da Stripe (sk_test_...)'}
+    {id:'stripe',titulo:'Stripe',ajuda:'Pagamentos dos seus produtos, bots e assinaturas (a VPS em si não é vendida). Dashboard > Developers > API keys > Secret key. Use sk_test_ para testes e sk_live_ só para produção. A chave fica guardada no aparelho (permissão 600) e nunca aparece na tela.',ph:'Chave da Stripe (sk_test_...)'}
   ];
   for(const def of defs){
     const c=conns[def.id]||{};
@@ -2228,7 +2502,9 @@ async function loadConnections(box){
     st.appendChild(document.createTextNode(c.connected?' Conectado':' Desconectado'));
     if(c.connected&&c.login){st.appendChild(document.createTextNode(' como '));st.appendChild(el('b',null,c.login))}
     if(c.connected&&c.name)st.appendChild(document.createTextNode(' — '+c.name));
-    if(c.connected&&c.livemode){st.appendChild(document.createTextNode(' • '));const w=el('b',null,'MODO LIVE');w.style.color='var(--md-danger-text)';st.appendChild(w)}
+    if(c.connected&&c.livemode){st.appendChild(document.createTextNode(' • '));const w=el('b',null,'MODO LIVE (pagamentos reais)');w.style.color='var(--md-danger-text)';st.appendChild(w)}
+    if(c.connected&&!c.livemode&&def.id==='stripe')st.appendChild(document.createTextNode(' • modo teste'));
+    if(!c.connected&&c.configured)st.appendChild(document.createTextNode(' (chave guardada, mas a Stripe não confirmou'+(c.error?': '+c.error:'')+')'));
     cardEl.appendChild(st);
     cardEl.appendChild(el('p','mu small',def.ajuda));
     const row=el('div','toolbar');row.style.marginTop='12px';
@@ -2250,9 +2526,770 @@ async function loadConnections(box){
       catch(e){aviso(errText(e))}
       loadConnections(box);
     }));
-    cardEl.appendChild(row);box.appendChild(cardEl);
+    cardEl.appendChild(row);
+    if(def.id==='stripe')renderStripeExtras(cardEl,c,box);
+    box.appendChild(cardEl);
   }
 }
+/* ---------- Acesso remoto ---------- */
+function qrImg(svg,size){
+  const img=document.createElement('img');
+  img.src='data:image/svg+xml;utf8,'+encodeURIComponent(svg);
+  img.alt='QR Code do link de acesso';
+  img.width=size||180;img.height=size||180;
+  img.style.border='1px solid var(--md-border-primary)';
+  img.style.borderRadius='12px';img.style.background='#fff';
+  return img;
+}
+function copyBtn(text,label){
+  return btn(label||'Copiar link','btn-sm',async()=>{
+    try{await navigator.clipboard.writeText(text);aviso('Link copiado.')}
+    catch(e){aviso('Não consegui copiar — selecione o link e copie manualmente.')}
+  });
+}
+function remoteSwitch(label,checked,onChange){
+  const row=el('div','row');
+  row.appendChild(el('span','grow',label));
+  const sw=el('button','sw');sw.setAttribute('role','switch');
+  sw.setAttribute('aria-checked',String(Boolean(checked)));
+  sw.setAttribute('aria-label',label);
+  sw.addEventListener('click',async()=>{
+    const next=sw.getAttribute('aria-checked')!=='true';
+    sw.setAttribute('aria-checked',String(next));
+    try{await onChange(next)}catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
+  });
+  row.appendChild(sw);
+  return row;
+}
+async function loadRemote(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador pode ligar ou desligar o acesso remoto.'));return}
+  loadingBox(box,'Carregando acesso remoto…');
+  let d;
+  try{d=await api('/api/remote/status')}
+  catch(e){errorBox(box,e,()=>loadRemote(box));return}
+  clear(box);
+  const p=d.panel||{};
+  box.appendChild(el('div','notice notice-warn','Quem tiver o link público chega na tela de login da VPS. Nunca compartilhe o link nem a senha. Desligar aqui corta o acesso na hora.'));
+  const st=el('p','mu');
+  st.appendChild(el('span','dot'+(p.online?' on':(p.running||d.installing?' warn':''))));
+  st.appendChild(document.createTextNode(' '+(d.installing?'Instalando cloudflared…':
+    !d.installed?'cloudflared não instalado neste aparelho':
+    p.online?'Online — acessível de qualquer lugar do mundo':
+    p.running?'Ligando o túnel… o link aparece em alguns segundos':
+    d.enabled?'Ligado, mas o túnel caiu — ele reinicia sozinho':'Desligado')));
+  if(d.version)st.appendChild(document.createTextNode(' • '+d.version));
+  if(p.uptimeSec!=null)st.appendChild(document.createTextNode(' • no ar há '+fmtUptime(p.uptimeSec)));
+  if(p.restarts)st.appendChild(document.createTextNode(' • reinícios automáticos: '+p.restarts));
+  box.appendChild(st);
+  if(p.lastError)box.appendChild(el('p','mu small','Último erro: '+p.lastError));
+  if(d.installError)box.appendChild(el('p','mu small','Erro de instalação: '+d.installError));
+
+  if(p.url){
+    const urlRow=el('div','toolbar');
+    const urlI=document.createElement('input');urlI.className='grow mono';urlI.readOnly=true;urlI.value=p.url;
+    urlI.setAttribute('aria-label','Link público da VPS');
+    urlRow.appendChild(urlI);
+    urlRow.appendChild(copyBtn(p.url));
+    const open=document.createElement('a');open.className='btn btn-sm';open.href=p.url;
+    open.target='_blank';open.rel='noopener noreferrer';open.textContent='Abrir';
+    urlRow.appendChild(open);
+    box.appendChild(urlRow);
+    if(p.qrSvg){
+      const qrRow=el('div','row');
+      qrRow.appendChild(qrImg(p.qrSvg,180));
+      const cap=el('div','grow');
+      cap.appendChild(el('h3',null,'Abrir no celular'));
+      cap.appendChild(el('p','mu','Aponte a câmera para o QR Code. Abre o painel de qualquer lugar'+(d.requirePin?' — primeiro o PIN extra, depois seu usuário e senha.':', pedindo seu usuário e senha.')));
+      qrRow.appendChild(cap);
+      box.appendChild(qrRow);
+    }
+  }
+
+  const actions=el('div','toolbar');
+  if(!d.installed){
+    actions.appendChild(btn(d.installing?'Instalando…':'Instalar cloudflared','btn-p',async()=>{
+      aviso('Instalando cloudflared — pode levar um minuto…');
+      try{await postJson('/api/remote/install',{});aviso('cloudflared instalado.')}
+      catch(e){aviso(errText(e))}
+      loadRemote(box);
+    }));
+  }else if(!d.enabled){
+    actions.appendChild(btn('Ligar acesso remoto','btn-p',async()=>{
+      try{await postJson('/api/remote/enable',{});aviso('Ligando o túnel…')}
+      catch(e){aviso(errText(e))}
+      loadRemote(box);
+      setTimeout(()=>loadRemote(box),4000);
+    }));
+  }else{
+    actions.appendChild(btn('Desligar agora','btn-danger',async()=>{
+      if(!await confirmDlg('Desligar acesso remoto','O link público para de funcionar na hora. Desligar?','Desligar'))return;
+      try{await postJson('/api/remote/disable',{});aviso('Acesso remoto desligado.')}
+      catch(e){aviso(errText(e))}
+      loadRemote(box);
+    }));
+  }
+  actions.appendChild(btn('Atualizar status','',()=>loadRemote(box)));
+  box.appendChild(actions);
+  if(d.enabled&&!p.url)setTimeout(()=>{if(document.body.contains(box))loadRemote(box)},5000);
+
+  box.appendChild(remoteSwitch('Religar sozinho quando a VPS ligar (vps start)',d.autostart,async(next)=>{
+    await postJson('/api/remote/config',{autostart:next});
+    aviso(next?'Autostart ligado.':'Autostart desligado.');
+  }));
+
+  const pinBox=el('div');
+  pinBox.appendChild(el('h3',null,'PIN extra de acesso remoto'));
+  pinBox.appendChild(el('p','mu small',d.requirePin?
+    'Ligado: quem abre o link digita o PIN antes da tela de login. Tentativas erradas são bloqueadas e registradas.':
+    'Recomendado: uma senha curta extra antes da tela de login, só para quem vem pelo link público.'));
+  const pinRow=el('div','toolbar');
+  const pinI=document.createElement('input');pinI.type='password';pinI.inputMode='numeric';
+  pinI.className='grow';pinI.placeholder='PIN de 6 a 12 dígitos';pinI.maxLength=12;
+  pinI.setAttribute('aria-label','PIN extra');
+  pinRow.appendChild(pinI);
+  pinRow.appendChild(btn(d.pinConfigured?'Trocar PIN':'Definir PIN e ligar','btn-p',async()=>{
+    try{await postJson('/api/remote/pin',{pin:pinI.value});pinI.value='';aviso('PIN extra ligado.')}
+    catch(e){aviso(errText(e))}
+    loadRemote(box);
+  }));
+  if(d.requirePin)pinRow.appendChild(btn('Desligar PIN','btn-danger',async()=>{
+    if(!await confirmDlg('Desligar PIN extra','O link público vai direto para a tela de login. Desligar?','Desligar'))return;
+    try{await postJson('/api/remote/pin',{requirePin:false});aviso('PIN extra desligado.')}
+    catch(e){aviso(errText(e))}
+    loadRemote(box);
+  }));
+  pinBox.appendChild(pinRow);
+  box.appendChild(pinBox);
+
+  const modeBox=el('div');
+  modeBox.appendChild(el('h3',null,'Tipo de link'));
+  modeBox.appendChild(el('p','mu small','Rápido (quick): grátis, sem conta, mas o link muda quando o túnel reinicia. Fixo (nomeado): link no seu domínio, precisa de conta Cloudflare com o domínio e um túnel criado no painel deles apontando para http://localhost:8080.'));
+  const modeRow=el('div','toolbar');
+  const modeS=document.createElement('select');modeS.setAttribute('aria-label','Tipo de link');
+  [['quick','Link rápido (grátis, muda ao reiniciar)'],['named','Link fixo no meu domínio']].forEach(([v,label])=>{
+    const o=el('option',null,label);o.value=v;if(d.mode===v)o.selected=true;modeS.appendChild(o);
+  });
+  const hostI=document.createElement('input');hostI.className='grow';hostI.placeholder='vps.seudominio.com';
+  hostI.value=d.hostname||'';hostI.setAttribute('aria-label','Hostname do link fixo');
+  const tokenI=document.createElement('input');tokenI.type='password';tokenI.className='grow';
+  tokenI.placeholder=d.namedConfigured?'Token guardado — cole para trocar':'Token do túnel (painel Cloudflare)';
+  tokenI.setAttribute('aria-label','Token do túnel nomeado');
+  modeRow.appendChild(modeS);modeRow.appendChild(hostI);modeRow.appendChild(tokenI);
+  modeRow.appendChild(btn('Salvar tipo de link','btn-p',async()=>{
+    try{
+      await postJson('/api/remote/config',{mode:modeS.value,hostname:hostI.value.trim(),tunnelToken:tokenI.value.trim()});
+      tokenI.value='';aviso('Tipo de link salvo.');
+    }catch(e){aviso(errText(e))}
+    loadRemote(box);
+  }));
+  modeBox.appendChild(modeRow);
+  box.appendChild(modeBox);
+
+  const tsBox=el('div');
+  tsBox.appendChild(el('h3',null,'Alternativa privada: Tailscale'));
+  tsBox.appendChild(el('p','mu small','Sem link público: instale o app Tailscale neste aparelho e nos aparelhos de onde você acessa, entre na mesma conta e o painel abre pelo endereço privado (100.x ou nome .ts.net). No Android o Tailscale usa a VPN do sistema — não roda junto com outra VPN. Cole o endereço deste aparelho abaixo.'));
+  const tsRow=el('div','toolbar');
+  const tsI=document.createElement('input');tsI.className='grow mono';
+  tsI.placeholder='100.64.0.10 ou aparelho.tailnet.ts.net';
+  tsI.value=(d.tailscale&&d.tailscale.host)||'';
+  tsI.setAttribute('aria-label','Endereço Tailscale deste aparelho');
+  tsRow.appendChild(tsI);
+  tsRow.appendChild(btn('Salvar endereço','btn-p',async()=>{
+    try{await postJson('/api/remote/config',{tailscaleHost:tsI.value.trim()});aviso('Endereço Tailscale salvo.')}
+    catch(e){aviso(errText(e))}
+    loadRemote(box);
+  }));
+  if(d.tailscale&&d.tailscale.url){
+    tsRow.appendChild(copyBtn(d.tailscale.url,'Copiar link privado'));
+    tsRow.appendChild(btn('Testar endereço','',async()=>{
+      try{const r=await postJson('/api/remote/tailscale/check',{});aviso(r.message)}
+      catch(e){aviso(errText(e))}
+    }));
+  }
+  tsBox.appendChild(tsRow);
+  if(d.tailscale&&d.tailscale.url){
+    const linkRow=el('div','toolbar');
+    const linkI=document.createElement('input');linkI.className='grow mono';linkI.readOnly=true;
+    linkI.value=d.tailscale.url;linkI.setAttribute('aria-label','Link privado Tailscale');
+    linkRow.appendChild(linkI);
+    tsBox.appendChild(linkRow);
+    if(d.tailscale.qrSvg){
+      const qrRow=el('div','row');
+      qrRow.appendChild(qrImg(d.tailscale.qrSvg,140));
+      qrRow.appendChild(el('p','mu grow','QR do link privado — só abre em aparelho com o Tailscale ligado na sua conta.'));
+      tsBox.appendChild(qrRow);
+    }
+  }
+  box.appendChild(tsBox);
+
+  const shareBox=el('div');
+  shareBox.appendChild(el('h3',null,'Compartilhar um projeto'));
+  shareBox.appendChild(el('p','mu small','Cada projeto ganha o próprio link público para a porta onde ele roda. Compartilhe só o que pode ser público — se o projeto tem dados sensíveis, ele precisa do próprio login.'));
+  for(const s of (d.shares||[])){
+    const row=el('div','row');
+    const info=el('div','grow');
+    const title=el('h3',null,s.project+' • porta '+s.port);
+    info.appendChild(title);
+    const line=el('p','mu small');
+    line.appendChild(el('span','dot'+(s.online?' on':(s.running?' warn':''))));
+    line.appendChild(document.createTextNode(' '+(s.online?s.url:(s.enabled?(s.running?'ligando…':'caiu — reinicia sozinho'):'desligado'))));
+    if(s.lastError)line.appendChild(document.createTextNode(' • '+s.lastError));
+    info.appendChild(line);
+    row.appendChild(info);
+    if(s.url)row.appendChild(copyBtn(s.url));
+    const sw=el('button','sw');sw.setAttribute('role','switch');
+    sw.setAttribute('aria-checked',String(Boolean(s.enabled)));
+    sw.setAttribute('aria-label','Compartilhar '+s.project);
+    sw.addEventListener('click',async()=>{
+      const next=sw.getAttribute('aria-checked')!=='true';
+      try{await postJson('/api/remote/shares',{project:s.project,port:s.port,enabled:next});aviso(next?'Projeto compartilhado.':'Compartilhamento desligado.')}
+      catch(e){aviso(errText(e))}
+      loadRemote(box);
+    });
+    row.appendChild(sw);
+    row.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+      try{await api('/api/remote/shares/'+encodeURIComponent(s.project),{method:'DELETE'});aviso('Compartilhamento removido.')}
+      catch(e){aviso(errText(e))}
+      loadRemote(box);
+    }));
+    shareBox.appendChild(row);
+    if(s.qrSvg){
+      const qrRow=el('div','row');
+      qrRow.appendChild(qrImg(s.qrSvg,120));
+      qrRow.appendChild(el('p','mu grow','QR Code de '+s.project+' — quem escanear abre o projeto de qualquer lugar.'));
+      shareBox.appendChild(qrRow);
+    }
+  }
+  const addRow=el('div','toolbar');
+  const projS=document.createElement('select');projS.setAttribute('aria-label','Projeto');
+  const names=(projects||[]).map(p=>p.name);
+  if(!names.length){const o=el('option',null,'Nenhum projeto ainda');o.value='';projS.appendChild(o)}
+  names.forEach(n=>{const o=el('option',null,n);o.value=n;projS.appendChild(o)});
+  const portI=document.createElement('input');portI.type='number';portI.min='1024';portI.max='65535';
+  portI.placeholder='Porta (ex: 3000)';portI.setAttribute('aria-label','Porta do projeto');
+  addRow.appendChild(projS);addRow.appendChild(portI);
+  addRow.appendChild(btn('Compartilhar projeto','btn-p',async()=>{
+    if(!projS.value){aviso('Crie um projeto primeiro.');return}
+    try{await postJson('/api/remote/shares',{project:projS.value,port:Number(portI.value),enabled:true});aviso('Compartilhando '+projS.value+'…')}
+    catch(e){aviso(errText(e))}
+    loadRemote(box);
+    setTimeout(()=>loadRemote(box),4000);
+  }));
+  shareBox.appendChild(addRow);
+  box.appendChild(shareBox);
+
+  if(Array.isArray(d.comparison)&&d.comparison.length){
+    box.appendChild(el('h3',null,'Cloudflare ou Tailscale?'));
+    const rows=d.comparison.map(c=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(c.name));tr.appendChild(td(c.price));tr.appendChild(td(c.access));
+      tr.appendChild(td(c.stableUrl));tr.appendChild(td(c.needs));
+      return tr;
+    });
+    box.appendChild(tableWrap(['Opção','Preço','Quem acessa','Link','Precisa de'],rows,true));
+  }
+}
+
+
+/* ---------- Nosso túnel (link fixo) + Dispositivos ---------- */
+async function loadOwnTunnel(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador configura o nosso túnel.'));return}
+  loadingBox(box,'Carregando nosso túnel…');
+  let d;
+  try{d=await api('/api/owntunnel/status')}
+  catch(e){errorBox(box,e,()=>loadOwnTunnel(box));return}
+  clear(box);
+  box.appendChild(el('p','mu small','Como funciona: o relay fica num endereço público fixo (VM gratuita ou aparelho com IP público). Este aparelho disca para fora e mantém a conexão; o cliente de qualquer país abre o mesmo link fixo e cai no login do aplicativo. Sem domínio, o link é o endereço do relay; com domínio próprio, vira app.seudominio.com.br.'));
+  const st=el('p','mu');
+  st.appendChild(el('span','dot'+(d.connected?' on':(d.enabled?' warn':''))));
+  st.appendChild(document.createTextNode(' '+(d.connected?'Conectado ao relay — link fixo no ar':d.enabled?'Ligado, tentando conectar no relay…':'Desligado')));
+  if(d.reconnects)st.appendChild(document.createTextNode(' • reconexões: '+d.reconnects));
+  box.appendChild(st);
+  if(d.lastError)box.appendChild(el('p','mu small','Último erro: '+d.lastError));
+  if(d.publicUrl){
+    const row=el('div','toolbar');
+    const i=document.createElement('input');i.className='grow mono';i.readOnly=true;i.value=d.publicUrl;
+    i.setAttribute('aria-label','Link fixo');
+    row.appendChild(i);row.appendChild(copyBtn(d.publicUrl,'Copiar link fixo'));
+    box.appendChild(row);
+    if(d.qrSvg){
+      const qrRow=el('div','row');
+      qrRow.appendChild(qrImg(d.qrSvg,160));
+      qrRow.appendChild(el('p','mu grow','QR do link fixo — o cliente escaneia de qualquer lugar do mundo e cai no login.'));
+      box.appendChild(qrRow);
+    }
+  }
+  const grid=el('div','toolbar');
+  const hostI=document.createElement('input');hostI.className='grow mono';hostI.placeholder='Endereço do relay (IP ou host)';
+  hostI.value=d.relayHost||'';hostI.setAttribute('aria-label','Endereço do relay');
+  const portI=document.createElement('input');portI.type='number';portI.value=d.relayPort||7443;
+  portI.setAttribute('aria-label','Porta de controle do relay');
+  const tokenI=document.createElement('input');tokenI.type='password';tokenI.className='grow';
+  tokenI.placeholder=d.tokenConfigured?'Token guardado — cole para trocar':'Token do relay (24+ caracteres)';
+  tokenI.setAttribute('aria-label','Token do relay');
+  const pubI=document.createElement('input');pubI.className='grow mono';pubI.placeholder='Link fixo (app.seudominio.com.br ou IP)';
+  pubI.value=d.publicHost||'';pubI.setAttribute('aria-label','Link público fixo');
+  grid.appendChild(hostI);grid.appendChild(portI);grid.appendChild(tokenI);grid.appendChild(pubI);
+  box.appendChild(grid);
+  const routesInfo=el('p','mu small','Rotas atuais: '+(d.routes||[]).map(r=>r.name+' ('+r.pathPrefix+' → porta '+r.port+')').join(' • '));
+  box.appendChild(routesInfo);
+  const planBox=el('div');
+  planBox.appendChild(el('h3',null,'Link fixo só no Master'));
+  const plan=d.plan||{};
+  planBox.appendChild(el('p','mu small','Plano atual (Stripe): '+(plan.name||plan.tier||'Free')+
+    (plan.fixedLink?' — link fixo permanente liberado.':' — link temporário que expira. Master tem link fixo que nunca muda.')));
+  if(d.tempLink){
+    const tl=d.tempLink;
+    const cd=el('p','mu');
+    const renderCd=()=>{
+      const left=Math.max(0,Math.floor((new Date(tl.expiresAt).getTime()-Date.now())/1000));
+      const h=Math.floor(left/3600),m=Math.floor(left%3600/60),sec=left%60;
+      cd.textContent=left>0?('Link temporário expira em '+h+'h '+m+'m '+sec+'s ('+new Date(tl.expiresAt).toLocaleString('pt-BR')+')'):'Link temporário expirado — gere outro ou faça upgrade para o Master.';
+    };
+    renderCd();
+    const timer=setInterval(()=>{if(!document.body.contains(cd)){clearInterval(timer);return}renderCd()},1000);
+    planBox.appendChild(cd);
+    if(tl.url&&!tl.expired){
+      const trow=el('div','toolbar');
+      const ti=document.createElement('input');ti.className='grow mono';ti.readOnly=true;ti.value=tl.url;
+      ti.setAttribute('aria-label','Link temporário');
+      trow.appendChild(ti);trow.appendChild(copyBtn(tl.url,'Copiar link temporário'));
+      planBox.appendChild(trow);
+    }
+  }
+  const planActions=el('div','toolbar');
+  if(!plan.fixedLink){
+    planActions.appendChild(btn('Gerar novo link temporário','btn-p',async()=>{
+      try{await postJson('/api/owntunnel/temp-link/regenerate',{});aviso('Novo link temporário gerado.')}catch(e){aviso(errText(e))}
+      loadOwnTunnel(box);
+    }));
+  }
+  planBox.appendChild(planActions);
+  const durRow=el('div','toolbar');
+  const durInputs={};
+  [['free','Free (horas)'],['essencial','Essencial (horas)'],['pro','Pro (horas)']].forEach(([k,label])=>{
+    const i=document.createElement('input');i.type='number';i.min='1';i.value=(d.tempHours&&d.tempHours[k])||'';
+    i.setAttribute('aria-label','Validade do link '+label);i.placeholder=label;
+    durInputs[k]=i;durRow.appendChild(i);
+  });
+  durRow.appendChild(btn('Salvar validades','',async()=>{
+    try{
+      await postJson('/api/owntunnel/config',{tempHours:{free:Number(durInputs.free.value),essencial:Number(durInputs.essencial.value),pro:Number(durInputs.pro.value)}});
+      aviso('Validades salvas.');
+    }catch(e){aviso(errText(e))}
+    loadOwnTunnel(box);
+  }));
+  planBox.appendChild(durRow);
+  box.appendChild(planBox);
+  box.appendChild(remoteSwitch('Cobrar link fixo por plano (Master fixo, resto expira)',d.gatingEnabled,async(next)=>{
+    await postJson('/api/owntunnel/config',{gatingEnabled:next});
+    aviso(next?'Gating por plano ligado.':'Gating desligado — link fixo para todos.');
+  }));
+  const actions=el('div','toolbar');
+  actions.appendChild(btn('Salvar configuração','btn-p',async()=>{
+    try{
+      await postJson('/api/owntunnel/config',{relayHost:hostI.value.trim(),relayPort:Number(portI.value),token:tokenI.value.trim(),publicHost:pubI.value.trim()});
+      tokenI.value='';aviso('Nosso túnel configurado.');
+    }catch(e){aviso(errText(e))}
+    loadOwnTunnel(box);
+  }));
+  actions.appendChild(btn('Gerar token', '', async()=>{
+    try{
+      const r=await postJson('/api/owntunnel/config',{generateToken:true});
+      if(r.generatedToken)aviso('Token gerado — copie agora e cole no relay: '+r.generatedToken);
+    }catch(e){aviso(errText(e))}
+  }));
+  if(!d.enabled){
+    actions.appendChild(btn('Ligar nosso túnel','btn-p',async()=>{
+      try{await postJson('/api/owntunnel/enable',{});aviso('Conectando no relay…')}catch(e){aviso(errText(e))}
+      loadOwnTunnel(box);setTimeout(()=>loadOwnTunnel(box),3000);
+    }));
+  }else{
+    actions.appendChild(btn('Desligar agora','btn-danger',async()=>{
+      if(!await confirmDlg('Desligar nosso túnel','O link fixo para de responder na hora. Desligar?','Desligar'))return;
+      try{await postJson('/api/owntunnel/disable',{});aviso('Nosso túnel desligado.')}catch(e){aviso(errText(e))}
+      loadOwnTunnel(box);
+    }));
+  }
+  actions.appendChild(btn('Atualizar status','',()=>loadOwnTunnel(box)));
+  box.appendChild(actions);
+  box.appendChild(remoteSwitch('Religar sozinho quando a VPS ligar',d.autostart,async(next)=>{
+    await postJson('/api/owntunnel/config',{autostart:next});
+    aviso(next?'Autostart ligado.':'Autostart desligado.');
+  }));
+  if(d.enabled&&!d.connected)setTimeout(()=>{if(document.body.contains(box))loadOwnTunnel(box)},5000);
+}
+
+async function loadAds(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador controla anúncios.'));return}
+  loadingBox(box,'Carregando anúncios…');
+  let d;
+  try{d=await api('/api/ads/config')}
+  catch(e){errorBox(box,e,()=>loadAds(box));return}
+  clear(box);
+  const c=d.config,st=d.stats;
+  box.appendChild(el('p','mu small',c.testMode?'MODO TESTE (honesto): sem rede aprovada ainda — crédito de teste rotulado, receita zero. Receita real exige Google Ad Manager aprovado + domínio; aí desliga o modo teste e o crédito só entra via SSV assinado da rede.':'MODO LIVE: crédito só via callback SSV assinado da rede.'));
+  box.appendChild(remoteSwitch('Anúncios ligados (geral)',c.enabled,async(next)=>{await postJson('/api/ads/config',{enabled:next});aviso(next?'Anúncios ligados.':'Anúncios desligados em todos os apps.');loadAds(box)}));
+  box.appendChild(remoteSwitch('Modo teste (sem receita)',c.testMode,async(next)=>{await postJson('/api/ads/config',{testMode:next});aviso(next?'Modo teste ligado.':'Modo live: só SSV assinado credita.');loadAds(box)}));
+  box.appendChild(remoteSwitch('Só países tier-1 (anúncio caro GBP/EUR/USD)',c.tier1Only,async(next)=>{await postJson('/api/ads/config',{tier1Only:next});loadAds(box)}));
+  box.appendChild(el('p','mu small','Países tier-1: '+c.tier1Countries.join(', ')));
+  const netRow=el('div','toolbar');
+  const unitI=document.createElement('input');unitI.className='grow mono';unitI.placeholder='Ad unit do Ad Manager (ex: /1234/quadro-rewarded)';unitI.value=c.network.adUnitPath||'';unitI.setAttribute('aria-label','Ad unit');
+  const ssvI=document.createElement('input');ssvI.type='password';ssvI.className='grow';ssvI.placeholder=c.network.ssvConfigured?'Segredo SSV guardado — cole para trocar':'Segredo SSV da rede';ssvI.setAttribute('aria-label','Segredo SSV');
+  netRow.appendChild(unitI);netRow.appendChild(ssvI);
+  netRow.appendChild(btn('Salvar rede','',async()=>{try{await postJson('/api/ads/config',{network:{adUnitPath:unitI.value.trim(),ssvSecret:ssvI.value.trim()}});aviso('Rede salva.')}catch(e){aviso(errText(e))}loadAds(box)}));
+  box.appendChild(netRow);
+  box.appendChild(el('h3',null,'Por aplicativo'));
+  Object.entries(c.apps).forEach(([key,a])=>{
+    const row=el('div','toolbar');
+    row.appendChild(el('span','grow',a.label+' — +'+a.rewardMinutes+' min/anúncio, teto '+a.dailyCap+'/dia'+(st.byApp[key]?(' • '+st.byApp[key].views+' views, '+st.byApp[key].minutesGranted+' min dados'):' • 0 views')));
+    const minI=document.createElement('input');minI.type='number';minI.value=a.rewardMinutes;minI.style.width='80px';minI.setAttribute('aria-label','Minutos por anúncio '+a.label);
+    const capI=document.createElement('input');capI.type='number';capI.value=a.dailyCap;capI.style.width='80px';capI.setAttribute('aria-label','Teto diário '+a.label);
+    row.appendChild(minI);row.appendChild(capI);
+    row.appendChild(btn('Salvar','',async()=>{try{await postJson('/api/ads/config',{apps:{[key]:{rewardMinutes:Number(minI.value),dailyCap:Number(capI.value)}}});aviso(a.label+' salvo.')}catch(e){aviso(errText(e))}loadAds(box)}));
+    row.appendChild(btn('Token do app','',async()=>{try{const r=await postJson('/api/ads/app-token',{app:key});aviso('Token '+a.label+' (copie agora, vai no servidor do app): '+r.token)}catch(e){aviso(errText(e))}}));
+    box.appendChild(row);
+    box.appendChild(remoteSwitch(a.label+' ligado',a.enabled,async(next)=>{await postJson('/api/ads/config',{apps:{[key]:{enabled:next}}});loadAds(box)}));
+  });
+  const rev=Object.entries(st.revenue||{}).map(([k,v])=>k+' '+v).join(' • ')||'zero (modo teste)';
+  box.appendChild(el('p','mu','Receita reportada pela rede (SSV): '+rev+' • Total de views: '+st.totalViews));
+  box.appendChild(el('p','mu small','Apps leem a configuração em GET /api/ads/config/<app> com token próprio; crédito em POST /api/ads/claim (teste) ou callback /api/ads/ssv assinado (live). Link da VPS: botão na página de link expirado dá +20 min empilhável.'));
+}
+async function loadCluster(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador gerencia dispositivos.'));return}
+  loadingBox(box,'Carregando dispositivos…');
+  let d;
+  try{d=await api('/api/cluster/status')}
+  catch(e){errorBox(box,e,()=>loadCluster(box));return}
+  clear(box);
+  box.appendChild(el('p','mu small',d.explanation));
+  const t=d.totals||{};
+  box.appendChild(el('p','mu','Aparelhos: '+t.online+' online de '+t.devices+' • núcleos somados dos online: '+t.cpuCores+
+    ' • RAM livre somada: '+Math.round((t.ramFreeMB||0)/1024*10)/10+' GB • disco livre somado: '+Math.round((t.storageFreeMB||0)/1024*10)/10+
+    ' GB • fila: '+t.queued+' aguardando, '+t.running+' executando'));
+  for(const n of (d.nodes||[])){
+    const row=el('div','row');
+    const info=el('div','grow');
+    info.appendChild(el('h3',null,n.name));
+    const line=el('p','mu small');
+    line.appendChild(el('span','dot'+(n.online?' on':'')));
+    line.appendChild(document.createTextNode(' '+(n.online?'online':'offline')+
+      (n.cpuCores?' • '+n.cpuCores+' núcleos':'')+
+      (n.ramFreeMB!=null?' • RAM livre '+Math.round(n.ramFreeMB/1024*10)/10+'/'+Math.round((n.ramTotalMB||0)/1024*10)/10+' GB':'')+
+      (n.storageFreeMB!=null?' • disco livre '+Math.round(n.storageFreeMB/1024*10)/10+' GB':'')+
+      ' • tarefas feitas: '+n.jobsDone+(n.currentJob?' • executando agora':'')));
+    info.appendChild(line);
+    row.appendChild(info);
+    row.appendChild(btn('Remover','btn-sm btn-danger',async()=>{
+      if(!await confirmDlg('Remover aparelho','Ele perde o acesso à fila na hora. Remover '+n.name+'?','Remover'))return;
+      try{await api('/api/cluster/nodes/'+encodeURIComponent(n.id),{method:'DELETE'});aviso('Aparelho removido.')}catch(e){aviso(errText(e))}
+      loadCluster(box);
+    }));
+    box.appendChild(row);
+  }
+  if(!(d.nodes||[]).length)box.appendChild(el('p','mu','Nenhum aparelho ainda. Gere um código e rode o nó no outro aparelho.'));
+  const pairRow=el('div','toolbar');
+  const pairOut=el('div','grow');
+  pairRow.appendChild(btn('Gerar código para novo aparelho','btn-p',async()=>{
+    try{
+      const r=await postJson('/api/cluster/pair',{});
+      clear(pairOut);
+      pairOut.appendChild(el('p','mu','Código (vale 10 minutos, uso único): '));
+      const codeEl=el('b','mono',r.code);pairOut.appendChild(codeEl);
+      pairOut.appendChild(el('p','mu small',r.instructions));
+      if(r.qrSvg)pairOut.appendChild(qrImg(r.qrSvg,140));
+    }catch(e){aviso(errText(e))}
+  }));
+  pairRow.appendChild(pairOut);
+  box.appendChild(pairRow);
+  const jobRow=el('div','toolbar');
+  const typeS=document.createElement('select');typeS.setAttribute('aria-label','Tipo de tarefa');
+  (d.jobTypes||[]).forEach(tp=>{const o=el('option',null,tp);o.value=tp;typeS.appendChild(o)});
+  const labelI=document.createElement('input');labelI.className='grow';labelI.placeholder='Nome da tarefa (ex: render do vídeo 12)';
+  labelI.setAttribute('aria-label','Nome da tarefa');
+  jobRow.appendChild(typeS);jobRow.appendChild(labelI);
+  jobRow.appendChild(btn('Enviar para a fila','btn-p',async()=>{
+    try{
+      await postJson('/api/cluster/jobs',{type:typeS.value,label:labelI.value.trim()||typeS.value,payload:{itens:[1,2,3],conteudo:'teste'}});
+      aviso('Tarefa na fila — o primeiro aparelho livre executa.');
+    }catch(e){aviso(errText(e))}
+    loadCluster(box);
+  }));
+  jobRow.appendChild(btn('Atualizar','',()=>loadCluster(box)));
+  box.appendChild(jobRow);
+  if((d.jobs||[]).length){
+    box.appendChild(el('h3',null,'Tarefas recentes'));
+    const rows=d.jobs.slice(0,10).map(j=>{
+      const tr=document.createElement('tr');
+      tr.appendChild(td(j.label));tr.appendChild(td(j.type));tr.appendChild(td(j.status));
+      tr.appendChild(td(j.result?String(j.result).slice(0,80):(j.error||'—'),'mono'));
+      return tr;
+    });
+    box.appendChild(tableWrap(['Tarefa','Tipo','Estado','Resultado'],rows,true));
+  }
+}
+
+function fmtMoney(minor,currency){
+  if(minor==null)return '—';
+  const cur=String(currency||'').toUpperCase();
+  try{return new Intl.NumberFormat('pt-BR',{style:'currency',currency:cur}).format(minor/100)}
+  catch(e){return (minor/100).toFixed(2)+' '+cur}
+}
+function renderStripeExtras(cardEl,c,box){
+  const wrap=el('div');wrap.style.marginTop='16px';
+  wrap.appendChild(el('h3',null,'Webhook (confirmação de pagamento)'));
+  const whUrl=location.origin+'/api/stripe/webhook';
+  const whState=el('p','mu');
+  whState.appendChild(el('span','dot'+(c.webhook_configured?' on':'')));
+  whState.appendChild(document.createTextNode(c.webhook_configured?' Signing secret guardado — eventos são verificados por assinatura.':' Sem signing secret — pagamentos não são confirmados automaticamente.'));
+  wrap.appendChild(whState);
+  wrap.appendChild(el('p','mu small','No Dashboard da Stripe: Developers > Webhooks > Add endpoint, cole a URL abaixo, escolha os eventos checkout.session.completed, customer.subscription.created/updated/deleted e invoice.paid/payment_failed, e cole aqui o Signing secret (whsec_...). A URL precisa ser pública em HTTPS (domínio ou túnel): em localhost a Stripe não alcança o aparelho.'));
+  const urlRow=el('div','toolbar');urlRow.style.marginTop='8px';
+  const urlI=document.createElement('input');urlI.className='grow mono';urlI.readOnly=true;urlI.value=whUrl;
+  urlI.setAttribute('aria-label','URL do webhook');
+  urlRow.appendChild(urlI);
+  urlRow.appendChild(btn('Copiar URL','btn-sm',async()=>{
+    try{await navigator.clipboard.writeText(whUrl);aviso('URL do webhook copiada.')}
+    catch(e){urlI.select();aviso('Selecione e copie a URL do webhook.')}
+  }));
+  wrap.appendChild(urlRow);
+  const whRow=el('div','toolbar');whRow.style.marginTop='8px';
+  const whI=document.createElement('input');whI.type='password';whI.className='grow';
+  whI.placeholder='Signing secret (whsec_...)';whI.setAttribute('aria-label','Signing secret do webhook');
+  whRow.appendChild(whI);
+  whRow.appendChild(btn('Guardar secret','btn-p',async()=>{
+    const v=whI.value.trim();
+    if(!v){aviso('Cole o signing secret (whsec_...)');whI.focus();return}
+    try{await postJson('/api/stripe/webhook-secret',{secret:v});whI.value='';aviso('Signing secret guardado.');}
+    catch(e){aviso(errText(e))}
+    loadConnections(box);
+  }));
+  if(c.webhook_configured)whRow.appendChild(btn('Remover secret','btn-danger',async()=>{
+    if(!await confirmDlg('Remover signing secret','Sem ele, o webhook recusa todos os eventos. Remover?','Remover'))return;
+    try{await api('/api/stripe/webhook-secret',{method:'DELETE'});aviso('Signing secret removido.');}
+    catch(e){aviso(errText(e))}
+    loadConnections(box);
+  }));
+  wrap.appendChild(whRow);
+
+  wrap.appendChild(el('h3',null,'Catálogo e assinaturas')).style.marginTop='18px';
+  wrap.appendChild(el('p','mu small','Sincroniza produtos e preços da Stripe para o banco da VPS. Preço regional: Brasil em R$ fixo, América Latina na moeda local no nível do real, resto do mundo em libra convertida. Sem Stripe Tax.'));
+  const catBox=el('div');catBox.style.marginTop='10px';wrap.appendChild(catBox);
+  const syncRow=el('div','toolbar');syncRow.style.marginTop='10px';
+  syncRow.appendChild(btn('Sincronizar produtos e preços','btn-p',async()=>{
+    clear(catBox);loadingBox(catBox,'Sincronizando com a Stripe…');
+    try{
+      const d=await postJson('/api/stripe/sync',{});
+      aviso('Sincronizado: '+d.products+' produto(s), '+d.prices+' preço(s) ('+(d.mode==='live'?'LIVE':'teste')+').');
+    }catch(e){aviso(errText(e))}
+    loadStripeCatalog(catBox);
+  }));
+  wrap.appendChild(syncRow);
+  cardEl.appendChild(wrap);
+  loadStripeCatalog(catBox);
+}
+async function loadStripeCatalog(box){
+  clear(box);loadingBox(box,'Carregando catálogo…');
+  try{
+    const [prod,prices,subs]=await Promise.all([api('/api/billing/products'),api('/api/billing/prices'),api('/api/billing/subscriptions')]);
+    clear(box);
+    const products=(prod.products||[]).filter(p=>p.active);
+    const priceList=(prices.prices||[]).filter(p=>p.active);
+    if(!products.length&&!priceList.length){
+      box.appendChild(el('p','mu','Nenhum produto sincronizado ainda. Conecte a chave e toque em Sincronizar.'));
+    }else{
+      box.appendChild(el('p','mu',products.length+' produto(s) e '+priceList.length+' preço(s) ativos'
+        +(prod.synced_at?' • última sincronização: '+fmtDate(prod.synced_at):'')));
+      const nameOf=id=>{const p=products.find(x=>x.stripe_id===id);return p?p.name:(id||'—')};
+      const rows=priceList.slice(0,30).map(p=>{
+        const tr=document.createElement('tr');
+        tr.appendChild(td(nameOf(p.product_id)));
+        tr.appendChild(td(fmtMoney(p.unit_amount,p.currency)));
+        tr.appendChild(td(p.type==='recurring'?('assinatura / '+(p.recurring_interval||'mês')):'pagamento único'));
+        tr.appendChild(td(p.stripe_id,'mono'));
+        return tr;
+      });
+      if(rows.length)box.appendChild(tableWrap(['Produto','Preço','Tipo','Price ID'],rows,true));
+    }
+    const subList=subs.subscriptions||[];
+    const active=subList.filter(x=>x.status==='active'||x.status==='trialing').length;
+    box.appendChild(el('p','mu',subList.length?('Assinaturas registradas: '+subList.length+' ('+active+' ativa(s)/teste). O estado vem dos webhooks da Stripe.'):'Nenhuma assinatura registrada ainda — ela aparece aqui quando um checkout de assinatura é confirmado pelo webhook.'));
+  }catch(e){if(e.code!==401)errorBox(box,e,()=>loadStripeCatalog(box))}
+}
+
+
+/* ---------- Central de Atualizações (OTA de todos os apps) ---------- */
+function updShort(v){return v?(String(v).length>14?String(v).slice(0,12):String(v)):'—'}
+function updStatusPill(a){
+  if(a.lastCheckStatus==='sem-repo')return pill('pill-warn','Sem repo configurado');
+  if(a.lastCheckError)return pill('pill-err','Erro na verificação');
+  if(a.force&&a.hasUpdate)return pill('pill-err','Atualização forçada');
+  if(a.hasUpdate)return pill('pill-info','Nova atualização disponível');
+  if(a.latestCommit)return pill('pill-ok','Em dia com o GitHub');
+  return pill('pill-mut','Nunca verificado');
+}
+function updInput(label,value,placeholder,mono){
+  const wrap=el('div');wrap.appendChild(el('label',null,label));
+  const i=document.createElement('input');i.type='text';i.value=value||'';i.placeholder=placeholder||'';
+  if(mono)i.className='mono';i.setAttribute('aria-label',label);wrap.appendChild(i);
+  return {wrap,input:i};
+}
+function updAppCard(a,reload){
+  const c=card();
+  const head=el('div','toolbar');head.style.marginBottom='2px';
+  const title=el('div','grow');title.style.minWidth='0';
+  const tRow=el('div');tRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+  tRow.appendChild(el('h2',null,a.name));tRow.appendChild(updStatusPill(a));
+  title.appendChild(tRow);
+  title.appendChild(el('p','card-sub mono',a.repo?(a.repo+' @ '+a.branch):'repo não configurado — preencha dono/repo abaixo'));
+  head.appendChild(title);c.appendChild(head);
+
+  const vers=el('div','upd-vers');
+  const mkVer=(lb,vl)=>{const d=el('div','upd-ver');d.appendChild(el('div','lb',lb));d.appendChild(el('div','vl',updShort(vl)));return d};
+  vers.appendChild(mkVer('Versão atual registrada',a.currentVersion||'—'));
+  vers.appendChild(el('span','upd-arrow','→'));
+  vers.appendChild(mkVer('Última publicada',a.latestVersion||a.latestCommit||'—'));
+  c.appendChild(vers);
+  c.appendChild(el('p','mu small',
+    'Verificado: '+fmtDate(a.checkedAt)+' • Publicado: '+fmtDate(a.publishedAt)+
+    (a.latestCommit?' • Commit: '+updShort(a.latestCommit):'')+
+    ' • Rollout: '+a.rolloutPercent+'%'+(a.force?' • Forçada':'')+
+    (a.autoPublish?' • Publica sozinho ao detectar commit novo':' • Publicação manual')));
+  if(a.lastCheckError){
+    const n=el('div','notice notice-err',a.lastCheckError);n.style.margin='10px 0 0';c.appendChild(n);
+  }
+  if(a.changelog&&a.changelog.length){
+    c.appendChild(el('h3',null,'O que mudou'));
+    const ul=el('ul','upd-log');
+    a.changelog.slice(0,5).forEach(ch=>{
+      const li=el('li');
+      li.appendChild(el('span','sha',updShort(ch.sha)));
+      li.appendChild(el('span','msg',ch.message||'(sem mensagem)'));
+      li.appendChild(el('span','dt',ch.date?new Date(ch.date).toLocaleDateString('pt-BR'):''));
+      ul.appendChild(li);
+    });
+    c.appendChild(ul);
+  }else{
+    c.appendChild(el('p','mu small','Sem changelog ainda — toque em Verificar agora para escutar o GitHub.'));
+  }
+
+  const ctl=el('div','upd-ctl');
+  ctl.appendChild(el('label',null,'Rollout — % de aparelhos que recebem a atualização'));
+  const roll=el('div','upd-roll');
+  const range=document.createElement('input');range.type='range';range.min='0';range.max='100';range.step='1';
+  range.value=a.rolloutPercent;range.setAttribute('aria-label','Rollout de '+a.name);
+  const num=document.createElement('input');num.type='number';num.min='0';num.max='100';num.value=a.rolloutPercent;
+  num.setAttribute('aria-label','Rollout em % de '+a.name);
+  range.addEventListener('input',()=>{num.value=range.value});
+  num.addEventListener('input',()=>{range.value=Math.max(0,Math.min(100,Number(num.value)||0))});
+  roll.appendChild(range);roll.appendChild(num);roll.appendChild(el('span','mu','%'));
+  ctl.appendChild(roll);
+  let force=a.force,autoPub=a.autoPublish;
+  ctl.appendChild(remoteSwitch('Forçar atualização (ignora o rollout)',a.force,async(next)=>{force=next}));
+  ctl.appendChild(remoteSwitch('Publicar sozinho ao detectar commit novo',a.autoPublish,async(next)=>{autoPub=next}));
+
+  const cfg=el('details','upd-cfg');
+  cfg.appendChild(el('summary',null,'Configurar app (repo, versão, download)'));
+  const fName=updInput('Nome',a.name,'Nome do app');
+  const fRepo=updInput('Repositório GitHub (dono/repo)',a.repo,'morais074/Quadro',true);
+  const fBranch=updInput('Branch',a.branch,'main',true);
+  const fCurrent=updInput('Versão atual registrada (versão ou commit)',a.currentVersion,'1.0.0 ou sha do commit',true);
+  const fDownload=updInput('URL de download (vazio = zip do commit no GitHub)',a.downloadUrl,'https://…',true);
+  const fSha=updInput('SHA-256 do download (opcional, 64 hex)',a.sha256,'',true);
+  [fName,fRepo,fBranch,fCurrent,fDownload,fSha].forEach(f=>cfg.appendChild(f.wrap));
+  ctl.appendChild(cfg);
+
+  const actions=el('div','toolbar');actions.style.marginTop='14px';
+  const collect=()=>({id:a.id,name:fName.input.value.trim(),repo:fRepo.input.value.trim(),
+    branch:fBranch.input.value.trim()||'main',currentVersion:fCurrent.input.value.trim(),
+    downloadUrl:fDownload.input.value.trim(),sha256:fSha.input.value.trim(),
+    rolloutPercent:Number(num.value),force:force,autoPublish:autoPub});
+  actions.appendChild(btn('Salvar','',async()=>{
+    try{await postJson('/api/updates/apps',collect());aviso(a.name+' salvo.');reload()}
+    catch(e){aviso(errText(e))}
+  }));
+  actions.appendChild(btn('Verificar agora','',async()=>{
+    try{
+      const r=await postJson('/api/updates/check',{appId:a.id});
+      const res=(r.results||[])[0];
+      aviso(res&&res.ok?('GitHub conferido: '+a.name+' em '+updShort(res.latestCommit)):(res?res.error:'Falha ao verificar.'));
+    }catch(e){aviso(errText(e))}
+    reload();
+  }));
+  actions.appendChild(btn('Publicar','btn-p',async()=>{
+    try{
+      await postJson('/api/updates/apps',collect());
+      const r=await postJson('/api/updates/publish',{appId:a.id,force:force,rolloutPercent:Number(num.value)});
+      aviso('Publicado: '+a.name+' '+(r.app?updShort(r.app.latestVersion):'')+' — os apps vão perguntar "deseja atualizar?".');
+    }catch(e){aviso(errText(e))}
+    reload();
+  }));
+  ctl.appendChild(actions);
+  c.appendChild(ctl);
+  return c;
+}
+LOADERS.atualizacoes=async()=>{
+  const sec=$('atualizacoes');clear(sec);
+  pageHead(sec,'Administração','Atualizações',
+    'A VPS escuta o GitHub de cada app. Quando muda algo, o app mostra "Nova Atualização Disponível — deseja atualizar? [Agora] [Depois]". Manifesto público assinado (Ed25519) em /api/updates/manifest.',
+    [btn('Verificar todos','btn-p',async()=>{
+      try{const r=await postJson('/api/updates/check',{});aviso(r.ok?'Todos os apps conferidos no GitHub.':'Verificação feita — veja os erros por app.')}
+      catch(e){aviso(errText(e))}
+      LOADERS.atualizacoes();
+    }),btn('Recarregar','',()=>LOADERS.atualizacoes())]);
+  if(!isAdmin){sec.appendChild(el('div','notice notice-warn','Só o administrador gerencia atualizações.'));return}
+  const box=el('div');sec.appendChild(box);loadingBox(box,'Carregando apps…');
+  let d;
+  try{d=await api('/api/updates/apps')}
+  catch(e){errorBox(box,e,()=>LOADERS.atualizacoes());return}
+  clear(box);
+  const apps=d.apps||[];
+  const stats=el('div','grid4');
+  stats.appendChild(statCard(String(apps.length),'Apps registrados'));
+  stats.appendChild(statCard(String(apps.filter(a=>a.hasUpdate).length),'Com atualização disponível'));
+  stats.appendChild(statCard(String(apps.filter(a=>a.force).length),'Atualização forçada'));
+  stats.appendChild(statCard((d.pollMinutes||15)+' min','Escuta automática do GitHub'));
+  box.appendChild(stats);stagger([...stats.children]);
+  const grid=el('div','upd-grid');
+  const updCards=apps.map(a=>updAppCard(a,()=>LOADERS.atualizacoes()));updCards.forEach(c=>grid.appendChild(c));stagger(updCards);
+  box.appendChild(grid);
+
+  const novo=card('Registrar outro app','O app passa a escutar o GitHub e a responder no manifesto. O id é o que o app manda em ?app=<id>.');
+  const fId=updInput('Id do app','', 'ex: loja',true);
+  const fName=updInput('Nome','','Nome do app');
+  const fRepo=updInput('Repositório GitHub (dono/repo)','','morais074/repo',true);
+  const fBranch=updInput('Branch','main','main',true);
+  const form=el('div','upd-ctl');form.style.borderTop='0';form.style.paddingTop='0';
+  [fId,fName,fRepo,fBranch].forEach(f=>form.appendChild(f.wrap));
+  const row=el('div','toolbar');row.style.marginTop='14px';
+  row.appendChild(btn('Registrar app','btn-p',async()=>{
+    try{
+      await postJson('/api/updates/apps',{id:fId.input.value.trim(),name:fName.input.value.trim(),
+        repo:fRepo.input.value.trim(),branch:fBranch.input.value.trim()||'main'});
+      aviso('App registrado.');LOADERS.atualizacoes();
+    }catch(e){aviso(errText(e))}
+  }));
+  form.appendChild(row);novo.appendChild(form);box.appendChild(novo);
+
+  const hist=card('Histórico','Registro, verificação, publicação e mudanças de force — também vai para a auditoria do painel.');
+  const rows=(d.history||[]).slice(0,30).map(h=>{
+    const tr=document.createElement('tr');
+    tr.appendChild(td(fmtDate(h.at)));
+    tr.appendChild(td(h.appId||'—','mono'));
+    tr.appendChild(td(h.action));
+    tr.appendChild(td(h.detail||'—'));
+    tr.appendChild(td(h.actor||'—'));
+    return tr;
+  });
+  if(rows.length)hist.appendChild(tableWrap(['Quando','App','Ação','Detalhe','Quem'],rows));
+  else hist.appendChild(el('p','mu','Nada ainda.'));
+  box.appendChild(hist);
+  box.appendChild(el('p','mu small upd-key','Chave pública de verificação do manifesto (Ed25519, SPKI base64): '+(d.publicKey||'—')));
+};
 
 /* ---------- init ---------- */
 aplicaPref();buildNav();

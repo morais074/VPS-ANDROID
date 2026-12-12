@@ -16,6 +16,9 @@ pkg install -y \
   openssh termux-services termux-api \
   python nodejs git curl wget vim htop jq \
   nano unzip zip rsync tar
+# Acesso remoto de qualquer lugar (Cloudflare Tunnel). Se o pacote falhar,
+# o painel instala depois em Ajustes > Acesso remoto.
+pkg install -y cloudflared || echo "Aviso: cloudflared não instalou agora — instale depois em Ajustes > Acesso remoto."
 
 # 3. Node precisa ser >= 22.5 (banco usa o módulo built-in node:sqlite)
 if ! node -e "require('node:sqlite')" 2>/dev/null; then
@@ -71,3 +74,5 @@ echo "Painel no navegador do celular:  http://localhost:8080"
 echo "Primeiro acesso: o painel pede para criar o administrador"
 echo "(usuário + senha com no mínimo 8 caracteres, letra e número)."
 echo "A VPS só desliga com:  vps stop"
+echo "Acesso de qualquer lugar: painel > Ajustes > Acesso remoto > Ligar"
+echo "(link HTTPS + QR Code; proteja com PIN extra e nunca compartilhe o link)."

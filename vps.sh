@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # VPS-ANDROID - controle da VPS
-# Uso: vps start | stop | status | restart | export | import | verify | backup-auto | backup-config
+# Uso: vps start | stop | status | restart | export | import | verify | backup-auto | backup-config | remote
 set -e
 CMD="${1:-status}"
 # O instalador grava aqui a pasta da VPS no atalho $PREFIX/bin/vps.
@@ -45,6 +45,10 @@ start() {
   fi
   echo "VPS online. Ela só desliga com: vps stop"
   echo "Painel: http://localhost:8080"
+  if [ -f data/remote-state.json ]; then
+    url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' data/remote-state.json | head -1)"
+    [ -n "$url" ] && echo "Acesso remoto: $url" || echo "Acesso remoto: ligue em Ajustes > Acesso remoto (se já estava ligado, ele religa sozinho e o link novo aparece no painel)."
+  fi
   start_autostart_projects
 }
 
@@ -69,6 +73,9 @@ stop() {
   termux-wake-unlock 2>/dev/null || true
   pkill -f "node server.js" 2>/dev/null || true
   pkill -f "serve-panel" 2>/dev/null || true
+  # Acesso remoto desliga junto (só os túneis desta VPS, pela porta do painel/projetos).
+  pkill -f "cloudflared tunnel --no-autoupdate" 2>/dev/null || true
+  rm -f data/remote-state.json 2>/dev/null || true
   # Projetos autostart (bot da loja) desligam junto.
   for proj in projects/*/; do
     [ -f "$proj/.autostart" ] || continue
@@ -86,6 +93,16 @@ status() {
   pgrep -f "node server.js" >/dev/null 2>&1 && echo "online — http://localhost:8080" || echo "parado (ligue com: vps start)"
   echo -n "sshd: "
   pgrep sshd >/dev/null 2>&1 && echo "online" || echo "parado"
+  echo -n "Acesso remoto (cloudflared): "
+  if pgrep -f "cloudflared tunnel" >/dev/null 2>&1; then
+    url=""
+    [ -f data/remote-state.json ] && url="$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' data/remote-state.json | head -1)"
+    echo "online${url:+ — $url}"
+  elif command -v cloudflared >/dev/null 2>&1 || [ -x .vps/bin/cloudflared ]; then
+    echo "instalado, desligado (ligue em Ajustes > Acesso remoto)"
+  else
+    echo "não instalado (instale em Ajustes > Acesso remoto)"
+  fi
   echo "Projetos em projects/:"
   ls -1 projects/ 2>/dev/null || echo "(nenhum projeto ainda)"
 }
@@ -112,5 +129,10 @@ case "$CMD" in
       exit 1
     fi
     ;;
-  *) echo "Uso: vps start | stop | status | restart | export | import <pacote> --yes | verify <pacote> | backup-auto | backup-config" ;;
+  remote)
+    # Atalho: mostra o estado e o link atual do acesso remoto.
+    status
+    echo "Para ligar/desligar e ver o QR Code: painel > Ajustes > Acesso remoto."
+    ;;
+  *) echo "Uso: vps start | stop | status | restart | remote | export | import <pacote> --yes | verify <pacote> | backup-auto | backup-config" ;;
 esac

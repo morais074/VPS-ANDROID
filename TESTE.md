@@ -57,6 +57,8 @@ Segue na ordem. Em cada passo está o que você tem que ver. Se algo der diferen
 13. **Segurança**: Mais → Segurança → rodar a auditoria.
     - ✅ Você vê: **nota 100, 9 de 9** verificações aprovadas.
 14. **Atualização**: Ajustes → **Verificar atualizações**.
+15. **Central de Atualizações**: Administração → **Atualizações** → **Verificar todos**.
+    - ✅ Você vê: um cartão por app (Quadro, Fábrica, Otimizador, Bot, VPS) com versão atual × publicada, changelog e estado honesto (erro 404 = repo privado sem token em Ajustes > Conexões; Otimizador pede preencher o repo). Rollout/forçar/Publicar funcionam por app e ficam no Histórico.
     - ✅ Você vê: ou "já está atualizado", ou o aviso **"Há uma atualização disponível, deseja atualizar?"** — tocando em sim, ele atualiza e reinicia sozinho, e o painel volta em alguns segundos (pode precisar recarregar a página).
 
 ## Parte 4 — Nunca dormir e desligar
@@ -112,3 +114,79 @@ anterior. Você não precisa fazer nada nas atualizações.
 2. No Termux: `vps verify ~/Downloads/morais-vps-export-*.tar.gz` (ajuste o caminho). Tem que dizer **"Pacote ÍNTEGRO: todos os checksums conferem"** com a contagem de arquivos/projetos/usuários.
 3. Teste de verdade (emulador ou aparelho reserva): instale a VPS lá, crie o administrador, importe o pacote pelo painel (**Importar pacote**) ou com `vps import <arquivo> --yes`. A VPS reinicia sozinha; entre com seu usuário de sempre e confira projetos e dados — tem que estar tudo lá.
 4. Backup automático: em **Sistema → Backups**, confira "Backup automático" ligado e toque em **Rodar agora**. Tem que criar um `auto-....tar.gz` na pasta indicada.
+
+
+## Parte 7 — Stripe (pagamentos dos produtos/bots/assinaturas)
+
+A VPS em si não é vendida; isto é a infraestrutura para cobrar pelos seus
+produtos a partir dela. Teste tudo em **modo teste** primeiro.
+
+1. No Dashboard da Stripe (modo teste): **Developers > API keys** → copie a
+   **Secret key** (`sk_test_...`). **Nunca mande no chat.**
+2. No painel: **Ajustes > Conexões > Stripe** → cole a chave → **Conectar**.
+   - ✅ Você vê: ponto verde, nome da conta e **modo teste**.
+3. Toque em **Sincronizar produtos e preços**.
+   - ✅ Você vê: a contagem e a tabela com produto, preço, tipo e Price ID
+     (os produtos que já existem na sua conta de teste).
+4. Webhook (confirmação automática de pagamento): a Stripe precisa alcançar
+   a VPS por uma **URL pública HTTPS** (domínio ou túnel apontando para a
+   porta do painel). Em `localhost` ela não chega — sem webhook, o checkout
+   até abre, mas a assinatura não é confirmada sozinha no banco.
+   - Dashboard (modo teste): **Developers > Webhooks > Add endpoint** →
+     URL `https://SUA-URL/api/stripe/webhook` → eventos:
+     `checkout.session.completed`, `customer.subscription.created`,
+     `customer.subscription.updated`, `customer.subscription.deleted`,
+     `invoice.paid`, `invoice.payment_failed`.
+   - Copie o **Signing secret** (`whsec_...`) e cole no painel em
+     **Ajustes > Conexões > Stripe > Webhook > Guardar secret**.
+   - ✅ Você vê: "Signing secret guardado".
+5. Compra de teste: crie um checkout de assinatura pela API (com sua sessão
+   do painel) usando um `price_id` da tabela e URLs reais de sucesso/
+   cancelamento, abra o link e pague com o cartão de teste `4242 4242 4242 4242`
+   (qualquer validade futura e CVC).
+   - ✅ Você vê: em **Ajustes > Conexões > Stripe**, "Assinaturas
+     registradas: 1 (1 ativa(s)/teste)"; no Dashboard, o webhook com
+     resposta 200. Reenviar o mesmo evento no Dashboard responde
+     `duplicate: true` e não duplica nada.
+6. **Virar LIVE** (só quando for vender de verdade): conecte a chave
+   `sk_live_...` no painel (ele avisa **MODO LIVE**), crie o endpoint de
+   webhook no modo live e cole o novo `whsec_` (o antigo é limpo
+   automaticamente ao trocar de modo), sincronize o catálogo de novo
+   (teste e produção são catálogos separados) e faça uma compra real
+   pequena de conferência.
+
+## Parte 8 — Acesso de qualquer lugar do mundo
+
+1. Com a VPS ligada (`vps start`), abra o painel em `http://localhost:8080` e entre como admin.
+2. Vá em **Ajustes > Acesso remoto**. Se aparecer **Instalar cloudflared**, toque e espere terminar (no Termux ele instala pelo `pkg`).
+3. Defina um **PIN extra** de 6 a 12 dígitos que só você sabe.
+4. Toque em **Ligar acesso remoto**. Em alguns segundos aparece o link `https://....trycloudflare.com` e o QR Code. (Se o link não aparecer, a tela mostra o erro real — confira se o aparelho tem internet.)
+5. Teste de fora de verdade: desligue o Wi-Fi do outro celular (use os dados móveis), aponte a câmera para o QR Code, digite o PIN e depois seu usuário e senha. O painel tem que abrir igual ao de casa.
+6. Teste a segurança: abra o link numa janela anônima sem digitar o PIN — não pode passar da tela do PIN. Erre o PIN 5 vezes — ele bloqueia por 15 min.
+7. Toque em **Desligar agora** e recarregue o link no outro celular: tem que parar de abrir na hora.
+8. Ligue de novo, deixe **Religar sozinho** ligado, rode `vps stop` e depois `vps start` no Termux: o acesso volta sozinho (o link rápido pode mudar — pegue o novo no painel ou com `vps remote`).
+9. Opcional — compartilhar um projeto: ligue um projeto que rode numa porta (ex.: 3000), em Ajustes > Acesso remoto adicione o share dele e abra o link do projeto nos dados móveis.
+10. Opcional — Tailscale: instale o app nos dois aparelhos, entre na mesma conta, cole o endereço `100.x` deste aparelho na tela de Acesso remoto e toque em **Testar endereço**.
+
+Lembretes: nunca compartilhe o link público nem a senha; o link rápido muda quando o túnel reinicia; para link fixo no seu domínio, use a opção **Link fixo** com conta Cloudflare.
+
+
+## Parte 9 — Nosso túnel, link por plano, anúncio +20 e dispositivos
+
+1. Relay: numa VM gratuita (Oracle Always Free) ou aparelho com IP público,
+   rode `bash scripts/setup-relay.sh` e anote IP + token impressos.
+2. Painel > Ajustes > **Nosso túnel**: cole endereço do relay, token e link
+   fixo; **Salvar** e **Ligar nosso túnel**. Tem que aparecer "Conectado".
+3. De outro celular nos dados móveis, abra o link fixo + `/quadro`: cai no
+   login do Quadro. Crie conta e entre — funciona de qualquer país.
+4. Sem assinatura Master, o acesso direto é barrado (página de upgrade).
+   Gere o **link temporário** no painel, abra: funciona, com contagem
+   regressiva na tela. Quando expirar, para e mostra a página de upgrade.
+5. Na página de expirado, toque **Assistir anúncio: +20 minutos** (modo teste
+   rotulado): o link volta por +20 min; repetir empilha.
+6. Ajustes > **Anúncios**: confira modo teste, tier-1, minutos/teto por app e
+   estatísticas com receita zero. Gere o token do Quadro e ponha
+   `VPS_ADS_URL`/`VPS_ADS_TOKEN` no servidor dele.
+7. Ajustes > **Dispositivos trabalhando juntos**: gere código, no outro
+   aparelho rode `node scripts/worker-node.js --central http://IP:8080 --code
+   CODIGO`, crie uma tarefa e veja ela concluir no segundo aparelho.

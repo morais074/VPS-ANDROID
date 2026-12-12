@@ -15,6 +15,13 @@ const gitopsSvc = require('./services/gitops');
 const dbviewerSvc = require('./services/dbviewer');
 const updateSvc = require('./services/update');
 const portabilitySvc = require('./services/portability');
+const billingSvc = require('./services/billing');
+const remoteSvcModule = require('./services/remote');
+const ownTunnelSvcModule = require('./services/owntunnel');
+const clusterSvcModule = require('./services/cluster');
+const adsSvcModule = require('./services/ads');
+const productUsersSvcModule = require('./services/productusers');
+const updatesSvcModule = require('./services/updates');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -29,7 +36,6 @@ const DEVICES_FILE = path.join(VPS_DIR, 'projects.json');
 const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
-let stripeStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
 
 const PROVIDERS = ['NVIDIA NIM', 'Google', 'OpenRouter'];
@@ -45,6 +51,41 @@ for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
 const db = dbSvc.openDb(DATA_DIR, { projectsDir: PROJECTS_DIR, devicesFile: DEVICES_FILE, legacyDbFile: DB_FILE });
 const apiLimiter = new sec.ApiLimiter(120, 60 * 1000);
 const loginTracker = sec.createLoginTracker();
+// Acesso remoto (Cloudflare Tunnel + PIN opcional + Tailscale guiado).
+// As funções referenciadas são declarações hoisted deste arquivo.
+let ownTunnelSvc = null;
+const remoteSvc = remoteSvcModule.createRemote({
+  send, readBody, requireAdmin, audit,
+  ROOT, DATA_DIR, LOGS_DIR, PORT, sec, listProjects, validName,
+}, { verifyOwnProof: (req) => Boolean(ownTunnelSvc && ownTunnelSvc.verifyProof(req)) });
+ownTunnelSvc = ownTunnelSvcModule.createOwnTunnel({
+  send, readBody, requireAdmin, audit, ROOT, DATA_DIR, LOGS_DIR, PORT, sec,
+  // Plano atual a partir das assinaturas Stripe registradas (billing).
+  // Master (mais caro, >= 50 na moeda-base) = link fixo; resto expira.
+  getPlanState: () => {
+    try {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const subs = db.billingListSubscriptions(null).filter((x) =>
+        ['active', 'trialing'].includes(x.status) &&
+        (!x.current_period_end || x.current_period_end > nowSec));
+      if (!subs.length) return { tier: 'free', name: 'Free', amount: 0, status: 'none' };
+      const best = subs.reduce((a, b) => ((b.amount || 0) > (a.amount || 0) ? b : a));
+      const amount = best.amount || 0;
+      const tier = amount >= 5000 ? 'master' : amount >= 2000 ? 'pro' : amount >= 1000 ? 'essencial' : 'free';
+      const names = { master: 'Master', pro: 'Pro', essencial: 'Essencial', free: 'Free' };
+      return { tier, name: names[tier], amount, currency: best.currency || null,
+        status: best.status, subscriptionId: best.stripe_id,
+        currentPeriodEnd: best.current_period_end || null };
+    } catch (e) { return { tier: 'free', name: 'Free', amount: 0, status: 'unknown' }; }
+  },
+});
+const clusterSvc = clusterSvcModule.createCluster({
+  send, readBody, requireAdmin, audit, ROOT, DATA_DIR, LOGS_DIR, PORT, sec,
+});
+const adsSvc = adsSvcModule.createAds({
+  send, readBody, requireAdmin, audit, DATA_DIR,
+  extendTempLink: (m) => ownTunnelSvc.extendTempLink(m),
+});
 // keys_meta guarda só "tem chave?" por provedor — os valores ficam em keys.json.
 (function syncKeysMeta() {
   const keys = readJsonFile(KEYS_FILE, {});
@@ -98,11 +139,6 @@ function writeJsonFile(file, obj, mode) {
 function getGithubToken() {
   const g = readJsonFile(GITHUB_FILE, {});
   return g.token || null;
-}
-function getStripeKey() {
-  // A chave guardada no painel tem prioridade; a variável de ambiente é o fallback.
-  const s = readJsonFile(STRIPE_FILE, {});
-  return s.key || process.env.STRIPE_TEST_SECRET || '';
 }
 function githubCloneUrl(repo, token) {
   const m = repo.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
@@ -202,9 +238,9 @@ function systemInfo() {
 
 // ---------- auth / RLS / auditoria ----------
 function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd) return fwd.split(',')[0].trim();
-  return (req.socket && req.socket.remoteAddress) || 'unknown';
+  // Atrás do cloudflared (loopback) vale o CF-Connecting-IP; direto da LAN,
+  // headers de proxy são forjáveis e ignorados. Ver services/remote.js.
+  return remoteSvc.clientIp(req);
 }
 function getSessionToken(req) {
   const auth = req.headers['authorization'] || '';
@@ -221,8 +257,9 @@ function getSessionUser(req) {
   if (s.expires_at <= Date.now()) { try { db.deleteSession(sec.sha256hex(token)); } catch (e) {} return null; }
   return s.user || null;
 }
-function sessionCookie(token) {
-  return 'vps_session=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400';
+function sessionCookie(req, token) {
+  const secure = req && remoteSvc.isHttps(req) ? '; Secure' : '';
+  return 'vps_session=' + token + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400' + secure;
 }
 function audit(user, action, target, result, detail) {
   try {
@@ -318,22 +355,6 @@ async function githubStatus() {
     return { connected: false, error: 'Falha ao falar com o GitHub: ' + e.message };
   }
 }
-async function stripeStatus() {
-  const key = getStripeKey();
-  if (!key) return { connected: false };
-  if (Date.now() - stripeStatusCache.at < 60000 && stripeStatusCache.data) return stripeStatusCache.data;
-  try {
-    const r = await fetch('https://api.stripe.com/v1/account', { headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64') }, signal: AbortSignal.timeout(25000) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { connected: false, error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) };
-    const data = { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null };
-    stripeStatusCache = { at: Date.now(), data };
-    return data;
-  } catch (e) {
-    return { connected: false, error: 'Falha ao falar com a Stripe: ' + e.message };
-  }
-}
-
 // ---------- start de projeto ----------
 function startProject(name) {
   const dir = path.join(PROJECTS_DIR, name);
@@ -398,13 +419,23 @@ const routeCtx = {
   db, sec, listProjects, canAccessProject, resolveProjectPath, validName,
   getGithubToken, requestRestart,
 };
+const billing = billingSvc.createBilling(routeCtx);
+const updatesSvc = updatesSvcModule.createUpdates(routeCtx);
+const productUsers = productUsersSvcModule.createProductUsers(routeCtx);
 const extraRoutes = [
+  productUsers.handler,
+  ownTunnelSvc.handler,
+  clusterSvc.handler,
+  adsSvc.handler,
+  remoteSvc.handler,
+  billing.handler,
   systemSvc.createRoutes(routeCtx),
   workspaceSvc.createRoutes(routeCtx),
   gitopsSvc.createRoutes(routeCtx),
   dbviewerSvc.createRoutes(routeCtx),
   updateSvc.createRoutes(routeCtx),
   portabilitySvc.createRoutes(routeCtx),
+  updatesSvc.handler,
 ];
 
 // ---------- servidor ----------
@@ -414,6 +445,12 @@ const server = http.createServer(async (req, res) => {
   try {
     const u = new URL(req.url, 'http://localhost');
     const pathname = u.pathname;
+
+    // --- PIN extra de acesso remoto (antes de painel e API) ---
+    if (pathname === '/api/remote/pin/verify' && req.method === 'POST') {
+      return remoteSvc.pinVerify(req, res);
+    }
+    if (remoteSvc.gate(req, res, u)) return;
 
     // --- estáticos do painel ---
     if (req.method === 'GET' && !pathname.startsWith('/api/')) {
@@ -450,7 +487,12 @@ const server = http.createServer(async (req, res) => {
         });
         return res.end(JSON.stringify({ error: 'muitas requisições, tente novamente em ' + rl.retryAfter + 's' }));
       }
-      const publicApi = pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login';
+      const publicApi = pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login'
+        || (pathname === '/api/stripe/webhook' && req.method === 'POST') // webhook: assinatura Stripe
+        || pathname.startsWith('/api/cluster/node/') // nó: token próprio do aparelho
+        || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
+        || pathname.startsWith('/api/product-users/events') || pathname.startsWith('/api/product-users/commands') // apps: token de serviço próprio
+        || (pathname === '/api/updates/manifest' && req.method === 'GET'); // manifesto OTA público assinado (sem segredos)
       if (!publicApi) {
         authUser = getSessionUser(req);
         if (!authUser) {
@@ -460,6 +502,11 @@ const server = http.createServer(async (req, res) => {
       } else if (pathname === '/api/auth/status') {
         authUser = getSessionUser(req);
       }
+    }
+
+    // --- webhook Stripe (público, assinatura HMAC verificada no billing) ---
+    if (pathname === '/api/stripe/webhook' && req.method === 'POST') {
+      return billing.webhookHandler(req, res);
     }
 
     // --- API ---
@@ -482,15 +529,15 @@ const server = http.createServer(async (req, res) => {
       db.assignOrphans(user.id); // projetos e dados órfãos da migração passam para o 1º admin
       const token = sec.randomToken();
       db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
-      audit(user, 'setup', username, 'ok', 'primeiro admin criado');
-      return send(res, 201, { ok: true, token, user: { id: user.id, username, role: 'admin' } }, { 'Set-Cookie': sessionCookie(token) });
+      audit(user, 'setup', username, 'ok', 'primeiro admin criado; ' + remoteSvc.describeRequest(req));
+      return send(res, 201, { ok: true, token, user: { id: user.id, username, role: 'admin' } }, { 'Set-Cookie': sessionCookie(req, token) });
     }
 
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const ip = getClientIp(req);
       if (loginTracker.isBlocked(ip)) {
         const mins = loginTracker.minutesLeft(ip);
-        audit(null, 'login_bloqueado', null, 'denied', 'IP bloqueado por força bruta');
+        audit(null, 'login_bloqueado', null, 'denied', 'IP bloqueado por força bruta; ' + remoteSvc.describeRequest(req));
         return send(res, 429, { error: 'muitas tentativas, tente em ' + mins + ' minutos' });
       }
       const body = await readBody(req);
@@ -499,21 +546,21 @@ const server = http.createServer(async (req, res) => {
       const user = db.getUserByUsername(username);
       if (!user || !sec.verifyPassword(password, user.password_hash)) {
         loginTracker.record(ip, username);
-        audit(null, 'login', username || null, 'fail', 'credenciais inválidas');
+        audit(null, 'login', username || null, 'fail', 'credenciais inválidas; ' + remoteSvc.describeRequest(req));
         return send(res, 401, { error: 'usuário ou senha inválidos' });
       }
       loginTracker.clear(ip);
       const token = sec.randomToken();
       db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
       const pub = { id: user.id, username: user.username, role: user.role };
-      audit(pub, 'login', username, 'ok');
-      return send(res, 200, { ok: true, token, user: pub }, { 'Set-Cookie': sessionCookie(token) });
+      audit(pub, 'login', username, 'ok', remoteSvc.describeRequest(req));
+      return send(res, 200, { ok: true, token, user: pub }, { 'Set-Cookie': sessionCookie(req, token) });
     }
 
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
       const token = getSessionToken(req);
       if (token) db.deleteSession(sec.sha256hex(token));
-      audit(authUser, 'logout', authUser ? authUser.username : null, 'ok');
+      audit(authUser, 'logout', authUser ? authUser.username : null, 'ok', remoteSvc.describeRequest(req));
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'vps_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
     }
 
@@ -741,7 +788,7 @@ const server = http.createServer(async (req, res) => {
 
       // (i) permissões de arquivo: DB e arquivos de segredos em modo 600
       try {
-        const files = [path.join(DATA_DIR, 'vps.db'), KEYS_FILE, GITHUB_FILE, STRIPE_FILE];
+        const files = [path.join(DATA_DIR, 'vps.db'), KEYS_FILE, GITHUB_FILE, STRIPE_FILE, path.join(DATA_DIR, 'remote.json'), path.join(DATA_DIR, 'updates.json'), path.join(DATA_DIR, 'updates-signing-key.json')];
         const infos = [];
         let bad = false;
         for (const f of files) {
@@ -755,6 +802,68 @@ const server = http.createServer(async (req, res) => {
           bad ? 'fail' : 'pass',
           'stat real: ' + infos.join(', '));
       } catch (e) { push('file_perms', 'Permissões de arquivo: DB e segredos em modo 600', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (j) acesso remoto: status exige auth; túnel só expõe o painel; config 600
+      try {
+        const noAuth = await call(base + '/api/remote/status');
+        const remoteStatus = await remoteSvc.status();
+        const cfgFile = path.join(DATA_DIR, 'remote.json');
+        let cfgMode = 'ausente (acesso remoto nunca configurado)';
+        let cfgBad = false;
+        try {
+          cfgMode = (fs.statSync(cfgFile).mode & 0o777).toString(8);
+          cfgBad = cfgMode !== '600';
+        } catch (e) {}
+        const targetOk = !remoteStatus.panel.target || remoteStatus.panel.target === 'http://127.0.0.1:' + PORT;
+        const urlOk = !remoteStatus.panel.url || remoteStatus.panel.url.startsWith('https://');
+        const ok = noAuth.status === 401 && !cfgBad && targetOk && urlOk;
+        push('remote_access', 'Acesso remoto: status exige login, túnel só expõe o painel, config em modo 600',
+          ok ? 'pass' : 'fail',
+          'GET /api/remote/status sem token -> HTTP ' + noAuth.status + ' (esperado 401); ' +
+          'túnel ' + (remoteStatus.enabled ? 'ligado' : 'desligado') + ', alvo=' + (remoteStatus.panel.target || 'nenhum') +
+          ' (só a porta do painel em 127.0.0.1); URL=' + (remoteStatus.panel.url || 'nenhuma') +
+          '; PIN extra ' + (remoteStatus.requirePin ? 'ligado' : 'desligado') + '; remote.json modo ' + cfgMode);
+      } catch (e) { push('remote_access', 'Acesso remoto: status exige login, túnel só expõe o painel, config em modo 600', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (k) infraestrutura própria: nosso túnel + nós exigem auth, segredos 600
+      try {
+        const noAuthOwn = await call(base + '/api/owntunnel/status');
+        const noAuthCluster = await call(base + '/api/cluster/status');
+        const ownStatus = ownTunnelSvc.status();
+        const modes = [];
+        let badMode = false;
+        for (const f of ['owntunnel.json', 'cluster.json', 'ads.json', 'ads-ledger.json']) {
+          try { const m = (fs.statSync(path.join(DATA_DIR, f)).mode & 0o777).toString(8); modes.push(f + ': ' + m); if (m !== '600') badMode = true; }
+          catch (e) { modes.push(f + ': ausente'); }
+        }
+        const routesOk = ownStatus.routes.every((r) => Number.isInteger(r.port));
+        const ok = noAuthOwn.status === 401 && noAuthCluster.status === 401 && !badMode && routesOk &&
+          !JSON.stringify(ownStatus).includes('token\"');
+        push('own_infra', 'Infraestrutura própria: nosso túnel e nós exigem login, segredos em modo 600, rotas só para portas locais',
+          ok ? 'pass' : 'fail',
+          'GET /api/owntunnel/status sem token -> HTTP ' + noAuthOwn.status + '; GET /api/cluster/status sem token -> HTTP ' + noAuthCluster.status +
+          '; túnel ' + (ownStatus.connected ? 'conectado ao relay ' + ownStatus.relayHost : 'desconectado') +
+          '; link fixo=' + (ownStatus.publicUrl || 'não configurado') + '; arquivos ' + modes.join(', '));
+      } catch (e) { push('own_infra', 'Infraestrutura própria: nosso túnel e nós exigem login, segredos em modo 600', 'not_verified', 'não consegui verificar: ' + e.message); }
+
+      // (l) central de atualizações: manifesto público assinado sem segredos;
+      //     rotas admin exigem login; chave de assinatura em modo 600
+      try {
+        const man = await call(base + '/api/updates/manifest?app=vps&current=teste&device=audit');
+        const noAuthApps = await call(base + '/api/updates/apps');
+        const storedGh = readJsonFile(GITHUB_FILE, {});
+        const leaked = Boolean(storedGh.token && man.text.includes(storedGh.token)) ||
+          man.text.includes('privateKey');
+        const keyMode = (() => { try { return (fs.statSync(path.join(DATA_DIR, 'updates-signing-key.json')).mode & 0o777).toString(8); } catch (e) { return 'ausente'; } })();
+        const signed = Boolean(man.body && man.body.manifestHash && man.body.signature && man.body.publicKey &&
+          updatesSvcModule.verifyManifest(man.body));
+        const ok = man.status === 200 && signed && !leaked && noAuthApps.status === 401 && keyMode === '600';
+        push('updates_center', 'Atualizações: manifesto OTA público assinado (Ed25519) sem segredos, admin exige login, chave em modo 600',
+          ok ? 'pass' : 'fail',
+          'GET /api/updates/manifest?app=vps sem token -> HTTP ' + man.status + ', assinatura verificada=' + signed +
+          ', vazou segredo=' + leaked + '; GET /api/updates/apps sem token -> HTTP ' + noAuthApps.status +
+          ' (esperado 401); updates-signing-key.json modo ' + keyMode);
+      } catch (e) { push('updates_center', 'Atualizações: manifesto OTA público assinado sem segredos, admin exige login', 'not_verified', 'não consegui verificar: ' + e.message); }
 
       const pass = checks.filter((c) => c.status === 'pass').length;
       const fail = checks.filter((c) => c.status === 'fail').length;
@@ -998,7 +1107,7 @@ const server = http.createServer(async (req, res) => {
 
     // --- conexões GitHub / Stripe (persistentes em data/, chmod 600) ---
     if (pathname === '/api/connections' && req.method === 'GET') {
-      const [github, stripe] = await Promise.all([githubStatus(), stripeStatus()]);
+      const [github, stripe] = await Promise.all([githubStatus(), billing.status()]);
       return send(res, 200, { github, stripe });
     }
     if (pathname === '/api/github/status' && req.method === 'GET') {
@@ -1028,69 +1137,6 @@ const server = http.createServer(async (req, res) => {
       audit(authUser, 'github_disconnect', null, 'ok');
       return send(res, 200, { ok: true });
     }
-    if (pathname === '/api/stripe/status' && req.method === 'GET') {
-      return send(res, 200, await stripeStatus());
-    }
-    if (pathname === '/api/stripe/connect' && req.method === 'POST') {
-      if (!requireAdmin(authUser, res, pathname)) return;
-      const body = await readBody(req);
-      const key = (body.key || '').trim();
-      if (!key.startsWith('sk_test_') && !key.startsWith('sk_live_')) {
-        return send(res, 400, { error: 'Chave inválida — use uma Secret key sk_test_ (testes) ou sk_live_' });
-      }
-      try {
-        const r = await fetch('https://api.stripe.com/v1/account', { headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64') }, signal: AbortSignal.timeout(25000) });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return send(res, 400, { error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) });
-        writeJsonFile(STRIPE_FILE, { key, livemode: !!j.livemode, name: j.display_name || j.id }, 0o600);
-        stripeStatusCache = { at: Date.now(), data: { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null } };
-        audit(authUser, 'stripe_connect', j.display_name || j.id, 'ok', j.livemode ? 'LIVE' : 'test');
-        return send(res, 200, { connected: true, name: j.display_name || j.id, livemode: !!j.livemode, currency: j.default_currency || null, warning: j.livemode ? 'ATENÇÃO: chave LIVE — pagamentos reais!' : null });
-      } catch (e) {
-        return send(res, 400, { error: 'Falha ao falar com a Stripe: ' + e.message });
-      }
-    }
-    if (pathname === '/api/stripe/disconnect' && req.method === 'POST') {
-      if (!requireAdmin(authUser, res, pathname)) return;
-      try { fs.unlinkSync(STRIPE_FILE); } catch (e) {}
-      stripeStatusCache = { at: 0, data: null };
-      audit(authUser, 'stripe_disconnect', null, 'ok');
-      return send(res, 200, { ok: true });
-    }
-    if (pathname === '/api/stripe/checkout' && req.method === 'POST') {
-      if (!requireAdmin(authUser, res, pathname)) return;
-      const body = await readBody(req);
-      const key = getStripeKey();
-      if (!key) return send(res, 400, { error: 'Stripe não conectada — conecte uma chave em Ajustes > Conexões' });
-      const amount = Math.round(Number(body.amount));
-      const currency = String(body.currency || 'brl').toLowerCase();
-      const method = body.method === 'pix' ? 'pix' : body.method === 'boleto' ? 'boleto' : 'card';
-      if (!amount || amount <= 0) return send(res, 400, { error: 'Valor inválido (em centavos)' });
-      const params = new URLSearchParams({
-        mode: 'payment',
-        'payment_method_types[0]': method,
-        'line_items[0][price_data][currency]': currency,
-        'line_items[0][price_data][unit_amount]': String(amount),
-        'line_items[0][price_data][product_data][name]': String(body.product || 'Produto MORAIS STORE'),
-        'line_items[0][quantity]': '1',
-        success_url: 'https://example.com/success?session_id={CHECKOUT_SESSION_ID}',
-        cancel_url: 'https://example.com/cancelled',
-      });
-      try {
-        const r = await fetch('https://api.stripe.com/v1/checkout/sessions', {
-          method: 'POST',
-          headers: { Authorization: 'Basic ' + Buffer.from(key + ':').toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: params.toString(),
-          signal: AbortSignal.timeout(20000),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (!r.ok) return send(res, 400, { error: (j.error && j.error.message) || ('Stripe: HTTP ' + r.status) });
-        return send(res, 200, { url: j.url, id: j.id });
-      } catch (e) {
-        return send(res, 400, { error: 'Falha ao falar com a Stripe: ' + e.message });
-      }
-    }
-
     // --- módulos v5 (sistema/workspace/git/banco/update), já autenticado ---
     for (const handler of extraRoutes) {
       if (await handler(req, res, u, authUser)) return;
@@ -1104,11 +1150,21 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.on(signal, () => {
+    remoteSvc.stopAll(); ownTunnelSvc.stopAll(); // desligar a VPS corta o acesso remoto junto
+    process.exit(0);
+  });
+}
+
 server.listen(PORT, () => {
   console.log('VPS server online em http://localhost:' + PORT);
+  remoteSvc.autostart(); ownTunnelSvc.autostart(); // túneis religam junto se estavam ligados
   // Sistema de atualização: confere no boot (sem bloquear) e a cada 6h.
   // O painel lê o cache em /api/update/status e mostra o banner se houver update.
   const check = () => { Promise.resolve(updateSvc.checkUpdate(routeCtx)).catch(() => {}); };
   setTimeout(check, 3000).unref();
   setInterval(check, 6 * 60 * 60 * 1000).unref();
+  // Central de Atualizações: escuta o GitHub dos apps no boot e a cada 15 min.
+  updatesSvc.startPolling();
 });
