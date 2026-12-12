@@ -58,6 +58,48 @@ function realInsideProject(projectDir, abs) {
   }
 }
 
+// Foto enviada pelo painel não carrega GPS/EXIF para dentro do projeto:
+// JPEG perde os segmentos APP1 (EXIF/XMP, onde mora o GPS) e PNG perde o
+// chunk eXIf. Parse conservador: qualquer estrutura estranha devolve o
+// arquivo como veio (nunca corrompe a foto para "limpar" metadado).
+function stripImageMetadata(buf, ext) {
+  try {
+    if ((ext === '.jpg' || ext === '.jpeg') && buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      const parts = [buf.subarray(0, 2)];
+      let i = 2; let removed = false;
+      while (i + 4 <= buf.length) {
+        if (buf[i] !== 0xff) return { buf, removed: false };
+        const marker = buf[i + 1];
+        if (marker === 0xda) { parts.push(buf.subarray(i)); i = buf.length; break; } // SOS: resto é imagem
+        if (marker === 0xd9) { parts.push(buf.subarray(i, i + 2)); i += 2; break; }
+        const len = buf.readUInt16BE(i + 2);
+        if (len < 2 || i + 2 + len > buf.length) return { buf, removed: false };
+        if (marker === 0xe1) removed = true; // APP1 = EXIF/XMP
+        else parts.push(buf.subarray(i, i + 2 + len));
+        i += 2 + len;
+      }
+      if (i < buf.length) parts.push(buf.subarray(i));
+      return { buf: removed ? Buffer.concat(parts) : buf, removed };
+    }
+    if (ext === '.png' && buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+      const parts = [buf.subarray(0, 8)];
+      let i = 8; let removed = false;
+      while (i + 12 <= buf.length) {
+        const len = buf.readUInt32BE(i);
+        const type = buf.toString('ascii', i + 4, i + 8);
+        if (i + 12 + len > buf.length) return { buf, removed: false };
+        if (type === 'eXIf') removed = true;
+        else parts.push(buf.subarray(i, i + 12 + len));
+        i += 12 + len;
+        if (type === 'IEND') break;
+      }
+      if (i < buf.length) parts.push(buf.subarray(i));
+      return { buf: removed ? Buffer.concat(parts) : buf, removed };
+    }
+  } catch (e) { return { buf, removed: false }; }
+  return { buf, removed: false };
+}
+
 function createRoutes(ctx) {
   // Valida projeto + acesso. Retorna a pasta do projeto ou null (já respondeu).
   function guardProject(res, user, project, action) {
@@ -122,6 +164,18 @@ function createRoutes(ctx) {
     const dest = resolveIn(res, project, projectDir, relDest);
     if (!dest) { req.resume(); return true; }
 
+    // Não enche o aparelho: exige folga mínima de disco além do arquivo.
+    try {
+      if (typeof fs.statfsSync === 'function') {
+        const s = fs.statfsSync(projectDir);
+        const free = s.bavail * s.bsize;
+        if (free < 200 * 1024 * 1024) {
+          req.resume();
+          ctx.send(res, 507, { error: 'pouco espaço livre no aparelho (menos de 200 MB) — apague arquivos antes do upload' });
+          return true;
+        }
+      }
+    } catch (e) {}
     const declared = Number(req.headers['content-length'] || 0);
     if (declared > MAX_UPLOAD_BYTES) {
       req.resume();
@@ -155,13 +209,22 @@ function createRoutes(ctx) {
       });
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch (err) {}
-      if (!res.headersSent) ctx.send(res, 400, { error: 'falha no upload: ' + e.message });
+      if (!res.headersSent) ctx.send(res, 400, { error: 'falha no upload' });
       return true;
     }
     if (tooBig) {
       try { fs.unlinkSync(tmp); } catch (e) {}
       if (!res.headersSent) ctx.send(res, 413, { error: 'arquivo muito grande para upload (máx. 100 MB)' });
       return true;
+    }
+    // EXIF/GPS fora antes de o arquivo existir no destino (foto <= 32 MB).
+    let exifStripped = false;
+    const ext = path.extname(safeName).toLowerCase();
+    if (['.jpg', '.jpeg', '.png'].includes(ext) && size <= 32 * 1024 * 1024) {
+      try {
+        const cleaned = stripImageMetadata(fs.readFileSync(tmp), ext);
+        if (cleaned.removed) { fs.writeFileSync(tmp, cleaned.buf); exifStripped = true; size = cleaned.buf.length; }
+      } catch (e) {}
     }
     try {
       if (overwrite) {
@@ -182,11 +245,11 @@ function createRoutes(ctx) {
         }
       }
     } catch (e) {
-      ctx.send(res, 500, { error: 'falha ao salvar o arquivo: ' + e.message });
+      ctx.send(res, 500, { error: 'falha ao salvar o arquivo' });
       return true;
     }
     ctx.audit(user, 'file_upload', project + '/' + relDest, 'ok', size + ' bytes');
-    ctx.send(res, 200, { ok: true, path: relDest, size });
+    ctx.send(res, 200, { ok: true, path: relDest, size, exifStripped });
     return true;
   }
 
@@ -212,7 +275,8 @@ function createRoutes(ctx) {
         try { st = fs.statSync(abs); } catch (e) {}
         if (!st) { ctx.send(res, 404, { error: 'pasta não encontrada' }); return true; }
         if (!st.isDirectory()) { ctx.send(res, 400, { error: 'o caminho não é uma pasta' }); return true; }
-        const entries = fs.readdirSync(abs, { withFileTypes: true }).map((e) => {
+        const allEntries = fs.readdirSync(abs, { withFileTypes: true });
+        const entries = allEntries.slice(0, 2000).map((e) => {
           let est = null;
           try { est = fs.statSync(path.join(abs, e.name)); } catch (err) {
             try { est = fs.lstatSync(path.join(abs, e.name)); } catch (err2) {}
@@ -228,7 +292,7 @@ function createRoutes(ctx) {
           if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
           return a.name.localeCompare(b.name);
         });
-        ctx.send(res, 200, { project, path: rel, entries });
+        ctx.send(res, 200, { project, path: rel, entries, total: allEntries.length, truncated: allEntries.length > entries.length });
         return true;
       }
 
@@ -245,9 +309,33 @@ function createRoutes(ctx) {
         const abs = resolveIn(res, project, projectDir, rel);
         if (!abs) return true;
         if (!fs.existsSync(abs)) { ctx.send(res, 404, { error: 'arquivo não encontrado' }); return true; }
-        fs.rmSync(abs, { recursive: true, force: false });
-        ctx.audit(authUser, 'file_delete', project + '/' + rel, 'ok');
-        ctx.send(res, 200, { ok: true, path: rel });
+        if (url.searchParams.get('confirm') !== 'true') {
+          ctx.send(res, 400, { error: 'exclusão exige confirmação explícita (?confirm=true). Nada foi alterado.' });
+          return true;
+        }
+        // Lixeira: move para data/trash/<data>-<projeto>-<caminho> em vez de
+        // apagar; itens com mais de 30 dias são purgados aqui mesmo.
+        const trashDir = path.join(ctx.DATA_DIR, 'trash');
+        fs.mkdirSync(trashDir, { recursive: true });
+        try {
+          const cutoff = Date.now() - 30 * 86400000;
+          for (const n of fs.readdirSync(trashDir)) {
+            const t = path.join(trashDir, n);
+            try { if (fs.statSync(t).mtimeMs < cutoff) fs.rmSync(t, { recursive: true, force: true }); } catch (e) {}
+          }
+        } catch (e) {}
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        const trashName = stamp + '-' + crypto.randomBytes(3).toString('hex') + '-' +
+          (project + '-' + rel).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120);
+        const trashAbs = path.join(trashDir, trashName);
+        try { fs.renameSync(abs, trashAbs); }
+        catch (e) {
+          if (e.code !== 'EXDEV') throw e;
+          fs.cpSync(abs, trashAbs, { recursive: true });
+          fs.rmSync(abs, { recursive: true, force: false });
+        }
+        ctx.audit(authUser, 'file_delete', project + '/' + rel, 'ok', 'lixeira: data/trash/' + trashName + ' (30 dias)');
+        ctx.send(res, 200, { ok: true, path: rel, trash: 'data/trash/' + trashName, note: 'Arquivo na lixeira por 30 dias.' });
         return true;
       }
 
@@ -387,11 +475,11 @@ function createRoutes(ctx) {
       return true;
     } catch (e) {
       if (!res.headersSent) {
-        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno: ' + e.message });
+        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno' });
       }
       return true;
     }
   };
 }
 
-module.exports = { createRoutes };
+module.exports = { createRoutes, stripImageMetadata };

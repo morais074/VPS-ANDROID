@@ -103,8 +103,7 @@ function createRemote(ctx, opts = {}) {
   function writeConfig(cfg) {
     fs.mkdirSync(ctx.DATA_DIR, { recursive: true });
     if (!cfg.cookieSecret) cfg.cookieSecret = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(configFile, JSON.stringify(cfg, null, 2), 'utf8');
-    try { fs.chmodSync(configFile, 0o600); } catch (e) {}
+    require('./atomicjson').writeJsonAtomic(configFile, cfg, 0o600);
     return cfg;
   }
   function log(line) {
@@ -120,7 +119,7 @@ function createRemote(ctx, opts = {}) {
     }
     try {
       fs.mkdirSync(ctx.DATA_DIR, { recursive: true });
-      fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+      require('./atomicjson').writeJsonAtomic(stateFile, state, 0o600);
     } catch (e) {}
   }
 
@@ -140,8 +139,9 @@ function createRemote(ctx, opts = {}) {
     if (isLoopback(sock)) {
       const cf = req.headers['cf-connecting-ip'];
       if (typeof cf === 'string' && cf.trim()) return cf.trim().slice(0, 64);
-      const fwd = req.headers['x-forwarded-for'];
-      if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim().slice(0, 64);
+      // X-Forwarded-For sem prova do nosso túnel e sem CF: NÃO confiar —
+      // era forjável por qualquer cliente local e furava teto de anúncio
+      // e rate limit de login rotacionando o header.
     }
     return sock;
   }
@@ -193,8 +193,10 @@ function createRemote(ctx, opts = {}) {
       '</body></html>';
     res.writeHead(401, {
       'Content-Type': 'text/html; charset=utf-8',
+      // Mesmo conjunto do painel (inclui Permissions-Policy e HSTS);
+      // só o CSP é mais estrito que o do painel nesta tela.
+      ...((ctx.sec && ctx.sec.SECURITY_HEADERS) || {}),
       'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'",
-      'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'no-store',
     });
     res.end(html);
@@ -202,10 +204,10 @@ function createRemote(ctx, opts = {}) {
   // Retorna true se a requisição foi barrada pelo PIN.
   function gate(req, res, url) {
     const cfg = readConfig();
-    if (!isRemote(req)) return false;
     if (url.pathname === '/api/remote/pin/verify') return false;
     if (url.pathname === '/api/stripe/webhook') return false; // assinatura HMAC própria
-    // CSRF: requisição remota que muda estado com Origin de outro site é barrada.
+    // CSRF: requisição que muda estado com Origin de outro site é barrada,
+    // na LAN e no remoto (antes só no remoto).
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.headers.origin) {
       try {
         if (new URL(req.headers.origin).host !== req.headers.host) {
@@ -217,6 +219,7 @@ function createRemote(ctx, opts = {}) {
         return true;
       }
     }
+    if (!isRemote(req)) return false;
     if (!cfg.requirePin || !cfg.pinHash) return false;
     if (hasValidPinCookie(req, cfg)) return false;
     if (url.pathname.startsWith('/api/')) {

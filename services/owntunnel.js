@@ -25,6 +25,9 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const { qrSvg } = require('./qrcode');
+const { SECURITY_HEADERS } = require('./security');
+// Páginas de erro do relay público levam os mesmos headers do painel
+// (CSP/nosniff/frame/HSTS) — antes saíam peladas (checklist Pierre).
 
 const MAX_FRAME = 8 * 1024 * 1024;
 const MAX_ROUTES = 20;
@@ -116,7 +119,7 @@ function createRelay(opts = {}) {
     for (const [id, p] of pending.entries()) {
       clearTimeout(p.timer);
       try {
-        if (p.res && !p.res.headersSent) { p.res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); p.res.end(msg); }
+        if (p.res && !p.res.headersSent) { p.res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }); p.res.end(msg); }
         else if (p.res) p.res.destroy();
         if (p.socket) p.socket.destroy();
       } catch (e) {}
@@ -166,7 +169,7 @@ function createRelay(opts = {}) {
         clearTimeout(p.timer);
         pending.delete(header.id);
         try {
-          if (p.res && !p.res.headersSent) { p.res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); p.res.end('Aplicativo indisponível no aparelho central.'); }
+          if (p.res && !p.res.headersSent) { p.res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }); p.res.end('Aplicativo indisponível no aparelho central.'); }
           else if (p.res) p.res.destroy();
           if (p.socket) p.socket.destroy();
         } catch (e) {}
@@ -185,7 +188,7 @@ function createRelay(opts = {}) {
 
   function publicHandler(req, res) {
     if (!client) {
-      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '30' });
+      res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '30', ...SECURITY_HEADERS });
       return res.end('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Offline</title>' +
         '<body style="font-family:system-ui;background:#f5f3ef;color:#171512;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0">' +
         '<main style="background:#fff;border:1px solid #e8e6e1;border-radius:16px;padding:28px;max-width:420px">' +
@@ -194,10 +197,10 @@ function createRelay(opts = {}) {
     const rawPath = String(req.url || '/').split('?')[0];
     const urlPath = rawPath.replace(/^\/t\/[A-Za-z0-9_-]{16,}(?=\/|$)/, '') || '/';
     const route = pickRoute(client.routes, req.headers.host, urlPath);
-    if (!route) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('Não encontrado'); }
+    if (!route) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }); return res.end('Não encontrado'); }
     const id = ++seq;
     const timer = setTimeout(() => {
-      if (pending.delete(id)) { try { res.writeHead(504); res.end('Tempo esgotado'); } catch (e) {} }
+      if (pending.delete(id)) { try { res.writeHead(504, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS }); res.end('Tempo esgotado'); } catch (e) {} }
     }, 120000);
     pending.set(id, { res, timer });
     const headers = { ...req.headers };
@@ -286,8 +289,7 @@ function createOwnTunnel(ctx, opts = {}) {
   }
   function writeConfig(cfg) {
     fs.mkdirSync(ctx.DATA_DIR, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify(cfg, null, 2), 'utf8');
-    try { fs.chmodSync(configFile, 0o600); } catch (e) {}
+    require('./atomicjson').writeJsonAtomic(configFile, cfg, 0o600);
     return cfg;
   }
   function log(line) {

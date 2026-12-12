@@ -5,3 +5,17 @@ logs/
 node_modules/
 projects/*
 !projects/README.md
+# Segredos e backups soltos — nunca versionar (checklist Pierre)
+.env
+.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.bak
+*.backup
+*.sql
+*.sqlite
+*.db
+*.tar.gz
+backups/

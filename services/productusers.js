@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { writeJsonAtomic, readJsonWithBak } = require('./atomicjson');
 
 const PRODUCTS = ['fabrica', 'quadro', 'otimizador', 'bots', 'loja'];
 const PRODUCT_LABELS = { fabrica: 'Fábrica de Vídeos', quadro: 'Quadro', otimizador: 'Otimizador', bots: 'Bots', loja: 'Loja' };
@@ -17,15 +18,16 @@ function createProductUsers(ctx) {
   const TOKEN_FILE = path.join(DATA_DIR, 'product-users-token.txt');
 
   function load() {
-    try {
-      const d = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-      return { accounts: Array.isArray(d.accounts) ? d.accounts : [], commands: Array.isArray(d.commands) ? d.commands : [] };
-    } catch (e) { return { accounts: [], commands: [] }; }
+    // Corrompido não vira vazio: cai para o .bak da escrita atômica.
+    const d = readJsonWithBak(FILE, null);
+    if (!d) return { accounts: [], commands: [] };
+    return { accounts: Array.isArray(d.accounts) ? d.accounts : [], commands: Array.isArray(d.commands) ? d.commands : [] };
   }
   function save(d) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(d, null, 2), 'utf8');
-    try { fs.chmodSync(FILE, 0o600); } catch (e) {}
+    // Lixeira: conta excluída só some de vez depois de 30 dias.
+    const cutoff = Date.now() - 30 * 86400000;
+    d.accounts = d.accounts.filter((a) => !(a.deletedAt && a.deletedAt < cutoff));
+    writeJsonAtomic(FILE, d, 0o600);
   }
   function serviceToken() {
     const fromEnv = String(process.env.VPS_USERS_TOKEN || '').trim();
@@ -53,7 +55,8 @@ function createProductUsers(ctx) {
     return {
       id: a.id, product: a.product, productLabel: PRODUCT_LABELS[a.product] || a.product,
       appAccountId: a.appAccountId, login: a.login, email: a.email, name: a.name,
-      plan: a.plan || 'free', status: a.status || 'ativo',
+      plan: a.plan || 'free', status: a.deletedAt ? 'excluido' : (a.status || 'ativo'),
+      deletedAt: a.deletedAt || null, deletedBy: a.deletedBy || null,
       createdAt: a.createdAt || null, lastLoginAt: a.lastLoginAt || null, updatedAt: a.updatedAt || null,
     };
   }
@@ -74,6 +77,11 @@ function createProductUsers(ctx) {
       const d = load();
       const now = Date.now();
       let acc = d.accounts.find((a) => a.product === product && a.appAccountId === appAccountId);
+      // Teto de contas registradas: token vazado/robô não enche o disco nem
+      // torna o JSON impossível de ler. Conta existente continua atualizando.
+      if (!acc && d.accounts.length >= 20000) {
+        return send(res, 429, { error: 'limite de contas registradas atingido (20000) — fale com o admin da VPS' }), true;
+      }
       if (!acc) {
         acc = { id: 'pu_' + crypto.randomBytes(6).toString('hex'), product, appAccountId, createdAt: body.createdAt || now, status: 'ativo', plan: 'free' };
         d.accounts.push(acc);
@@ -81,9 +89,16 @@ function createProductUsers(ctx) {
       acc.login = login;
       acc.email = clean(body.email, 200).toLowerCase();
       acc.name = clean(body.name, 120);
-      if (body.plan) acc.plan = clean(body.plan, 40);
-      if (body.status && acc.status !== 'bloqueado') acc.status = clean(body.status, 40);
+      // Mass assignment barrado: plano/status só da lista conhecida (o
+      // registro é espelho de exibição; direito de uso quem decide é o app
+      // com o pagamento dele — nunca um campo livre vindo do cliente).
+      const PLANS = ['free', 'essencial', 'pro', 'master', 'basico', 'premium', 'lite'];
+      const plan = clean(body.plan, 40).toLowerCase();
+      if (plan && PLANS.includes(plan)) acc.plan = plan;
+      const status = clean(body.status, 40).toLowerCase();
+      if (status && ['ativo', 'bloqueado', 'inativo'].includes(status) && acc.status !== 'bloqueado') acc.status = status;
       if (body.event === 'login' || body.event === 'register') acc.lastLoginAt = now;
+      if (acc.deletedAt && body.event === 'register') { acc.deletedAt = null; acc.deletedBy = null; acc.status = 'ativo'; }
       if (body.createdAt && !acc.createdAt) acc.createdAt = body.createdAt;
       acc.updatedAt = now;
       save(d);
@@ -96,16 +111,26 @@ function createProductUsers(ctx) {
       if (!tokenOk(req)) return send(res, 401, { error: 'token inválido' }), true;
       const product = clean(u.searchParams.get('product'), 40).toLowerCase();
       const d = load();
+      // Reset vencido (15 min) nunca é entregue: senha temporária não fica
+      // esperando para sempre na fila.
+      const before = d.commands.length;
+      d.commands = d.commands.filter((c) => !(c.action === 'reset' && c.expiresAt && c.expiresAt <= Date.now() && !c.ackedAt));
+      if (d.commands.length !== before) save(d);
       return send(res, 200, { ok: true, commands: d.commands.filter((c) => c.product === product && !c.ackedAt) }), true;
     }
     if (pathname === '/api/product-users/commands/ack' && req.method === 'POST') {
       if (!tokenOk(req)) return send(res, 401, { error: 'token inválido' }), true;
       const body = await readBody(req);
-      const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+      const ids = Array.isArray(body.ids) ? body.ids.slice(0, 1000).map(String) : [];
+      const product = clean(body.product, 40).toLowerCase();
       const d = load();
       let n = 0;
-      for (const c of d.commands) if (ids.includes(c.id) && !c.ackedAt) { c.ackedAt = Date.now(); n++; }
-      d.commands = d.commands.filter((c) => !c.ackedAt || Date.now() - c.ackedAt < 7 * 864e5);
+      // Ack só do próprio produto e comando confirmado some na hora (uso
+      // único; o hash da senha temporária não fica guardado por dias).
+      d.commands = d.commands.filter((c) => {
+        if (ids.includes(c.id) && !c.ackedAt && (!product || c.product === product)) { n++; return false; }
+        return !c.ackedAt;
+      });
       save(d);
       return send(res, 200, { ok: true, acked: n }), true;
     }
@@ -116,13 +141,21 @@ function createProductUsers(ctx) {
       const product = clean(u.searchParams.get('product'), 40).toLowerCase();
       const q = clean(u.searchParams.get('q'), 100).toLowerCase();
       const d = load();
-      let list = d.accounts.map(publicAccount);
+      const showDeleted = u.searchParams.get('incluirExcluidos') === '1';
+      let list = d.accounts.filter((a) => showDeleted || !a.deletedAt).map(publicAccount);
       if (product && product !== 'todos') list = list.filter((a) => a.product === product);
       if (q) list = list.filter((a) => (a.login + ' ' + a.email + ' ' + a.name).toLowerCase().includes(q));
       list.sort((a, b) => (b.lastLoginAt || b.createdAt || 0) - (a.lastLoginAt || a.createdAt || 0));
       const counts = {};
-      for (const p of PRODUCTS) counts[p] = d.accounts.filter((a) => a.product === p).length;
-      return send(res, 200, { ok: true, accounts: list, counts, products: PRODUCTS.map((p) => ({ id: p, label: PRODUCT_LABELS[p] })) }), true;
+      for (const p of PRODUCTS) counts[p] = d.accounts.filter((a) => a.product === p && !a.deletedAt).length;
+      // Paginado: a tela nunca baixa a base inteira de contas.
+      const total = list.length;
+      let limit = parseInt(u.searchParams.get('limit') || '200', 10);
+      if (!Number.isFinite(limit) || limit < 1) limit = 200;
+      limit = Math.min(limit, 1000);
+      let offset = parseInt(u.searchParams.get('offset') || '0', 10);
+      if (!Number.isFinite(offset) || offset < 0) offset = 0;
+      return send(res, 200, { ok: true, accounts: list.slice(offset, offset + limit), total, limit, offset, counts, products: PRODUCTS.map((p) => ({ id: p, label: PRODUCT_LABELS[p] })) }), true;
     }
     if (pathname === '/api/product-users/config' && req.method === 'GET') {
       if (!requireAdmin(authUser, res, pathname)) return true;
@@ -141,22 +174,34 @@ function createProductUsers(ctx) {
       if (!acc) return send(res, 404, { error: 'conta não encontrada' }), true;
       const cmd = { id: 'cmd_' + crypto.randomBytes(6).toString('hex'), product: acc.product, appAccountId: acc.appAccountId, action, at: Date.now(), ackedAt: null };
       let tempPassword = null;
+      // Bloquear/resetar/excluir derruba as sessões da conta no app.
+      if (action === 'block' || action === 'reset' || action === 'delete') cmd.revokeSessions = true;
       if (action === 'block') acc.status = 'bloqueado';
       else if (action === 'unblock') acc.status = 'ativo';
       else if (action === 'reset') {
-        tempPassword = crypto.randomBytes(9).toString('base64url');
+        // Sem link e sem Host: temporária forte, mostrada 1x ao admin,
+        // expira em 15 min se o app não aplicar, uso único via ack.
+        tempPassword = crypto.randomBytes(12).toString('base64url');
         const salt = crypto.randomBytes(16).toString('hex');
         cmd.salt = salt;
         cmd.passwordHash = crypto.scryptSync(tempPassword, salt, 64).toString('hex');
+        cmd.expiresAt = Date.now() + 15 * 60 * 1000;
       } else if (action === 'delete') {
-        d.accounts = d.accounts.filter((a) => a.id !== acc.id);
-      } else return send(res, 400, { error: 'ação inválida: block, unblock, reset ou delete' }), true;
+        if (body.confirm !== true) return send(res, 400, { error: 'exclusão exige confirmação explícita: envie {"confirm": true}. Nada foi alterado.' }), true;
+        // Soft delete: lixeira por 30 dias, restaurável (action=restore).
+        acc.deletedAt = Date.now();
+        acc.deletedBy = (authUser && authUser.username) || null;
+        acc.status = 'excluido';
+      } else if (action === 'restore') {
+        acc.deletedAt = null; acc.deletedBy = null; acc.status = 'ativo';
+      } else return send(res, 400, { error: 'ação inválida: block, unblock, reset, delete ou restore' }), true;
       acc.updatedAt = Date.now();
       d.commands.push(cmd);
       save(d);
       audit(authUser, 'product_users_' + action, acc.product + ':' + acc.login, 'ok');
       return send(res, 200, {
-        ok: true, action, account: action === 'delete' ? null : publicAccount(acc),
+        ok: true, action, account: publicAccount(acc),
+        ...(action === 'delete' ? { note: 'Conta na lixeira por 30 dias — restaurável com action=restore.' } : {}),
         ...(tempPassword ? { tempPassword, note: 'Senha temporária — mostre uma vez para a pessoa e peça para trocar. Ela não fica guardada aqui.' } : {}),
       }), true;
     }

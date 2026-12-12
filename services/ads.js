@@ -24,8 +24,8 @@ function timingEq(a, b) { const x = Buffer.from(String(a)), y = Buffer.from(Stri
 function createAds(ctx) {
   const cfgFile = path.join(ctx.DATA_DIR, 'ads.json');
   const ledgerFile = path.join(ctx.DATA_DIR, 'ads-ledger.json');
-  function load(file, def) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return def; } }
-  function save(file, obj) { fs.mkdirSync(ctx.DATA_DIR, { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj, null, 2), { mode: 0o600 }); try { fs.chmodSync(file, 0o600); } catch {} }
+  function load(file, def) { return require('./atomicjson').readJsonWithBak(file, def); }
+  function save(file, obj) { require('./atomicjson').writeJsonAtomic(file, obj, 0o600); }
   function config() {
     const c = load(cfgFile, {});
     return {
@@ -64,11 +64,12 @@ function createAds(ctx) {
     const l = ledger();
     if (txId) { if (l.txIds.includes(txId)) return { error: 'Transação já usada (replay bloqueado).', status: 409 }; }
     const today = new Date().toISOString().slice(0, 10);
-    const usedToday = l.credits.filter(x => x.app === app && x.userKey === String(userKey || 'anon') && x.createdAt.slice(0, 10) === today).length;
+    const usedToday = l.credits.filter(x => x.app === app && x.userKey === String(userKey || 'anon').slice(0, 128) && x.createdAt.slice(0, 10) === today).length;
     if (usedToday >= a.dailyCap) return { error: 'Teto diário de anúncios atingido (' + a.dailyCap + '/dia).', status: 429 };
-    const credit = { id: crypto.randomBytes(8).toString('hex'), app, userKey: String(userKey || 'anon'), minutes: a.rewardMinutes, source, country: cc || null, revenue: source === 'ssv' ? (Number(revenue) || 0) : 0, currency: source === 'ssv' ? (currency || null) : null, createdAt: new Date().toISOString() };
-    l.credits.push(credit); if (txId) l.txIds.push(txId);
+    const credit = { id: crypto.randomBytes(8).toString('hex'), app, userKey: String(userKey || 'anon').slice(0, 128), minutes: a.rewardMinutes, source, country: cc || null, revenue: source === 'ssv' ? (Number(revenue) || 0) : 0, currency: source === 'ssv' ? (currency || null) : null, createdAt: new Date().toISOString() };
+    l.credits.push(credit); if (txId) l.txIds.push(String(txId).slice(0, 128));
     if (l.credits.length > 5000) l.credits = l.credits.slice(-5000);
+    if (l.txIds.length > 5000) l.txIds = l.txIds.slice(-5000);
     save(ledgerFile, l);
     let link = null;
     if (app === 'vps-link' && ctx.extendTempLink) link = ctx.extendTempLink(a.rewardMinutes);
@@ -112,7 +113,10 @@ function createAds(ctx) {
       const b = await readBody(req); const c = config();
       if (!c.testMode) return sendJson(res, 403, { error: 'Modo live: crédito só via callback SSV assinado da rede de anúncios.' }), true;
       if (!isAdmin && appAuth() !== b.app && b.app !== 'vps-link') return sendJson(res, 401, { error: 'Token do app necessário.' }), true;
-      const r = grant({ app: b.app, userKey: b.app === 'vps-link' ? (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'anon') : b.userKey, country: b.country, source: 'test' });
+      // IP só pelo resolvedor confiável do servidor: x-forwarded-for cru é
+      // forjável e furava o teto diário (rodar o header = +20 min infinito).
+      const ip = ctx.getClientIp ? ctx.getClientIp(req) : (req.socket && req.socket.remoteAddress);
+      const r = grant({ app: b.app, userKey: b.app === 'vps-link' ? (ip || 'anon') : b.userKey, country: b.country, source: 'test' });
       return sendJson(res, r.status || 200, r), true;
     }
     if (p === '/api/ads/ssv' && (req.method === 'GET' || req.method === 'POST')) {

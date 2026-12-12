@@ -310,7 +310,9 @@ function createRoutes(ctx) {
       }
     }
     processes.sort((a, b) => b.cpuPercent - a.cpuPercent || a.pid - b.pid);
-    send(res, 200, { processes: processes.slice(0, 500) });
+    // Painel mostra os 60 primeiros; 100 já cobre com folga e corta o payload
+    // do poll (a cada 4s) num aparelho com centenas de processos.
+    send(res, 200, { processes: processes.slice(0, 100) });
   }
 
   async function handleKill(req, res, user, pidStr) {
@@ -713,7 +715,16 @@ function createRoutes(ctx) {
     const header = '\n[' + s.lastRunAt + '] ' + s.name + ' :: ' + s.command + '\n';
     try { fs.appendFileSync(logFile, header); } catch (e) {}
     // Comando criado pelo admin — roda via shell de propósito, igual ao /api/exec.
+    // Teto de 2h por execução: job travado em loop não roda a noite toda
+    // comendo CPU/bateria do aparelho (ajustável: VPS_CRON_TIMEOUT_MIN).
+    const cronTimeoutMs = Math.max(1, Number(process.env.VPS_CRON_TIMEOUT_MIN) || 120) * 60 * 1000;
     const child = spawn(s.command, { shell: true, cwd: ROOT, env: process.env });
+    const killTimer = setTimeout(() => {
+      try { fs.appendFileSync(logFile, '[tempo esgotado: execução encerrada após ' + Math.round(cronTimeoutMs / 60000) + ' min]\n'); } catch (e) {}
+      try { child.kill('SIGTERM'); } catch (e) {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch (e) {} }, 5000).unref();
+    }, cronTimeoutMs);
+    killTimer.unref();
     let written = 0;
     const onData = (chunk) => {
       if (written > 1024 * 1024) return; // teto de 1 MB por execução no log
@@ -723,6 +734,7 @@ function createRoutes(ctx) {
     if (child.stdout) child.stdout.on('data', onData);
     if (child.stderr) child.stderr.on('data', onData);
     child.on('error', (err) => {
+      clearTimeout(killTimer);
       runningCron.delete(s.id);
       s.lastExitCode = -1;
       try { fs.appendFileSync(logFile, '[erro ao executar: ' + err.message + ']\n'); } catch (e) {}
@@ -730,6 +742,7 @@ function createRoutes(ctx) {
       audit(user || null, 'cron_run', s.name, 'fail', err.message);
     });
     child.on('close', (code) => {
+      clearTimeout(killTimer);
       runningCron.delete(s.id);
       s.lastExitCode = code == null ? -1 : code;
       try { fs.appendFileSync(logFile, '[código de saída: ' + s.lastExitCode + ']\n'); } catch (e) {}
@@ -892,6 +905,7 @@ function createRoutes(ctx) {
     const vpsDir = path.join(ROOT, '.vps');
     if (fs.existsSync(vpsDir)) args.push('-C', ROOT, '.vps');
     const r = await run('tar', args, { timeout: 600000 });
+    try { fs.chmodSync(dest, 0o600); } catch (e) {} // backup leva data/ inteiro: só o dono lê
     if (r.code !== 0) {
       try { fs.unlinkSync(dest); } catch (e) {}
       const detail = (r.stderr || r.stdout).trim().slice(0, 400);

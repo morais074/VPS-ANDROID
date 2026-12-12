@@ -6,6 +6,8 @@
 // nunca derruba o servidor. checkUpdate(ctx) também é exportado p/ o boot.
 // Git sempre via execFile com array de argumentos; token nunca é ecoado.
 const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 
 const FETCH_TIMEOUT_MS = 30 * 1000;
 const PULL_TIMEOUT_MS = 120 * 1000;
@@ -231,6 +233,29 @@ function createRoutes(ctx) {
           });
           return true;
         }
+        // Backup ANTES de atualizar: pacote completo verificado em
+        // data/backups/pre-update-*.tar.gz (mantém os 5 últimos). Se o
+        // backup falhar, a atualização NÃO acontece.
+        let preUpdateBackup = null;
+        try {
+          const portability = require('./portability');
+          const backupsDir = path.join(root, 'data', 'backups');
+          fs.mkdirSync(backupsDir, { recursive: true });
+          const name = 'pre-update-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) +
+            '-' + Math.random().toString(16).slice(2, 6) + '.tar.gz';
+          const r = await portability.exportPackage(root, { destDir: backupsDir, name, includeSecrets: false });
+          const v = await portability.verifyPackage(r.path);
+          try { fs.rmSync(v.staging, { recursive: true, force: true }); } catch (e) {}
+          preUpdateBackup = name;
+          const olds = fs.readdirSync(backupsDir).filter((n) => /^pre-update-.*\.tar\.gz$/.test(n))
+            .map((n) => ({ n, m: fs.statSync(path.join(backupsDir, n)).mtimeMs }))
+            .sort((a, b) => b.m - a.m).slice(5);
+          for (const o of olds) { try { fs.unlinkSync(path.join(backupsDir, o.n)); } catch (e) {} }
+        } catch (e) {
+          ctx.audit(authUser, 'update_apply', branch, 'fail', 'backup pré-atualização falhou: ' + e.message);
+          ctx.send(res, 500, { error: 'Backup antes de atualizar falhou, então nada foi atualizado: ' + e.message });
+          return true;
+        }
         const from = await headOf(root);
         const tokenUrl = githubTokenUrl(remote, token);
         const pullArgs = tokenUrl
@@ -255,14 +280,15 @@ function createRoutes(ctx) {
           };
         }
         ctx.audit(authUser, 'update_apply', branch, 'ok',
-          changed ? (from.slice(0, 12) + ' -> ' + to.slice(0, 12)) : 'já estava atualizado');
+          (changed ? (from.slice(0, 12) + ' -> ' + to.slice(0, 12)) : 'já estava atualizado') +
+          '; backup prévio: data/backups/' + preUpdateBackup);
         if (!changed) {
-          ctx.send(res, 200, { ok: true, from, to, upToDate: true, restarting: false });
+          ctx.send(res, 200, { ok: true, from, to, upToDate: true, restarting: false, preUpdateBackup });
           return true;
         }
         const canRestart = typeof ctx.requestRestart === 'function';
         ctx.send(res, 200, {
-          ok: true, from, to, restarting: canRestart,
+          ok: true, from, to, restarting: canRestart, preUpdateBackup,
           ...(canRestart ? {} : { restartManual: true }),
         });
         if (canRestart) {

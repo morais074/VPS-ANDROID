@@ -208,8 +208,7 @@ function createBilling(ctx, opts = {}) {
   }
   function writeStore(obj) {
     fs.mkdirSync(ctx.DATA_DIR, { recursive: true });
-    fs.writeFileSync(stripeFile, JSON.stringify(obj, null, 2), 'utf8');
-    try { fs.chmodSync(stripeFile, 0o600); } catch (e) {}
+    require('./atomicjson').writeJsonAtomic(stripeFile, obj, 0o600);
   }
   function getKey() {
     const s = readStore();
@@ -348,8 +347,22 @@ function createBilling(ctx, opts = {}) {
     if (!mode) throw badRequest("mode inválido: use 'subscription' (assinatura) ou 'payment' (pagamento único)");
     const successUrl = validReturnUrl(body.success_url, 'success_url');
     const cancelUrl = validReturnUrl(body.cancel_url, 'cancel_url');
-    const quantity = Math.min(999, Math.max(1, Math.round(Number(body.quantity) || 1)));
+    const isAdmin = authUser.role === 'admin';
+    const quantity = Math.min(isAdmin ? 999 : 1, Math.max(1, Math.round(Number(body.quantity) || 1)));
+    // Preço inventado na hora (price_data/regional) é ferramenta do dono:
+    // usuário comum só compra price_id do catálogo sincronizado, senão ele
+    // cria assinatura de qualquer valor/trial e destrava plano sem pagar.
+    if (!isAdmin && !body.price_id) {
+      const e = new Error('acesso negado pela política: compre um preço do catálogo (price_id)');
+      e.status = 403; throw e;
+    }
 
+    // customer_id alheio e cupom/promoção também são só do admin (trial já
+    // tem teto 7/30 e quantidade do comum é 1, acima).
+    if (!isAdmin && (body.customer_id || body.allow_promotion_codes)) {
+      const e = new Error('acesso negado pela política: customer_id e promoção são só do admin');
+      e.status = 403; throw e;
+    }
     let ownerId = authUser.id;
     if (body.owner_id !== undefined && Number(body.owner_id) !== authUser.id) {
       if (authUser.role !== 'admin') { const e = new Error('acesso negado pela política'); e.status = 403; throw e; }
@@ -424,7 +437,9 @@ function createBilling(ctx, opts = {}) {
     if (mode === 'subscription') {
       params.subscription_data = { metadata };
       const trialDays = Math.round(Number(body.trial_days));
-      if (trialDays > 0) params.subscription_data.trial_period_days = Math.min(730, trialDays);
+      // Trial com teto: 7 dias p/ usuário (padrão dos planos), 30 p/ admin.
+      // Antes eram 730 — trial de 2 anos destravava o Master de graça.
+      if (trialDays > 0) params.subscription_data.trial_period_days = Math.min(isAdmin ? 30 : 7, trialDays);
     } else {
       params.payment_intent_data = { metadata };
     }
@@ -555,6 +570,39 @@ function createBilling(ctx, opts = {}) {
           } else if (existing && ['past_due', 'unpaid', 'incomplete'].includes(existing.status)) {
             ctx.db.billingUpsertSubscription({ stripe_id: subId, customer_id: existing.customer_id,
               owner_id: existing.owner_id, status: 'active', livemode });
+          }
+        }
+        break;
+      }
+      case 'charge.refunded':
+      case 'charge.dispute.created':
+      case 'charge.dispute.closed': {
+        // Reembolso total ou chargeback: premium NÃO continua. Assinaturas
+        // ativas/trial do cliente são canceladas localmente (o plano deriva
+        // delas) e pagamentos deixam de contar como pagos. Reembolso parcial
+        // não cancela assinatura (pode ser ajuste), mas marca o pagamento.
+        let customerId = typeof obj.customer === 'string' ? obj.customer
+          : (obj.customer && obj.customer.id) || null;
+        // Dispute não traz customer, só o charge: busca o dono na Stripe.
+        if (!customerId && typeof obj.charge === 'string') {
+          try {
+            const charge = await stripeRequest('GET', '/v1/charges/' + encodeURIComponent(obj.charge));
+            customerId = typeof charge.customer === 'string' ? charge.customer : null;
+          } catch (e) { /* sem chave/sem rede: evento fica registrado; sync/webhook de assinatura corrige */ }
+        }
+        const disputeLost = event.type === 'charge.dispute.closed' && obj.status !== 'lost';
+        if (customerId && !disputeLost) {
+          const amount = Number(obj.amount) || 0;
+          const refunded = Number(obj.amount_refunded) || 0;
+          const fullRefund = event.type !== 'charge.refunded' || obj.refunded === true ||
+            (amount > 0 && refunded >= amount);
+          ctx.db.billingMarkPaymentsRefunded(customerId);
+          if (fullRefund) {
+            for (const sub of ctx.db.billingListSubscriptionsByCustomer(customerId)) {
+              if (['active', 'trialing', 'past_due', 'unpaid', 'incomplete'].includes(sub.status)) {
+                ctx.db.billingSetSubscriptionStatus(sub.stripe_id, 'canceled');
+              }
+            }
           }
         }
         break;

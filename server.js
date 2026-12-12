@@ -4,6 +4,7 @@
 // Porta 8080 — painel em http://localhost:8080
 const http = require('http');
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const { spawn, exec, execSync } = require('child_process');
 const { URL } = require('url');
@@ -22,6 +23,7 @@ const clusterSvcModule = require('./services/cluster');
 const adsSvcModule = require('./services/ads');
 const productUsersSvcModule = require('./services/productusers');
 const updatesSvcModule = require('./services/updates');
+const atomicJson = require('./services/atomicjson');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -50,6 +52,13 @@ for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
 // (projetos do disco + .vps/projects.json + data/vps-data.json). Nada é apagado.
 const db = dbSvc.openDb(DATA_DIR, { projectsDir: PROJECTS_DIR, devicesFile: DEVICES_FILE, legacyDbFile: DB_FILE });
 const apiLimiter = new sec.ApiLimiter(120, 60 * 1000);
+const panelLimiter = new sec.ApiLimiter(600, 60 * 1000); // anti-robô no estático do painel
+// IA custa por chamada: teto próprio por usuário (o genérico de 120/min
+// permitiria 7.200 chamadas/hora). Ajustável por ambiente no aparelho.
+const aiLimiter = new sec.ApiLimiter(
+  Math.max(1, Number(process.env.VPS_AI_MAX_PER_HOUR) || 60), 60 * 60 * 1000);
+const aiDailyLimiter = new sec.ApiLimiter(
+  Math.max(1, Number(process.env.VPS_AI_MAX_PER_DAY) || 300), 24 * 60 * 60 * 1000);
 const loginTracker = sec.createLoginTracker();
 // Acesso remoto (Cloudflare Tunnel + PIN opcional + Tailscale guiado).
 // As funções referenciadas são declarações hoisted deste arquivo.
@@ -84,6 +93,9 @@ const clusterSvc = clusterSvcModule.createCluster({
 });
 const adsSvc = adsSvcModule.createAds({
   send, readBody, requireAdmin, audit, DATA_DIR,
+  // IP confiável (só aceita header de proxy via loopback/túnel provado):
+  // sem isto o teto diário de anúncio era furável forjando x-forwarded-for.
+  getClientIp: (req) => getClientIp(req),
   extendTempLink: (m) => ownTunnelSvc.extendTempLink(m),
 });
 // keys_meta guarda só "tem chave?" por provedor — os valores ficam em keys.json.
@@ -98,7 +110,19 @@ function ensureDir(dir) {
 // ---------- helpers ----------
 function send(res, code, obj, extra) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...sec.SECURITY_HEADERS, ...(extra || {}) });
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', ...sec.SECURITY_HEADERS, ...(extra || {}) };
+  // gzip só p/ corpo grande e cliente que aceita (painel via túnel/LAN):
+  // resposta pequena não compensa o CPU no aparelho.
+  if (body.length >= 1024 && /\bgzip\b/.test(res._acceptEncoding || '') && !headers['Content-Encoding']) {
+    const gz = zlib.gzipSync(body);
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = gz.length;
+    headers['Vary'] = 'Accept-Encoding';
+    res.writeHead(code, headers);
+    return res.end(gz);
+  }
+  headers['Content-Length'] = Buffer.byteLength(body);
+  res.writeHead(code, headers);
   res.end(body);
 }
 function readBody(req) {
@@ -129,12 +153,13 @@ function readBody(req) {
   });
 }
 function readJsonFile(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
+  // Corrompido (queda de energia no meio da escrita) cai para o .bak,
+  // nunca para vazio silencioso.
+  return atomicJson.readJsonWithBak(file, fallback);
 }
 function writeJsonFile(file, obj, mode) {
   ensureDir(path.dirname(file));
-  fs.writeFileSync(file, JSON.stringify(obj, null, 2), 'utf8');
-  if (mode) { try { fs.chmodSync(file, mode); } catch (e) {} }
+  atomicJson.writeJsonAtomic(file, obj, mode || 0o600);
 }
 function getGithubToken() {
   const g = readJsonFile(GITHUB_FILE, {});
@@ -162,7 +187,26 @@ function saveProjectDevice(name, device) {
   m[name] = { device: device || 'Este aparelho' };
   writeJsonFile(DEVICES_FILE, m);
 }
+// Tamanho do projeto é só exibição: cache de 60s por pasta. Sem cache, cada
+// poll do painel (/api/status + /api/projects a cada 30s) varria a árvore
+// inteira de cada projeto 2x, síncrono, travando o event loop no aparelho.
+// 1ª leitura é síncrona (valor certo já); vencido o TTL, devolve o valor
+// anterior e atualiza em background (async), sem travar a requisição.
+const dirSizeCache = new Map(); // dir -> { mb, at, refreshing }
+const DIR_SIZE_TTL_MS = 60 * 1000;
 function dirSizeMB(dir) {
+  const hit = dirSizeCache.get(dir);
+  if (hit && Date.now() - hit.at < DIR_SIZE_TTL_MS) return hit.mb;
+  if (hit) {
+    if (!hit.refreshing) {
+      hit.refreshing = true;
+      dirSizeBytesAsync(dir)
+        .then((total) => { hit.mb = Math.max(1, Math.round(total / (1024 * 1024))); hit.at = Date.now(); })
+        .catch(() => { hit.at = Date.now(); })
+        .finally(() => { hit.refreshing = false; });
+    }
+    return hit.mb;
+  }
   let total = 0;
   (function walk(d) {
     let entries = [];
@@ -176,7 +220,25 @@ function dirSizeMB(dir) {
       } catch (err) {}
     }
   })(dir);
-  return Math.max(1, Math.round(total / (1024 * 1024)));
+  const mb = Math.max(1, Math.round(total / (1024 * 1024)));
+  dirSizeCache.set(dir, { mb, at: Date.now(), refreshing: false });
+  return mb;
+}
+async function dirSizeBytesAsync(dir) {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let entries = [];
+    try { entries = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { continue; }
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name === '.git') continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) stack.push(p);
+      else { try { total += (await fs.promises.stat(p)).size; } catch (err) {} }
+    }
+  }
+  return total;
 }
 function listProjects() {
   const map = projectDeviceMap();
@@ -208,23 +270,45 @@ function resolveProjectPath(name, rel) {
   const base = path.resolve(path.join(PROJECTS_DIR, name));
   const target = path.resolve(base, decoded || '');
   if (target !== base && !target.startsWith(base + path.sep)) return null;
+  // Symlink dentro do projeto apontando para fora furaria a checagem lexical
+  // acima (ex: link -> ../../data leria keys.json). O caminho real do ancestral
+  // existente mais próximo precisa continuar dentro da pasta real do projeto.
+  try {
+    const baseReal = fs.realpathSync(base);
+    let cur = target; const rest = [];
+    while (!fs.existsSync(cur)) {
+      rest.unshift(path.basename(cur));
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    const finalReal = path.join(fs.realpathSync(cur), ...rest);
+    if (finalReal !== baseReal && !finalReal.startsWith(baseReal + path.sep)) return null;
+  } catch (e) { return null; }
   return target;
 }
-function listFilesRecursive(dir, base) {
-  const out = [];
+const MAX_LISTED_FILES = 5000;
+function listFilesRecursive(dir, base, out) {
+  out = out || [];
+  if (out.length >= MAX_LISTED_FILES) return out;
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return out; }
   for (const e of entries) {
+    if (out.length >= MAX_LISTED_FILES) break;
     if (e.name === 'node_modules' || e.name === '.git') continue;
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) out.push(...listFilesRecursive(p, base));
+    if (e.isDirectory()) listFilesRecursive(p, base, out);
     else out.push(path.relative(base, p).replace(/\\/g, '/'));
   }
   return out.sort();
 }
+let hostnameCache = null; // hostname não muda com o servidor no ar: 1 exec só
 function systemInfo() {
-  let hostname = process.env.HOSTNAME || 'android';
-  try { hostname = execSync('hostname', { encoding: 'utf8' }).trim() || hostname; } catch (e) {}
+  if (!hostnameCache) {
+    hostnameCache = process.env.HOSTNAME || 'android';
+    try { hostnameCache = execSync('hostname', { encoding: 'utf8' }).trim() || hostnameCache; } catch (e) {}
+  }
+  const hostname = hostnameCache;
   let freeMB = null, totalMB = null;
   try {
     const mem = fs.readFileSync('/proc/meminfo', 'utf8');
@@ -297,6 +381,11 @@ function visibleProjects(user) {
   return all.filter((p) => owned.has(p.name));
 }
 
+function scrubSecret(text, secret) {
+  let out = String(text || '');
+  if (secret) out = out.split(secret).join('***');
+  return out.replace(/(sk|rk|whsec|ghp|github_pat)_[A-Za-z0-9_]+/g, '***').slice(0, 300);
+}
 // ---------- AI ----------
 async function callAI(providerRaw, prompt) {
   const keys = readJsonFile(KEYS_FILE, {});
@@ -312,10 +401,11 @@ async function callAI(providerRaw, prompt) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(30000),
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { maxOutputTokens: 1024 } }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) return { error: (j.error && j.error.message) || ('Google: HTTP ' + r.status) };
+      if (!r.ok) return { error: scrubSecret((j.error && j.error.message) || ('Google: HTTP ' + r.status), key) };
       const text = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts
         ? j.candidates[0].content.parts.map((p) => p.text || '').join('') : '';
       return { answer: text || 'Sem resposta da IA.' };
@@ -323,7 +413,10 @@ async function callAI(providerRaw, prompt) {
     const url = id === 'nvidia'
       ? 'https://integrate.api.nvidia.com/v1/chat/completions'
       : 'https://openrouter.ai/api/v1/chat/completions';
-    const model = id === 'nvidia' ? 'meta/llama-3.1-8b-instruct' : 'openrouter/auto';
+    // Modelo barato fixo (nunca 'openrouter/auto', que pode rotear p/ modelo
+    // caro). Troca consciente só por ambiente: VPS_AI_MODEL_OPENROUTER.
+    const model = id === 'nvidia' ? 'meta/llama-3.1-8b-instruct'
+      : (process.env.VPS_AI_MODEL_OPENROUTER || 'meta-llama/llama-3.1-8b-instruct');
     const r = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
@@ -331,11 +424,11 @@ async function callAI(providerRaw, prompt) {
       body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 1024 }),
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) return { error: (j.error && (j.error.message || j.error)) || ('HTTP ' + r.status) };
+    if (!r.ok) return { error: scrubSecret((j.error && (j.error.message || j.error)) || ('HTTP ' + r.status), key) };
     const text = j.choices && j.choices[0] && j.choices[0].message ? (j.choices[0].message.content || '') : '';
     return { answer: text || 'Sem resposta da IA.' };
   } catch (e) {
-    return { error: 'Falha ao falar com a IA: ' + e.message };
+    return { error: 'Falha ao falar com a IA: ' + scrubSecret(e.message, key) };
   }
 }
 
@@ -439,10 +532,12 @@ const extraRoutes = [
 ];
 
 // ---------- servidor ----------
+const panelGzipCache = new Map(); // file -> { etag, gz } (recomprime só se o arquivo mudar)
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 const server = http.createServer(async (req, res) => {
   try {
+    res._acceptEncoding = req.headers['accept-encoding'] || ''; // send() usa p/ gzip
     const u = new URL(req.url, 'http://localhost');
     const pathname = u.pathname;
 
@@ -454,20 +549,94 @@ const server = http.createServer(async (req, res) => {
 
     // --- estáticos do painel ---
     if (req.method === 'GET' && !pathname.startsWith('/api/')) {
+      // Anti-clonagem (SEGURANCA.md §8): painel é privado — robots fecha
+      // tudo, raspador conhecido não recebe o painel e rajada por IP leva
+      // 429 (a API já tinha rate limit; o estático, não).
+      if (pathname === '/robots.txt') {
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+        return res.end('User-agent: *\nDisallow: /\n');
+      }
+      if (/scrapy|httrack|sitesucker|webcopier|teleport\s?pro|masscan|zgrab|python-requests|go-http-client/i.test(String(req.headers['user-agent'] || ''))) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+        return res.end('Acesso recusado');
+      }
+      const panelRl = panelLimiter.check(getClientIp(req));
+      if (!panelRl.allowed) {
+        res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(panelRl.retryAfter), ...sec.SECURITY_HEADERS });
+        return res.end('Muitas requisições. Aguarde um minuto.');
+      }
       let rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      // Painel minificado (scripts/build-panel.mjs) quando fresco; fonte
+      // mais nova que o .min = serve a fonte (nunca painel velho).
+      if (rel === 'index.html') {
+        try {
+          const minSt = fs.statSync(path.join(PANEL_DIR, 'index.min.html'));
+          const srcSt = fs.statSync(path.join(PANEL_DIR, 'index.html'));
+          if (minSt.mtimeMs >= srcSt.mtimeMs) rel = 'index.min.html';
+        } catch (e) { /* sem build: fonte */ }
+      }
+      // .env/backup/.git dentro de panel/ nunca sai via HTTP (404 genérico,
+      // sem confirmar que o arquivo existe) — mesmo com traversal já barrado.
+      let decodedRel = rel;
+      try { decodedRel = decodeURIComponent(rel); } catch (e) {}
+      if (sec.isSensitiveStaticPath(decodedRel)) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+        return res.end('Não encontrado');
+      }
+      // Allowlist de extensão do painel (o que está no MIME + fontes):
+      // qualquer outra coisa em panel/ (config, texto, pacote) não é servida.
+      const ext = path.extname(decodedRel).toLowerCase();
+      if (ext && !MIME[ext] && ext !== '.woff2' && ext !== '.woff') {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+        return res.end('Não encontrado');
+      }
       const file = path.resolve(PANEL_DIR, rel);
       if (file !== PANEL_DIR && !file.startsWith(PANEL_DIR + path.sep)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
         return res.end('Acesso negado');
       }
-      if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      let st = null;
+      try {
+        const real = fs.realpathSync(file);
+        const panelReal = fs.realpathSync(PANEL_DIR);
+        if (real !== panelReal && !real.startsWith(panelReal + path.sep)) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
+          return res.end('Acesso negado');
+        }
+        st = fs.statSync(file);
+      } catch (e) {}
+      if (st && st.isFile()) {
         // CSP do painel permite script inline (o painel usa <script> e onclick);
         // a API usa o CSP estrito. Ver services/security.js.
-        res.writeHead(200, {
+        // Cache com revalidação (ETag): painel atualizado nunca fica preso no
+        // navegador, mas recarregar sem mudança custa um 304 vazio; corpo
+        // grande vai gzip (index.html ~207 KB -> ~56 KB).
+        const etag = '"' + st.size + '-' + Math.floor(st.mtimeMs) + '"';
+        const baseHeaders = {
           'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
           ...sec.SECURITY_HEADERS,
           'Content-Security-Policy': sec.PANEL_CSP,
-        });
+          'Cache-Control': 'no-cache',
+          'ETag': etag,
+          'Vary': 'Accept-Encoding',
+        };
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, baseHeaders);
+          return res.end();
+        }
+        const compressible = /\.(html|js|css|json|svg)$/.test(file) && st.size >= 1024;
+        if (compressible && /\bgzip\b/.test(res._acceptEncoding)) {
+          const hit = panelGzipCache.get(file);
+          let gz;
+          if (hit && hit.etag === etag) gz = hit.gz;
+          else {
+            gz = zlib.gzipSync(fs.readFileSync(file));
+            panelGzipCache.set(file, { etag, gz });
+          }
+          res.writeHead(200, { ...baseHeaders, 'Content-Encoding': 'gzip', 'Content-Length': gz.length });
+          return res.end(gz);
+        }
+        res.writeHead(200, { ...baseHeaders, 'Content-Length': st.size });
         return fs.createReadStream(file).pipe(res);
       }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...sec.SECURITY_HEADERS });
@@ -544,7 +713,11 @@ const server = http.createServer(async (req, res) => {
       const username = String(body.username || '').trim();
       const password = String(body.password || '');
       const user = db.getUserByUsername(username);
-      if (!user || !sec.verifyPassword(password, user.password_hash)) {
+      // Usuário inexistente verifica contra hash descartável: mesmo custo de
+      // scrypt, mesma mensagem — nem o texto nem o tempo revelam se existe.
+      const passwordOk = user ? sec.verifyPassword(password, user.password_hash)
+        : sec.verifyDummyPassword(password);
+      if (!user || !passwordOk) {
         loginTracker.record(ip, username);
         audit(null, 'login', username || null, 'fail', 'credenciais inválidas; ' + remoteSvc.describeRequest(req));
         return send(res, 401, { error: 'usuário ou senha inválidos' });
@@ -562,6 +735,33 @@ const server = http.createServer(async (req, res) => {
       if (token) db.deleteSession(sec.sha256hex(token));
       audit(authUser, 'logout', authUser ? authUser.username : null, 'ok', remoteSvc.describeRequest(req));
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'vps_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' });
+    }
+
+    // Troca de senha (logado): exige a senha atual, derruba TODAS as sessões
+    // antigas e emite um token novo só para este aparelho. Sem link por
+    // e-mail e sem montar URL com Host/X-Forwarded-Host (host header
+    // injection): o reset de contas dos apps é o admin gerando senha
+    // temporária no painel. Aviso por e-mail depende de e-mail/SMTP do dono
+    // (não há envio de e-mail na VPS) — fica registrado na auditoria.
+    if (pathname === '/api/auth/change-password' && req.method === 'POST') {
+      const body = await readBody(req);
+      const current = String(body.current_password || '');
+      const next = String(body.new_password || '');
+      const me = db.getUserById(authUser.id);
+      if (!me || !sec.verifyPassword(current, me.password_hash)) {
+        audit(authUser, 'password_change', authUser.username, 'fail', 'senha atual incorreta; ' + remoteSvc.describeRequest(req));
+        return send(res, 401, { error: 'senha atual incorreta' });
+      }
+      const pwErr = sec.validatePassword(next);
+      if (pwErr) return send(res, 400, { error: pwErr });
+      if (next === current) return send(res, 400, { error: 'a nova senha precisa ser diferente da atual' });
+      db.updateUserPassword(authUser.id, sec.hashPassword(next));
+      db.deleteSessionsForUser(authUser.id, null); // todas as sessões caem
+      const token = sec.randomToken();
+      db.createSession(sec.sha256hex(token), authUser.id, Date.now() + 24 * 3600 * 1000);
+      audit(authUser, 'password_change', authUser.username, 'ok', 'todas as sessões encerradas, token novo emitido; ' + remoteSvc.describeRequest(req));
+      return send(res, 200, { ok: true, token, note: 'Senha trocada. Todas as outras sessões foram encerradas.' },
+        { 'Set-Cookie': sessionCookie(req, token) });
     }
 
     if (pathname === '/api/auth/me' && req.method === 'GET') {
@@ -590,13 +790,29 @@ const server = http.createServer(async (req, res) => {
     const mu = pathname.match(/^\/api\/users\/(\d+)$/);
     if (mu && req.method === 'DELETE') {
       if (!requireAdmin(authUser, res, pathname)) return;
+      if (u.searchParams.get('confirm') !== 'true') {
+        return send(res, 400, { error: 'exclusão exige confirmação explícita (?confirm=true). Nada foi alterado.' });
+      }
       const target = db.getUserById(Number(mu[1]));
       if (!target) return send(res, 404, { error: 'Usuário não encontrado' });
       if (target.id === authUser.id) return send(res, 400, { error: 'Você não pode apagar a si mesmo' });
       if (target.role === 'admin' && db.countAdmins() <= 1) return send(res, 400, { error: 'Não é possível apagar o último admin' });
-      db.deleteUser(target.id);
-      audit(authUser, 'user_delete', target.username, 'ok');
-      return send(res, 200, { ok: true });
+      db.deleteUser(target.id, { by: authUser.username }); // lixeira 30 dias
+      audit(authUser, 'user_delete', target.username, 'ok', 'soft delete, lixeira por 30 dias');
+      return send(res, 200, { ok: true, note: 'Usuário na lixeira por 30 dias — restaurável em /api/trash.' });
+    }
+    // --- lixeira (só admin): ver e restaurar o que foi excluído ---
+    if (pathname === '/api/trash' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      return send(res, 200, { trash: db.trashList(), trashDays: dbSvc.TRASH_DAYS });
+    }
+    if (pathname === '/api/trash/restore' && req.method === 'POST') {
+      if (!requireAdmin(authUser, res, pathname)) return;
+      const body = await readBody(req);
+      const r = db.restoreTrash(String(body.kind || ''), body.id);
+      if (!r.ok) return send(res, 400, { error: r.error || 'não foi possível restaurar' });
+      audit(authUser, 'trash_restore', String(body.kind) + '#' + body.id, 'ok', r.username || '');
+      return send(res, 200, { ok: true, restored: r });
     }
 
     // --- políticas RLS (só admin) ---
@@ -679,9 +895,9 @@ const server = http.createServer(async (req, res) => {
         const fileR = await call(base + '/api/projects/' + encodeURIComponent(adminProj.name) + '/files', { headers: H });
         const denied = fileR.status === 403;
         db.deleteSession(sec.sha256hex(tmpToken));
-        db.deleteUser(tmpUser.id);
+        db.deleteUser(tmpUser.id, { hard: true });
         if (tempProj) {
-          db.deleteProject(tempProj);
+          db.deleteProject(tempProj, { hard: true });
           try { fs.rmSync(path.join(PROJECTS_DIR, tempProj), { recursive: true, force: true }); } catch (e) {}
         }
         push('rls', 'RLS: usuário comum não vê nem acessa projeto de outro dono',
@@ -698,7 +914,7 @@ const server = http.createServer(async (req, res) => {
         const getR = await call(base + '/api/db', { headers: { Authorization: 'Bearer ' + adminToken } });
         const ctype = getR.headers.get('content-type') || '';
         const csp = getR.headers.get('content-security-policy') || '';
-        db.dbDataDelete('__audit_xss__', authUser.id);
+        db.dbDataDelete('__audit_xss__', authUser.id, { hard: true });
         const ok = postR.status === 200 && ctype.includes('application/json') && csp.includes("default-src 'self'");
         push('xss', 'XSS: payload <script> salvo só existe como JSON, nunca como HTML, com CSP presente',
           ok ? 'pass' : 'fail',
@@ -979,7 +1195,8 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true, name, device: body.device || 'Este aparelho' });
       }
       if (action === 'files' && req.method === 'GET') {
-        return send(res, 200, { files: listFilesRecursive(dir, dir) });
+        const files = listFilesRecursive(dir, dir);
+        return send(res, 200, { files, truncated: files.length >= MAX_LISTED_FILES });
       }
       if (action === 'file' && req.method === 'GET') {
         const rel = u.searchParams.get('path') || '';
@@ -1028,12 +1245,22 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/logs' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, '/api/logs')) return; // log de todos os projetos: só admin
       const errorsOnly = u.searchParams.get('errors_only') === '1';
       let lines = [];
       try {
         for (const f of fs.readdirSync(LOGS_DIR)) {
           if (!f.endsWith('.log')) continue;
-          const content = fs.readFileSync(path.join(LOGS_DIR, f), 'utf8');
+          // Só as últimas 200 linhas são devolvidas: lê só a cauda do arquivo
+          // (1 MB) em vez do log inteiro, que cresce sem teto no aparelho.
+          const file = path.join(LOGS_DIR, f);
+          const size = fs.statSync(file).size;
+          const start = Math.max(0, size - 1024 * 1024);
+          const buf = Buffer.alloc(size - start);
+          const fd = fs.openSync(file, 'r');
+          try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
+          let content = buf.toString('utf8');
+          if (start > 0) content = content.slice(content.indexOf('\n') + 1); // descarta linha cortada
           lines.push(...content.split('\n').filter(Boolean).map((l) => '[' + f.replace(/\.log$/, '') + '] ' + l));
         }
       } catch (e) {}
@@ -1095,6 +1322,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/ai' && req.method === 'POST') {
+      const aiKey = 'user:' + (authUser ? authUser.id : getClientIp(req));
+      const rlHour = aiLimiter.check(aiKey);
+      const rlDay = rlHour.allowed ? aiDailyLimiter.check(aiKey) : rlHour;
+      if (!rlHour.allowed || !rlDay.allowed) {
+        const retry = Math.max(rlHour.retryAfter || 0, rlDay.retryAfter || 0);
+        audit(authUser, 'ai_rate_limit', null, 'denied', 'teto de IA por usuário atingido');
+        return send(res, 429, { error: 'Limite de uso da IA atingido para a sua conta. Tente de novo em ' + Math.ceil(retry / 60) + ' min.' }, { 'Retry-After': String(retry) });
+      }
       const body = await readBody(req);
       const prompt = (body.prompt || '').trim();
       if (!prompt) return send(res, 400, { error: 'Escreva um pedido' });

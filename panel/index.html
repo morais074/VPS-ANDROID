@@ -205,6 +205,10 @@ table.tbl tr:last-child td{border-bottom:0}
 #offlineBar.show{display:block}
 #updateBar{display:none;align-items:center;gap:12px;flex-wrap:wrap}
 #updateBar.show{display:flex}
+#queueBar{display:none;align-items:center;gap:12px;flex-wrap:wrap}
+#queueBar.show{display:flex}
+.sw.pending,select.pending{opacity:.55}
+.stale-note{font-size:12.5px;color:var(--md-text-muted);margin:0 0 12px}
 section{display:none}
 section.on{display:block}/* 7) troca de tela frequente: instantânea, sem animação */
 @keyframes fadeSlide{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
@@ -470,6 +474,10 @@ body{overscroll-behavior-y:auto}
       <button class="btn btn-p btn-sm" id="updateNow">Atualizar</button>
       <button class="btn btn-sm" id="updateLater">Depois</button>
     </div>
+    <div class="notice notice-info" id="queueBar" role="status">
+      <span class="grow" id="queueText"></span>
+      <button class="btn btn-sm" id="queueRetry">Tentar agora</button>
+    </div>
 
     <section id="inicio"></section>
     <section id="projetos"></section>
@@ -522,6 +530,84 @@ function fmtUptime(s){if(s==null||isNaN(s))return '—';s=Math.floor(s);const d=
 function fmtDate(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString('pt-BR')}
 function pct(v){return v==null||isNaN(v)?'—':Math.round(v)+'%'}
 document.addEventListener('click',e=>{const sw=e.target.closest&&e.target.closest('.sw');if(sw){sw.classList.remove('pulse-confirm');void sw.offsetWidth;sw.classList.add('pulse-confirm');sw.addEventListener('animationend',()=>sw.classList.remove('pulse-confirm'),{once:true})}});
+/* ---------- acabamento: último estado em cache + fila offline ----------
+   Cache: por conta (chave inclui o usuário), só campos de exibição em
+   whitelist — nunca token/chave/senha; some no logout. A tela abre com o
+   último estado marcado como tal e revalida; se o servidor falhar, o último
+   estado fica (com aviso), nunca finge ser atual.
+   Fila offline: SÓ ações seguras, reversíveis e idempotentes (estado final
+   completo, replay não duplica efeito): ligar/desligar agendamento, aparelho
+   do projeto e config do backup automático. Pagamento, exclusão, usuário,
+   política, túnel/compartilhamento, backup criar/restaurar e ligar/parar
+   projeto NUNCA entram — a allowlist abaixo rejeita qualquer outro tipo,
+   inclusive item adulterado no localStorage (o pedido é remontado dos
+   campos validados, não do path/método guardados). */
+function acctId(){return (currentUser&&currentUser.username)||(legacyMode?'legado':'anon')}
+function cacheSave(name,data){try{localStorage.setItem('vps_cache_'+acctId()+'_'+name,JSON.stringify({acct:acctId(),at:Date.now(),data:data}))}catch(e){}}
+function cacheLoad(name){
+  try{
+    const raw=localStorage.getItem('vps_cache_'+acctId()+'_'+name);if(!raw)return null;
+    const v=JSON.parse(raw);
+    if(!v||v.acct!==acctId()||!v.at||Date.now()-v.at>24*3600*1000)return null;
+    return v;
+  }catch(e){return null}
+}
+function cacheClearAll(){try{Object.keys(localStorage).filter(k=>k.indexOf('vps_cache_')===0).forEach(k=>localStorage.removeItem(k))}catch(e){}}
+function staleNote(at){
+  const hora=new Date(at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  return el('p','stale-note','Último estado salvo às '+hora+' — atualizando com o servidor…');
+}
+const QUEUE_SAFE={
+  'cron-toggle':it=>/^\/api\/cron\/[^/]+$/.test(it.path)&&it.body&&typeof it.body.name==='string'&&typeof it.body.schedule==='string'&&typeof it.body.command==='string'&&typeof it.body.enabled==='boolean'
+    ?{method:'PUT',path:it.path,body:{name:it.body.name,schedule:it.body.schedule,command:it.body.command,enabled:it.body.enabled}}:null,
+  'project-device':it=>/^\/api\/projects\/[^/]+\/move$/.test(it.path)&&it.body&&typeof it.body.device==='string'&&it.body.device.length<=60
+    ?{method:'POST',path:it.path,body:{device:it.body.device}}:null,
+  'autobackup-config':it=>it.path==='/api/portability/auto-backup/config'&&it.body&&typeof it.body.enabled==='boolean'&&isFinite(it.body.intervalHours)&&isFinite(it.body.keep)&&typeof it.body.dir==='string'
+    ?{method:'POST',path:it.path,body:{enabled:it.body.enabled,intervalHours:Number(it.body.intervalHours),keep:Number(it.body.keep),dir:it.body.dir}}:null
+};
+function queueLoad(){try{const v=JSON.parse(localStorage.getItem('vps_queue_'+acctId()));return Array.isArray(v)?v:[]}catch(e){return[]}}
+function queueSave(q){try{localStorage.setItem('vps_queue_'+acctId(),JSON.stringify(q))}catch(e){}updateQueueBar()}
+function enqueue(type,key,label,path,body){
+  const item={type:type,key:key,label:label,path:path,body:body,at:Date.now()};
+  if(!QUEUE_SAFE[type]||!QUEUE_SAFE[type](item))return false;
+  const q=queueLoad().filter(x=>x.key!==key);q.push(item);queueSave(q);return true;
+}
+function updateQueueBar(){
+  const bar=$('queueBar');if(!bar)return;
+  const q=authed?queueLoad():[];
+  if(!q.length){bar.classList.remove('show');$('queueText').textContent='';return}
+  $('queueText').textContent=q.length+' ação(ões) segura(s) aguardando conexão: '+q.map(x=>x.label).join('; ')+'. Ainda NÃO foi aplicado no servidor.';
+  bar.classList.add('show');
+}
+let queueFlushing=false;
+async function flushQueue(){
+  if(queueFlushing||!authed)return;
+  let q=queueLoad();if(!q.length){updateQueueBar();return}
+  queueFlushing=true;let applied=0;
+  try{
+    while(q.length){
+      const item=q[0],req=QUEUE_SAFE[item.type]&&QUEUE_SAFE[item.type](item);
+      if(!req){q.shift();queueSave(q);continue} /* item fora da allowlist: descarta sem executar */
+      try{
+        await api(req.path,{method:req.method,headers:{'Content-Type':'application/json'},body:JSON.stringify(req.body)});
+        q.shift();applied++;queueSave(q);
+      }catch(e){
+        if(e.code===0||e.code===401)break; /* sem conexão/sessão: fica na fila */
+        q.shift();queueSave(q);
+        aviso('Ação pendente recusada pelo servidor e descartada: '+item.label+' ('+errText(e)+')');
+      }
+    }
+  }finally{queueFlushing=false;updateQueueBar()}
+  if(applied){aviso(applied+' ação(ões) pendente(s) aplicada(s) no servidor.');if(LOADERS[currentScreen])LOADERS[currentScreen]()}
+}
+window.addEventListener('online',()=>flushQueue());
+$('queueRetry').addEventListener('click',()=>flushQueue());
+function setPending(node,on){
+  if(!node)return;
+  node.classList.toggle('pending',!!on);
+  node.setAttribute('aria-busy',String(!!on));
+  if(on)node.dataset.busy='1';else delete node.dataset.busy;
+}
 let toastTm;function aviso(t){const n=$('toast');n.textContent=t;n.classList.add('show');clearTimeout(toastTm);toastTm=setTimeout(()=>{n.classList.remove('show');setTimeout(()=>{if(!n.classList.contains('show'))n.textContent=''},250)},2800)}
 
 /* ---------- 19 princípios: contador, stagger, trabalho ---------- */
@@ -742,7 +828,7 @@ function showApp(){
   $('whoName').textContent=u.username||'—';
   $('whoRole').textContent=u.role||(legacyMode?'modo sem login':'usuário');
   $('whoAvatar').textContent=(u.username||'?').slice(0,1).toUpperCase();
-  buildNav();go();checkUpdateBanner();
+  buildNav();go();checkUpdateBanner();updateQueueBar();flushQueue();
   loadProjectsCache().then(()=>{if(LOADERS[currentScreen])LOADERS[currentScreen]()});
 }
 function showLogin(mode,msg){
@@ -785,6 +871,7 @@ $('loginForm').addEventListener('submit',async e=>{
 });
 async function doLogout(){
   try{await api('/api/auth/logout',{method:'POST'})}catch(e){}
+  cacheClearAll(); /* último estado não atravessa conta; a fila fica chaveada por conta e só drena nela */
   saveToken('');showLogin('login');
 }
 $('logoutBtn').addEventListener('click',doLogout);
@@ -847,12 +934,20 @@ $('updateNow').addEventListener('click',async()=>{
 /* ---------- cache de projetos ---------- */
 async function loadProjectsCache(){
   try{
-    statusCache=await api('/api/status');
-    const d=await api('/api/projects');
+    // status e projects são independentes: em paralelo, não um atrás do outro
+    const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
+    statusCache=st;
     projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,device:p.device||'Este aparelho'}));
     online(statusCache.hostname,statusCache.version);
-  }catch(e){if(e.code!==401)offline()}
-  return projects;
+    cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,freeMB:st.freeMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
+    return true;
+  }catch(e){if(e.code!==401)offline();return false}
+}
+function hydrateProjectsCache(){
+  const c=cacheLoad('inicio');if(!c||!c.data)return null;
+  if(Array.isArray(c.data.projects))projects=c.data.projects;
+  if(c.data.status)statusCache=c.data.status;
+  return c.at;
 }
 function projectSelect(id){
   const sel=document.createElement('select');if(id)sel.id=id;sel.setAttribute('aria-label','Projeto');
@@ -862,11 +957,13 @@ function projectSelect(id){
 }
 const KNOWN_DEVICES=['Este aparelho','Tablet M10','A05'];
 async function toggleProject(p,sw){
-  const target=!p.online;sw.setAttribute('aria-checked',String(target));
+  if(sw.dataset.busy)return;
+  const target=!p.online;sw.setAttribute('aria-checked',String(target));setPending(sw,true);
   try{
     await api('/api/projects/'+encodeURIComponent(p.name)+'/'+(target?'start':'stop'),{method:'POST'});
     p.online=target;aviso(p.name+(target?' ligado':' parado'));
-  }catch(e){sw.setAttribute('aria-checked',String(p.online));if(e.code!==401)aviso(errText(e))}
+  }catch(e){sw.setAttribute('aria-checked',String(p.online));if(e.code!==401)aviso('Não foi possível '+(target?'ligar':'parar')+' '+p.name+' — revertido. '+errText(e))}
+  setPending(sw,false);
   loadProjectsCache().then(()=>{if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()});
 }
 function projectRow(p,full){
@@ -884,8 +981,14 @@ function projectRow(p,full){
     const opts=[...new Set([...KNOWN_DEVICES,p.device])];
     for(const d of opts){const o=el('option',null,d);o.value=d;if(d===p.device)o.selected=true;sel.appendChild(o)}
     sel.addEventListener('change',async()=>{
-      try{await postJson('/api/projects/'+encodeURIComponent(p.name)+'/move',{device:sel.value});aviso(p.name+' movido para '+sel.value);await loadProjectsCache();LOADERS.projetos()}
-      catch(e){if(e.code!==401)aviso(errText(e))}
+      const prev=p.device,next=sel.value;setPending(sel,true);
+      try{await postJson('/api/projects/'+encodeURIComponent(p.name)+'/move',{device:next});p.device=next;aviso(p.name+' movido para '+next);await loadProjectsCache();LOADERS.projetos()}
+      catch(e){
+        if(e.code===0&&enqueue('project-device','project-device:'+p.name,p.name+' → '+next,'/api/projects/'+encodeURIComponent(p.name)+'/move',{device:next})){
+          p.device=next;aviso('Sem conexão: aparelho de '+p.name+' ficou na fila e aplica quando voltar.');
+        }else{sel.value=prev;if(e.code!==401)aviso('Não foi possível mover '+p.name+' — revertido. '+errText(e))}
+      }
+      setPending(sel,false);
     });
     row.appendChild(sel);
     row.appendChild(btn('Editor','btn-sm',()=>{editorProject=p.name;location.hash='editor'}));
@@ -907,14 +1010,9 @@ function projectRow(p,full){
 }
 
 /* ---------- Início ---------- */
-LOADERS.inicio=async()=>{
-  const sec=$('inicio');clear(sec);
-  pageHead(sec,'Painel da VPS','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
-  const box=el('div');sec.appendChild(box);loadingBox(box);
-  await loadProjectsCache();
-  if(currentScreen!=='inicio')return;
+function renderInicio(box,staleAt){
   clear(box);
-  if(!statusCache&&!backendOnline){errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.inicio());return}
+  if(staleAt)box.appendChild(staleNote(staleAt));
   const st=statusCache||{};
   const grid=el('div','grid4');
   grid.appendChild(statCard((st.projectsOnline!=null?st.projectsOnline:projects.filter(p=>p.online).length)+' / '+(st.projectsTotal!=null?st.projectsTotal:projects.length),'Projetos online'));
@@ -938,24 +1036,43 @@ LOADERS.inicio=async()=>{
     t.appendChild(btn(label,'btn-sm',()=>{location.hash=id}));
   });
   quick.appendChild(t);box.appendChild(quick);
+}
+LOADERS.inicio=async()=>{
+  const sec=$('inicio');clear(sec);
+  pageHead(sec,'Painel da VPS','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  const box=el('div');sec.appendChild(box);
+  const staleAt=hydrateProjectsCache();
+  if(staleAt)renderInicio(box,staleAt);else loadingBox(box);
+  const ok=await loadProjectsCache();
+  if(currentScreen!=='inicio')return;
+  if(ok)renderInicio(box,null);
+  else if(!staleAt){clear(box);errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.inicio())}
+  else aviso('Sem conexão com o servidor — mostrando o último estado salvo.');
 };
 
 /* ---------- Projetos ---------- */
+function renderProjetos(box,staleAt){
+  clear(box);
+  if(staleAt)box.appendChild(staleNote(staleAt));
+  const c=card(null,null);
+  if(!projects.length)emptyBox(c,'Nenhum projeto ainda','Toque em Adicionar projeto para criar o primeiro.');
+  else{const rows=projects.map(p=>projectRow(p,true));rows.forEach(r=>c.appendChild(r));stagger(rows)}
+  box.appendChild(c);
+}
 LOADERS.projetos=async()=>{
   const sec=$('projetos');clear(sec);
   pageHead(sec,'Projetos','Projetos','Ligue, pare e mova projetos entre aparelhos.',[
     btn('Atualizar','',()=>LOADERS.projetos()),
     btn('Adicionar projeto','btn-p',()=>{const f=$('folha');if(!f.open)f.showModal()})
   ]);
-  const box=el('div');sec.appendChild(box);loadingBox(box);
-  await loadProjectsCache();
+  const box=el('div');sec.appendChild(box);
+  const staleAt=hydrateProjectsCache();
+  if(staleAt)renderProjetos(box,staleAt);else loadingBox(box);
+  const ok=await loadProjectsCache();
   if(currentScreen!=='projetos')return;
-  clear(box);
-  if(!backendOnline&&!projects.length){errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.projetos());return}
-  const c=card(null,null);
-  if(!projects.length)emptyBox(c,'Nenhum projeto ainda','Toque em Adicionar projeto para criar o primeiro.');
-  else{const rows=projects.map(p=>projectRow(p,true));rows.forEach(r=>c.appendChild(r));stagger(rows)}
-  box.appendChild(c);
+  if(ok)renderProjetos(box,null);
+  else if(!staleAt){clear(box);errorBox(box,new ApiError('Backend offline',0),()=>LOADERS.projetos())}
+  else aviso('Sem conexão com o servidor — mostrando o último estado salvo.');
 };
 $('fechar').addEventListener('click',()=>$('folha').close());
 $('folha').addEventListener('click',e=>{if(e.target===$('folha'))$('folha').close()});
@@ -1471,7 +1588,7 @@ LOADERS.arquivos=async()=>{
     }));
     row.appendChild(btn('Excluir','btn-sm btn-danger',async()=>{
       if(!await confirmDlg('Excluir '+(isDir(en)?'pasta':'arquivo'),'“'+path+'” será excluído'+(isDir(en)?' com todo o conteúdo':'')+'. Não dá para desfazer.','Excluir'))return;
-      try{await api('/api/files?project='+encodeURIComponent(filesProject)+'&path='+encodeURIComponent(path),{method:'DELETE'});aviso('Excluído: '+en.name);LOADERS.arquivos()}
+      try{await api('/api/files?project='+encodeURIComponent(filesProject)+'&path='+encodeURIComponent(path)+'&confirm=true',{method:'DELETE'});aviso('Excluído: '+en.name);LOADERS.arquivos()}
       catch(e){aviso(errText(e))}
     }));
     c.appendChild(row);
@@ -1512,17 +1629,35 @@ LOADERS.monitor=()=>{
   pageHead(sec,'Sistema','Monitor','CPU, memória, disco, rede e processos em tempo real (admin).',[
     autoBtn,btn('Atualizar agora','',()=>pollMonitor(true))
   ]);
-  const box=el('div');box.id='monBox';sec.appendChild(box);loadingBox(box,'Lendo o aparelho…');
+  const box=el('div');box.id='monBox';sec.appendChild(box);
+  const cachedMon=cacheLoad('monitor');
+  if(cachedMon&&cachedMon.data){
+    const d=cachedMon.data,cpu=d.cpu||{},mem=d.memory||{},disk=d.disk||{};
+    box.dataset.stale='1';box.appendChild(staleNote(cachedMon.at));
+    const grid=el('div','grid4');
+    grid.appendChild(statCard(pct(cpu.percent),'CPU'+(cpu.cores?' • '+cpu.cores+' núcleos':'')));
+    grid.appendChild(statCard(pct(mem.percent),'Memória • '+fmtMB(mem.usedMB)+' de '+fmtMB(mem.totalMB)));
+    grid.appendChild(statCard(pct(disk.percent),'Disco'+(disk.totalMB?' • '+fmtMB(disk.usedMB)+' de '+fmtMB(disk.totalMB):'')));
+    grid.appendChild(statCard(fmtUptime(d.uptimeSec),'Tempo ligado'+(d.hostname?' • '+d.hostname:'')));
+    box.appendChild(grid);
+  }else loadingBox(box,'Lendo o aparelho…');
   pollMonitor(true);
   stopMonitorPoll();
-  if(monitorAuto)monitorTimer=setInterval(()=>{if(currentScreen==='monitor')pollMonitor(false)},2000);
+  if(monitorAuto)monitorTimer=setInterval(()=>{if(currentScreen==='monitor'&&!document.hidden)pollMonitor(false)},2000);
 };
 let monTick=0;
 async function pollMonitor(force){
   const box=$('monBox');if(!box||currentScreen!=='monitor')return;
   let d;
   try{d=await api('/api/monitor')}
-  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.monitor());stopMonitorPoll();return}
+  catch(e){
+    stopMonitorPoll();
+    if(e.code===401)return;
+    if(box.dataset.stale){aviso('Sem conexão com o servidor — métricas do último estado salvo.');return}
+    errorBox(box,e,()=>LOADERS.monitor());return;
+  }
+  delete box.dataset.stale;
+  cacheSave('monitor',{cpu:{percent:(d.cpu||{}).percent,cores:(d.cpu||{}).cores},memory:{percent:(d.memory||{}).percent,usedMB:(d.memory||{}).usedMB,totalMB:(d.memory||{}).totalMB},disk:{percent:(d.disk||{}).percent,usedMB:(d.disk||{}).usedMB,totalMB:(d.disk||{}).totalMB},uptimeSec:d.uptimeSec,hostname:d.hostname});
   if(currentScreen!=='monitor')return;
   const cpu=d.cpu||{},mem=d.memory||{},disk=d.disk||{},net=d.network||{};
   monHist.cpu.push(cpu.percent||0);monHist.ram.push(mem.percent||0);
@@ -1700,9 +1835,16 @@ LOADERS.agendamentos=async()=>{
     const tdSw=document.createElement('td');
     const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!s.enabled));sw.setAttribute('aria-label','Ativar '+s.name);
     sw.addEventListener('click',async()=>{
-      const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));
-      try{await api('/api/cron/'+encodeURIComponent(s.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:s.name,schedule:s.schedule,command:s.command,enabled:next})});aviso(next?'Ativado.':'Desativado.')}
-      catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
+      if(sw.dataset.busy)return;
+      const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));setPending(sw,true);
+      const body={name:s.name,schedule:s.schedule,command:s.command,enabled:next};
+      try{await api('/api/cron/'+encodeURIComponent(s.id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});s.enabled=next;aviso(next?'Ativado.':'Desativado.')}
+      catch(e){
+        if(e.code===0&&enqueue('cron-toggle','cron-toggle:'+s.id,(next?'Ativar':'Desativar')+' agendamento '+s.name,'/api/cron/'+encodeURIComponent(s.id),body)){
+          s.enabled=next;aviso('Sem conexão: '+(next?'ativar':'desativar')+' “'+s.name+'” ficou na fila e aplica quando voltar.');
+        }else{sw.setAttribute('aria-checked',String(!next));aviso('Não foi possível alterar “'+s.name+'” — revertido. '+errText(e))}
+      }
+      setPending(sw,false);
     });
     tdSw.appendChild(sw);tr.appendChild(tdSw);
     tr.appendChild(td(s.lastRunAt?fmtDate(s.lastRunAt)+(s.lastExitCode!=null?' (código '+s.lastExitCode+')':''):'nunca'));
@@ -1854,10 +1996,15 @@ LOADERS.backups=async()=>{
     row3.appendChild(el('span','mu','a cada'));row3.appendChild(hoursI);row3.appendChild(el('span','mu','horas, manter'));
     row3.appendChild(keepI);row3.appendChild(dirI);
     row3.appendChild(btn('Salvar','',async()=>{
+      const cfg={enabled:enChk.checked,intervalHours:Number(hoursI.value),keep:Number(keepI.value),dir:dirI.value};
       try{
-        await postJson('/api/portability/auto-backup/config',{enabled:enChk.checked,intervalHours:Number(hoursI.value),keep:Number(keepI.value),dir:dirI.value});
+        await postJson('/api/portability/auto-backup/config',cfg);
         aviso('Backup automático salvo.');LOADERS.backups();
-      }catch(e){aviso(errText(e))}
+      }catch(e){
+        if(e.code===0&&enqueue('autobackup-config','autobackup-config','config do backup automático','/api/portability/auto-backup/config',cfg))
+          aviso('Sem conexão: a config do backup automático ficou na fila — ainda NÃO foi salva no servidor.');
+        else aviso('Não foi salvo. '+errText(e));
+      }
     }));
     row3.appendChild(btn('Rodar agora','',async()=>{
       workStart('Criando backup automático…');
@@ -2143,11 +2290,23 @@ LOADERS.usuarios=async()=>{
     btn('Atualizar','',()=>LOADERS.usuarios())
   ]);
   sec.appendChild(el('div','notice notice-info','Senha nunca aparece aqui — nem para você. Cada app guarda só o hash scrypt da senha; se vazar, ninguém descobre a senha da pessoa. Para ajudar alguém, use Redefinir senha: o sistema gera uma temporária para você passar uma vez.'));
-  const box=el('div');sec.appendChild(box);loadingBox(box,'Carregando usuários…');
+  const box=el('div');sec.appendChild(box);
+  const fullList=puProduct==='todos'&&!puQuery;
+  const cachedUsers=fullList?cacheLoad('usuarios'):null;
+  if(cachedUsers&&cachedUsers.data)renderUsuarios(box,cachedUsers.data,cachedUsers.at);
+  else loadingBox(box,'Carregando usuários…');
   let data;
   try{data=await api('/api/product-users?product='+encodeURIComponent(puProduct)+'&q='+encodeURIComponent(puQuery))}
-  catch(e){errorBox(box,e,()=>LOADERS.usuarios());return}
+  catch(e){
+    if(cachedUsers&&cachedUsers.data){aviso('Sem conexão com o servidor — mostrando o último estado salvo.');return}
+    errorBox(box,e,()=>LOADERS.usuarios());return;
+  }
+  if(fullList)cacheSave('usuarios',{products:data.products||[],counts:data.counts||{},accounts:(data.accounts||[]).map(a=>({login:a.login,productLabel:a.productLabel,plan:a.plan,createdAt:a.createdAt,lastLoginAt:a.lastLoginAt,status:a.status}))});
+  renderUsuarios(box,data,null);
+};
+async function renderUsuarios(box,data,staleAt){
   clear(box);
+  if(staleAt)box.appendChild(staleNote(staleAt));
   const chips=el('div','toolbar');chips.style.flexWrap='wrap';chips.style.gap='8px';
   const all=[['todos','Todos']].concat((data.products||[]).map(p=>[p.id,p.label+' ('+((data.counts||{})[p.id]||0)+')']));
   for(const [id,label] of all){
@@ -2170,19 +2329,22 @@ LOADERS.usuarios=async()=>{
       const act=async(action,label,confirmText)=>{
         if(confirmText&&!(await confirmDlg(label,confirmText,label)))return;
         try{
-          const r=await postJson('/api/product-users/'+encodeURIComponent(a.id)+'/action',{action});
+          const r=await postJson('/api/product-users/'+encodeURIComponent(a.id)+'/action',{action,confirm:true});
           if(r.tempPassword)await promptDlg('Senha temporária','Passe esta senha uma vez para '+a.login+' e peça para trocar no app. Ela não fica guardada.',r.tempPassword);
           else aviso('Feito: '+label.toLowerCase()+' em '+a.login+'.');
           LOADERS.usuarios();
         }catch(e){aviso(errText(e))}
       };
-      acts.appendChild(btn(a.status==='bloqueado'?'Desbloquear':'Bloquear','btn-sm',()=>act(a.status==='bloqueado'?'unblock':'block',a.status==='bloqueado'?'Desbloquear':'Bloquear')));
-      acts.appendChild(btn('Redefinir senha','btn-sm',()=>act('reset','Redefinir senha','Gerar senha temporária para '+a.login+'? A senha atual para de funcionar.')));
-      acts.appendChild(btn('Excluir','btn-sm',()=>act('delete','Excluir','Excluir a conta '+a.login+' de '+a.productLabel+'?')));
+      const bBlock=btn(a.status==='bloqueado'?'Desbloquear':'Bloquear','btn-sm',()=>act(a.status==='bloqueado'?'unblock':'block',a.status==='bloqueado'?'Desbloquear':'Bloquear'));
+      const bReset=btn('Redefinir senha','btn-sm',()=>act('reset','Redefinir senha','Gerar senha temporária para '+a.login+'? A senha atual para de funcionar.'));
+      const bDel=btn('Excluir','btn-sm',()=>act('delete','Excluir','Excluir a conta '+a.login+' de '+a.productLabel+'?'));
+      if(staleAt){[bBlock,bReset,bDel].forEach(b=>{b.disabled=true;b.title='Aguardando o servidor confirmar o estado atual'})}
+      acts.appendChild(bBlock);acts.appendChild(bReset);acts.appendChild(bDel);
       tr.appendChild(acts);return tr;
     });
     box.appendChild(tableWrap(['Login','Produto','Plano','Criada em','Último login','Status','Ações'],rows));
   }
+  if(staleAt)return;
   const cfg=card('Conectar um app','Cole no app o endereço desta VPS e o token. A conta da pessoa passa a aparecer aqui sozinha.');
   const cfgBox=el('div');cfg.appendChild(cfgBox);box.appendChild(cfg);
   try{
@@ -2276,9 +2438,11 @@ async function loadPolicies(box){
       sw.setAttribute('aria-checked',String(!!(p.enabled!=null?p.enabled:p.active)));
       sw.setAttribute('aria-label','Ativar política '+((p.table_name||p.table)||''));
       sw.addEventListener('click',async()=>{
-        const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));
+        if(sw.dataset.busy)return;
+        const next=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',String(next));setPending(sw,true);
         try{await postJson('/api/security/policies',{id:p.id,table_name:(p.table_name||p.table),action:p.action,role:p.role,rule:p.rule,enabled:next});aviso('Política atualizada.')}
-        catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
+        catch(e){sw.setAttribute('aria-checked',String(!next));aviso('Política NÃO alterada — revertido. '+errText(e))}
+        setPending(sw,false);
       });
       tdSw.appendChild(sw);tr.appendChild(tdSw);
       const act=document.createElement('td');
@@ -2320,7 +2484,7 @@ async function loadUsers(box){
       const act=document.createElement('td');
       const del=btn('Remover','btn-sm btn-danger',async()=>{
         if(!await confirmDlg('Remover usuário','Remover o usuário '+u.username+'?','Remover'))return;
-        try{await api('/api/users/'+encodeURIComponent(u.id),{method:'DELETE'});aviso('Usuário removido.');loadUsers(box)}
+        try{await api('/api/users/'+encodeURIComponent(u.id)+'?confirm=true',{method:'DELETE'});aviso('Usuário removido.');loadUsers(box)}
         catch(e){aviso(errText(e))}
       });
       if(currentUser&&u.username===currentUser.username){del.disabled=true;del.title='Você não pode remover a si mesmo'}
@@ -2341,6 +2505,21 @@ async function loadUsers(box){
     catch(e){aviso(errText(e))}
   }));
   c.appendChild(form);
+  const pwForm=el('div','toolbar');pwForm.style.marginTop='14px';
+  const curI=document.createElement('input');curI.type='password';curI.className='grow';
+  curI.placeholder='Sua senha atual';curI.setAttribute('aria-label','Sua senha atual');curI.autocomplete='current-password';
+  const newI=document.createElement('input');newI.type='password';newI.className='grow';
+  newI.placeholder='Nova senha (mín. 8, letra e número)';newI.setAttribute('aria-label','Nova senha');newI.autocomplete='new-password';
+  pwForm.appendChild(curI);pwForm.appendChild(newI);
+  pwForm.appendChild(btn('Trocar minha senha','',async()=>{
+    if(!curI.value||!newI.value){aviso('Preencha a senha atual e a nova.');return}
+    if(!await confirmDlg('Trocar senha','Trocar a senha encerra todas as outras sessões. Continuar?','Trocar'))return;
+    try{const r=await postJson('/api/auth/change-password',{current_password:curI.value,new_password:newI.value});
+      if(r.token)saveToken(r.token);curI.value='';newI.value='';aviso('Senha trocada. Outras sessões encerradas.')}
+    catch(e){aviso(errText(e))}
+  }));
+  c.appendChild(pwForm);
+  c.appendChild(el('p','mu small','Trocar a senha derruba todas as outras sessões na hora.'));
 }
 
 /* ---------- Ajustes ---------- */
@@ -2554,9 +2733,11 @@ function remoteSwitch(label,checked,onChange){
   sw.setAttribute('aria-checked',String(Boolean(checked)));
   sw.setAttribute('aria-label',label);
   sw.addEventListener('click',async()=>{
+    if(sw.dataset.busy)return;
     const next=sw.getAttribute('aria-checked')!=='true';
-    sw.setAttribute('aria-checked',String(next));
-    try{await onChange(next)}catch(e){sw.setAttribute('aria-checked',String(!next));aviso(errText(e))}
+    sw.setAttribute('aria-checked',String(next));setPending(sw,true);
+    try{await onChange(next)}catch(e){sw.setAttribute('aria-checked',String(!next));aviso('Não foi aplicado — revertido. '+errText(e))}
+    setPending(sw,false);
   });
   row.appendChild(sw);
   return row;
@@ -2742,9 +2923,11 @@ async function loadRemote(box){
     sw.setAttribute('aria-checked',String(Boolean(s.enabled)));
     sw.setAttribute('aria-label','Compartilhar '+s.project);
     sw.addEventListener('click',async()=>{
-      const next=sw.getAttribute('aria-checked')!=='true';
-      try{await postJson('/api/remote/shares',{project:s.project,port:s.port,enabled:next});aviso(next?'Projeto compartilhado.':'Compartilhamento desligado.')}
-      catch(e){aviso(errText(e))}
+      if(sw.dataset.busy)return;
+      const next=sw.getAttribute('aria-checked')!=='true';setPending(sw,true);
+      try{await postJson('/api/remote/shares',{project:s.project,port:s.port,enabled:next});sw.setAttribute('aria-checked',String(next));aviso(next?'Projeto compartilhado.':'Compartilhamento desligado.')}
+      catch(e){aviso('Compartilhamento NÃO alterado. '+errText(e))}
+      setPending(sw,false);
       loadRemote(box);
     });
     row.appendChild(sw);
@@ -3294,5 +3477,7 @@ LOADERS.atualizacoes=async()=>{
 /* ---------- init ---------- */
 aplicaPref();buildNav();
 checkAuth();
-setInterval(()=>{if(authed&&(currentScreen==='inicio'||currentScreen==='projetos'))loadProjectsCache()},30000);
+setInterval(()=>{if(authed&&!document.hidden&&(currentScreen==='inicio'||currentScreen==='projetos'))loadProjectsCache()},30000);
+/* polling pausa com a aba oculta (acima); ao voltar, atualiza na hora */
+document.addEventListener('visibilitychange',()=>{if(document.hidden||!authed)return;if(currentScreen==='monitor')pollMonitor(false);else if(currentScreen==='inicio'||currentScreen==='projetos')loadProjectsCache().then(()=>LOADERS[currentScreen]&&LOADERS[currentScreen]())});
 </script></body></html>

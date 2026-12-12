@@ -476,6 +476,38 @@ async function verifyPackage(file, opts = {}) {
       throw err;
     }
 
+    // Banco dentro do pacote precisa estar íntegro de verdade (não só o
+    // checksum): integrity_check em todo .db + contagens do vps.db conferindo
+    // com o manifesto. Pacote com banco torto é recusado antes de importar.
+    for (const f of manifest.files) {
+      if (f.type !== 'file' || !isDbPath(f.path)) continue;
+      const { DatabaseSync } = require('node:sqlite');
+      let db;
+      try {
+        db = new DatabaseSync(path.join(payloadDir, f.path), { readOnly: true });
+        const rows = db.prepare('PRAGMA integrity_check').all();
+        const msgs = rows.map((r) => Object.values(r)[0]);
+        if (!(msgs.length === 1 && msgs[0] === 'ok')) {
+          const err = new Error('Banco ' + f.path + ' falhou no integrity_check: ' + msgs.slice(0, 3).join('; ') + '. Pacote recusado — nada foi alterado.');
+          err.code = 'PACKAGE_CORRUPT'; throw err;
+        }
+        if (f.path === 'data/vps.db' && manifest.counts && manifest.counts.dbTables) {
+          for (const [table, expected] of Object.entries(manifest.counts.dbTables)) {
+            let got = null;
+            try { got = db.prepare('SELECT COUNT(*) c FROM "' + table.replace(/"/g, '""') + '"').get().c; } catch (e) {}
+            if (got !== expected) {
+              const err = new Error('Contagem da tabela ' + table + ' não confere (manifesto ' + expected + ', banco ' + got + '). Pacote recusado — nada foi alterado.');
+              err.code = 'PACKAGE_CORRUPT'; throw err;
+            }
+          }
+        }
+      } catch (e) {
+        if (e.code === 'PACKAGE_CORRUPT') throw e;
+        const err = new Error('Banco ' + f.path + ' ilegível no pacote: ' + e.message + '. Pacote recusado — nada foi alterado.');
+        err.code = 'PACKAGE_CORRUPT'; throw err;
+      } finally { try { if (db) db.close(); } catch (e) {} }
+    }
+
     let secretFiles = null;
     const secretsFile = path.join(staging, 'secrets.enc.json');
     const hasSecretsBlob = fs.existsSync(secretsFile);
@@ -607,7 +639,7 @@ async function importPackage(root, file, opts = {}) {
 }
 
 // ---------- backup automático agendado ----------
-const AUTO_DEFAULTS = { enabled: true, intervalHours: 24, keep: 7, dir: 'data/backups/auto', lastRunAt: null, lastFile: null, lastError: null };
+const AUTO_DEFAULTS = { enabled: true, intervalHours: 24, keep: 7, dir: 'data/backups/auto', copyDir: null, lastRunAt: null, lastFile: null, lastError: null, lastVerifiedAt: null, lastCopyAt: null, lastCopyError: null, lastRestoreTestAt: null, lastRestoreTestOk: null };
 
 function autoConfigFile(root) { return path.join(root, 'data', 'portability.json'); }
 function readAutoConfig(root) {
@@ -618,6 +650,7 @@ function readAutoConfig(root) {
   auto.keep = Math.min(365, Math.max(1, Math.floor(Number(auto.keep) || 7)));
   auto.enabled = auto.enabled !== false;
   if (typeof auto.dir !== 'string' || !auto.dir.trim()) auto.dir = AUTO_DEFAULTS.dir;
+  if (typeof auto.copyDir !== 'string' || !auto.copyDir.trim() || auto.copyDir.includes('\0')) auto.copyDir = null;
   return auto;
 }
 function writeAutoConfig(root, patch) {
@@ -626,6 +659,7 @@ function writeAutoConfig(root, patch) {
   auto.keep = Math.min(365, Math.max(1, Math.floor(Number(auto.keep) || 7)));
   auto.enabled = auto.enabled !== false;
   if (typeof auto.dir !== 'string' || !auto.dir.trim() || auto.dir.includes('\0')) auto.dir = AUTO_DEFAULTS.dir;
+  if (typeof auto.copyDir !== 'string' || !auto.copyDir.trim() || auto.copyDir.includes('\0')) auto.copyDir = null;
   const file = autoConfigFile(root);
   ensureDir(path.dirname(file));
   const tmp = file + '.tmp-' + crypto.randomBytes(4).toString('hex');
@@ -638,30 +672,118 @@ function resolveAutoDir(root, auto) {
   return path.isAbsolute(auto.dir) ? auto.dir : path.join(root, auto.dir);
 }
 
+// Retenção point-in-time: mantém os `keep` mais recentes (diários), mais o
+// mais recente de cada uma das últimas 4 semanas e de cada um dos últimos
+// 3 meses. Devolve os nomes a APAGAR. files: [{n, mtime}] (ms).
+function selectRetention(files, keep, nowMs) {
+  const sorted = [...files].sort((a, b) => b.mtime - a.mtime);
+  const keepSet = new Set(sorted.slice(0, keep).map((f) => f.n));
+  const DAY = 86400000;
+  const seenWeek = new Set(); const seenMonth = new Set();
+  for (const f of sorted) {
+    const age = nowMs - f.mtime;
+    const d = new Date(f.mtime);
+    const weekKey = d.getFullYear() + '-w' + Math.floor(age / (7 * DAY));
+    const monthKey = d.getFullYear() + '-' + d.getMonth();
+    if (age <= 28 * DAY && !seenWeek.has(weekKey)) { seenWeek.add(weekKey); keepSet.add(f.n); }
+    if (age <= 92 * DAY && !seenMonth.has(monthKey)) { seenMonth.add(monthKey); keepSet.add(f.n); }
+  }
+  return sorted.filter((f) => !keepSet.has(f.n)).map((f) => f.n);
+}
+
 async function runAutoBackup(root, opts = {}) {
   const auto = readAutoConfig(root);
   const dir = resolveAutoDir(root, auto);
   ensureDir(dir);
   try {
+    // Segredos só entram se o dono definiu VPS_BACKUP_PASSPHRASE no aparelho
+    // (senha dele, nunca guardada em arquivo pela VPS): aí vão criptografados.
+    const passphrase = String(process.env.VPS_BACKUP_PASSPHRASE || '');
     const result = await exportPackage(root, {
       destDir: dir,
       name: timestampName('auto-'),
-      includeSecrets: false, // backup automático nunca leva segredo
+      includeSecrets: passphrase.length >= 8,
+      passphrase,
     });
-    // Rotação: mantém só os N mais recentes desta pasta (só auto-*.tar.gz).
+    // Verifica o pacote recém-criado (checksum + integrity_check + contagens)
+    // ANTES de apagar qualquer backup antigo. Se não verificar, nada rotaciona.
+    const verified = await verifyPackage(path.join(dir, result.name), { passphrase });
+    try { fs.rmSync(verified.staging, { recursive: true, force: true }); } catch (e) {}
+    // Rotação em camadas (diários + semanal + mensal), só auto-*.tar.gz.
     const autos = fs.readdirSync(dir)
       .filter((n) => /^auto-\d{8}-\d{6}(-[0-9a-f]{4})?\.tar\.gz$/.test(n))
-      .map((n) => ({ n, mtime: fs.statSync(path.join(dir, n)).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime);
+      .map((n) => ({ n, mtime: fs.statSync(path.join(dir, n)).mtimeMs }));
     const removed = [];
-    for (const old of autos.slice(auto.keep)) {
-      try { fs.unlinkSync(path.join(dir, old.n)); removed.push(old.n); } catch (e) {}
+    for (const name of selectRetention(autos, auto.keep, Date.now())) {
+      try { fs.unlinkSync(path.join(dir, name)); removed.push(name); } catch (e) {}
     }
-    writeAutoConfig(root, { lastRunAt: new Date().toISOString(), lastFile: result.name, lastError: null });
-    return { ok: true, file: result.name, dir, sizeMB: result.sizeMB, counts: result.counts, rotatedOut: removed, keep: auto.keep };
+    // Cópia fora do aparelho (pasta que o dono sincroniza: Drive/SD/outro
+    // disco). Pronto no código; depende dele apontar copyDir na config.
+    let copyError = null; let copiedTo = null;
+    if (auto.copyDir) {
+      try {
+        const copyAbs = path.isAbsolute(auto.copyDir) ? auto.copyDir : path.join(root, auto.copyDir);
+        ensureDir(copyAbs);
+        const tmpCopy = path.join(copyAbs, result.name + '.tmp-' + crypto.randomBytes(3).toString('hex'));
+        fs.copyFileSync(path.join(dir, result.name), tmpCopy);
+        fs.renameSync(tmpCopy, path.join(copyAbs, result.name));
+        copiedTo = copyAbs;
+      } catch (e) { copyError = e.message; }
+    }
+    writeAutoConfig(root, {
+      lastRunAt: new Date().toISOString(), lastFile: result.name, lastError: null,
+      lastVerifiedAt: new Date().toISOString(),
+      ...(copiedTo ? { lastCopyAt: new Date().toISOString(), lastCopyError: null } : {}),
+      ...(copyError ? { lastCopyError: copyError } : {}),
+    });
+    return { ok: true, file: result.name, dir, sizeMB: result.sizeMB, counts: result.counts, rotatedOut: removed, keep: auto.keep, verified: true, copiedTo, copyError };
   } catch (e) {
     try { writeAutoConfig(root, { lastError: e.message }); } catch (err) {}
     throw e;
+  }
+}
+
+// Teste de restauração SEPARADO da produção: importa o pacote numa pasta
+// temporária, confere integrity_check e contagens contra o manifesto e
+// apaga a cópia. Nunca toca no dado real.
+async function restoreDrill(root, opts = {}) {
+  const auto = readAutoConfig(root);
+  let file = opts.file || null;
+  if (!file) {
+    const dir = resolveAutoDir(root, auto);
+    const autos = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter((n) => /^auto-.*\.tar\.gz$/.test(n))
+          .map((n) => ({ n, mtime: fs.statSync(path.join(dir, n)).mtimeMs }))
+          .sort((a, b) => b.mtime - a.mtime)
+      : [];
+    if (!autos.length) throw new Error('Nenhum backup automático encontrado para testar. Rode um backup antes.');
+    file = path.join(dir, autos[0].n);
+  }
+  const passphrase = opts.passphrase || String(process.env.VPS_BACKUP_PASSPHRASE || '');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'morais-vps-restore-test-'));
+  try {
+    const result = await importPackage(tmpRoot, file, { passphrase, skipPreImportBackup: true });
+    const dbFile = path.join(tmpRoot, 'data', 'vps.db');
+    let integrity = 'sem banco no pacote'; const counts = {};
+    if (fs.existsSync(dbFile)) {
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(dbFile, { readOnly: true });
+      try {
+        const rows = db.prepare('PRAGMA integrity_check').all();
+        integrity = rows.map((r) => Object.values(r)[0]).join('; ');
+        for (const t of db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all()) {
+          try { counts[t.name] = db.prepare('SELECT COUNT(*) c FROM "' + t.name.replace(/"/g, '""') + '"').get().c; } catch (e) {}
+        }
+      } finally { try { db.close(); } catch (e) {} }
+    }
+    const expected = (result.counts && result.counts.dbTables) || {};
+    const mismatches = Object.entries(expected).filter(([t, n]) => counts[t] !== n)
+      .map(([t, n]) => t + ': manifesto ' + n + ' x restaurado ' + counts[t]);
+    const ok = integrity === 'ok' && mismatches.length === 0;
+    try { writeAutoConfig(root, { lastRestoreTestAt: new Date().toISOString(), lastRestoreTestOk: ok }); } catch (e) {}
+    return { ok, file: path.basename(file), integrity, counts, mismatches, files: result.counts.files, projects: result.projects };
+  } finally {
+    try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) {}
   }
 }
 
@@ -835,6 +957,12 @@ function createRoutes(ctx) {
     if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
     if (body.intervalHours !== undefined) patch.intervalHours = Number(body.intervalHours);
     if (body.keep !== undefined) patch.keep = Number(body.keep);
+    if (body.copyDir !== undefined) {
+      if (body.copyDir !== null && (typeof body.copyDir !== 'string' || body.copyDir.includes('\0') || body.copyDir.length > 300)) {
+        return send(res, 400, { error: 'Pasta de cópia externa inválida.' });
+      }
+      patch.copyDir = body.copyDir ? body.copyDir.trim() : null;
+    }
     if (body.dir !== undefined) {
       if (typeof body.dir !== 'string' || !body.dir.trim() || body.dir.includes('\0') || body.dir.length > 300) {
         return send(res, 400, { error: 'Pasta de backup automático inválida.' });
@@ -861,6 +989,18 @@ function createRoutes(ctx) {
     }
   }
 
+  async function handleRestoreTest(req, res, user) {
+    try {
+      const r = await restoreDrill(ROOT);
+      audit(user, 'restore_test', r.file, r.ok ? 'ok' : 'fail',
+        'integrity=' + r.integrity + (r.mismatches.length ? '; divergências: ' + r.mismatches.join(', ') : ''));
+      send(res, r.ok ? 200 : 500, Object.assign({ ok: r.ok }, r));
+    } catch (e) {
+      audit(user, 'restore_test', null, 'fail', e.message);
+      send(res, 500, { error: e.message });
+    }
+  }
+
   return async function portabilityRoutes(req, res, url, authUser) {
     const method = req.method;
     const pathname = url.pathname;
@@ -872,6 +1012,7 @@ function createRoutes(ctx) {
       ['POST', /^\/api\/portability\/import$/, () => handleImport(req, res, authUser, url)],
       ['POST', /^\/api\/portability\/auto-backup\/config$/, () => handleAutoConfig(req, res, authUser)],
       ['POST', /^\/api\/portability\/auto-backup\/run$/, () => handleAutoRun(req, res, authUser)],
+      ['POST', /^\/api\/portability\/restore-test$/, () => handleRestoreTest(req, res, authUser)],
     ];
     function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
     for (const [routeMethod, regex, handler] of routes) {
@@ -890,5 +1031,6 @@ module.exports = {
   FORMAT, FORMAT_VERSION,
   exportPackage, verifyPackage, importPackage,
   readAutoConfig, writeAutoConfig, runAutoBackup, autoBackupDue, resolveAutoDir,
+  selectRetention, restoreDrill,
   isSecretPath, createRoutes,
 };

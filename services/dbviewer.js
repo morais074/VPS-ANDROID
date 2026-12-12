@@ -42,7 +42,7 @@ function createRoutes(ctx) {
   function withDb(fn) {
     const file = dbPath();
     if (!fs.existsSync(file)) {
-      const e = new Error('banco de dados não encontrado em data/vps.db');
+      const e = new Error('banco de dados não encontrado');
       e.status = 500;
       throw e;
     }
@@ -50,7 +50,7 @@ function createRoutes(ctx) {
     try {
       db = new DatabaseSync(file, { readOnly: true });
     } catch (err) {
-      const e = new Error('falha ao abrir o banco em modo somente leitura: ' + err.message);
+      const e = new Error('falha ao abrir o banco em modo somente leitura');
       e.status = 500;
       throw e;
     }
@@ -103,7 +103,7 @@ function createRoutes(ctx) {
             ).get(authUser.id).c);
           }
           return { name, rows, columns, accessible: isAdmin || !!ownerCol };
-        }));
+        }).filter((t) => isAdmin || t.accessible)); // comum nem vê o schema do que não é dele
         ctx.send(res, 200, { tables });
         return true;
       }
@@ -174,7 +174,7 @@ function createRoutes(ctx) {
       return true;
     } catch (e) {
       if (!res.headersSent) {
-        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno: ' + e.message });
+        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno' });
       }
       return true;
     }

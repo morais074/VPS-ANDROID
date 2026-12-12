@@ -46,6 +46,12 @@ const req = (method, url, body, headers) => ({ method, headers: headers || {}, _
   await svc.handler(req('POST', '/x', { ids }, { 'x-vps-users-token': tok }), {}, new URL('http://x/api/product-users/commands/ack'), null);
   ok(last.obj.acked === 2, 'ack dos comandos');
   await svc.handler(req('POST', '/x', { action: 'delete' }), {}, new URL('http://x/api/product-users/' + id + '/action'), admin);
-  ok(last.obj.account === null, 'excluir');
+  ok(/confirma/.test(last.obj.error || ''), 'excluir sem confirmação é recusado');
+  await svc.handler(req('POST', '/x', { action: 'delete', confirm: true }), {}, new URL('http://x/api/product-users/' + id + '/action'), admin);
+  ok(last.obj.account && last.obj.account.status === 'excluido' && last.obj.account.deletedAt, 'excluir vai para a lixeira (soft delete)');
+  await svc.handler(req('GET', '/x', null), {}, new URL('http://x/api/product-users'), admin);
+  ok(!last.obj.accounts.some((a) => a.id === id), 'excluída some da lista');
+  await svc.handler(req('POST', '/x', { action: 'restore' }), {}, new URL('http://x/api/product-users/' + id + '/action'), admin);
+  ok(last.obj.account && last.obj.account.status === 'ativo' && !last.obj.account.deletedAt, 'restaurar da lixeira');
   console.log('\n' + n + ' PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -29,6 +29,7 @@ function timingSafeEqualStr(a, b) {
   return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
 }
 
+const joinAttempts = new Map(); // ip -> [timestamps de falha]
 function createCluster(ctx) {
   const file = path.join(ctx.DATA_DIR, 'cluster.json');
   function load() {
@@ -39,8 +40,20 @@ function createCluster(ctx) {
   }
   function save(state) {
     fs.mkdirSync(ctx.DATA_DIR, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(state, null, 2), 'utf8');
-    try { fs.chmodSync(file, 0o600); } catch (e) {}
+    require('./atomicjson').writeJsonAtomic(file, state, 0o600);
+  }
+
+  // Métricas do nó: só campos conhecidos e numéricos (nada de objeto gigante
+  // gravado no cluster.json a cada heartbeat).
+  function cleanMetrics(m) {
+    if (!m || typeof m !== 'object') return {};
+    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
+    return {
+      cpuCores: num(m.cpuCores), load1: num(m.load1),
+      ramTotalMB: num(m.ramTotalMB), ramFreeMB: num(m.ramFreeMB),
+      storageFreeMB: num(m.storageFreeMB),
+      platform: typeof m.platform === 'string' ? m.platform.slice(0, 40) : null,
+    };
   }
   function publicNode(n) {
     const online = Date.now() - (n.lastSeen || 0) < NODE_ONLINE_MS;
@@ -92,10 +105,18 @@ function createCluster(ctx) {
 
     // ---- rotas do nó (token próprio, sem sessão do painel) ----
     if (p === '/api/cluster/node/join' && req.method === 'POST') {
+      const joinIp = String((req.socket && req.socket.remoteAddress) || 'unknown');
+      const recentJoins = (joinAttempts.get(joinIp) || []).filter((t) => Date.now() - t < 15 * 60 * 1000);
+      if (recentJoins.length >= 5) {
+        ctx.audit(null, 'cluster_join', null, 'denied', 'muitas tentativas de pareamento');
+        ctx.send(res, 429, { error: 'Muitas tentativas. Tente novamente em 15 minutos.' });
+        return true;
+      }
       const body = await ctx.readBody(req);
       const state = load();
       const code = String(body.code || '').trim().toUpperCase();
       if (!state.pair || state.pair.expiresAt < Date.now() || !timingSafeEqualStr(state.pair.codeHash, sha256(code))) {
+        recentJoins.push(Date.now()); joinAttempts.set(joinIp, recentJoins);
         ctx.audit(null, 'cluster_join', null, 'denied', 'código inválido/expirado');
         ctx.send(res, 403, { error: 'Código de pareamento inválido ou expirado. Gere outro no painel.' });
         return true;
@@ -103,8 +124,9 @@ function createCluster(ctx) {
       const name = String(body.name || 'Aparelho').trim().slice(0, 60) || 'Aparelho';
       const id = 'node_' + crypto.randomBytes(6).toString('hex');
       const token = crypto.randomBytes(32).toString('hex');
-      state.nodes[id] = { id, name, tokenHash: sha256(token), createdAt: Date.now(), lastSeen: Date.now(), metrics: body.metrics || {}, jobsDone: 0, currentJob: null };
+      state.nodes[id] = { id, name, tokenHash: sha256(token), createdAt: Date.now(), lastSeen: Date.now(), metrics: cleanMetrics(body.metrics), jobsDone: 0, currentJob: null };
       state.pair = null; // código de uso único
+      joinAttempts.delete(joinIp);
       save(state);
       ctx.audit(null, 'cluster_join', name, 'ok', 'nó ' + id);
       ctx.send(res, 201, { ok: true, nodeId: id, nodeToken: token });
@@ -117,7 +139,7 @@ function createCluster(ctx) {
       if (p === '/api/cluster/node/heartbeat' && req.method === 'POST') {
         const body = await ctx.readBody(req);
         node.lastSeen = Date.now();
-        if (body.metrics && typeof body.metrics === 'object') node.metrics = body.metrics;
+        if (body.metrics && typeof body.metrics === 'object') node.metrics = cleanMetrics(body.metrics);
         save(state);
         ctx.send(res, 200, { ok: true });
         return true;
@@ -125,7 +147,7 @@ function createCluster(ctx) {
       if (p === '/api/cluster/node/claim' && req.method === 'POST') {
         const body = await ctx.readBody(req);
         node.lastSeen = Date.now();
-        if (body.metrics) node.metrics = body.metrics;
+        if (body.metrics) node.metrics = cleanMetrics(body.metrics);
         // Tarefa travada num nó que sumiu volta pra fila depois de 5 min.
         for (const j of state.jobs) {
           if (j.status === 'running' && Date.now() - (j.claimedAt || 0) > 5 * 60 * 1000) {

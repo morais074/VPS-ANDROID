@@ -8,7 +8,23 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  // HSTS: navegador só honra vindo de HTTPS (túnel/relay com TLS) e ignora
+  // em HTTP local/LAN — sem includeSubDomains p/ não prender subdomínio
+  // alheio se o link rodar em domínio compartilhado.
+  'Strict-Transport-Security': 'max-age=31536000',
 };
+
+// Arquivo que NUNCA pode sair pelo servidor estático do painel, mesmo se
+// cair dentro de panel/ por engano (checklist Pierre: .env, backup, .git
+// acessível via HTTP). Qualquer segmento oculto (.env, .git/config) ou
+// extensão de segredo/backup/banco é recusado — o painel só tem index.html.
+const SENSITIVE_STATIC_EXT = /\.(env|bak|backup|sql|sqlite|db|zip|tar|gz|tgz|7z|rar|key|pem|p12|pfx|log)$/i;
+function isSensitiveStaticPath(rel) {
+  const segments = String(rel || '').split(/[\\/]+/).filter(Boolean);
+  if (segments.some((s) => s.startsWith('.'))) return true;
+  const name = segments[segments.length - 1] || '';
+  return SENSITIVE_STATIC_EXT.test(name) || name.endsWith('~');
+}
 
 // O painel (panel/index.html) usa <script> inline e handlers onclick — o CSP estrito
 // (script-src 'self') bloquearia o painel. Nos arquivos estáticos o script-src ganha
@@ -32,6 +48,15 @@ function verifyPassword(password, stored) {
     if (hash.length !== expected.length) return false;
     return crypto.timingSafeEqual(hash, expected);
   } catch (e) { return false; }
+}
+
+// Hash descartável p/ login de usuário inexistente: verificar a senha contra
+// ele custa o mesmo scrypt de um usuário real, então o tempo de resposta não
+// revela se a conta existe (a mensagem já era genérica; o relógio não era).
+let dummyHash = null;
+function verifyDummyPassword(password) {
+  if (!dummyHash) dummyHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+  return verifyPassword(password, dummyHash);
 }
 
 function validatePassword(password) {
@@ -59,10 +84,20 @@ class ApiLimiter {
   check(ip) {
     const now = Date.now();
     const arr = (this.hits.get(ip) || []).filter((t) => now - t < this.windowMs);
+    // Bloqueado NÃO entra na lista: senão um robô martelando faz o array (e o
+    // filtro O(n) de cada requisição) crescer sem teto dentro da janela.
+    if (arr.length >= this.max) {
+      this.hits.set(ip, arr);
+      return { allowed: false, retryAfter: Math.max(1, Math.ceil((arr[0] + this.windowMs - now) / 1000)) };
+    }
     arr.push(now);
     this.hits.set(ip, arr);
-    if (arr.length > this.max) {
-      return { allowed: false, retryAfter: Math.ceil((arr[0] + this.windowMs - now) / 1000) };
+    // Teto de chaves: IPs rotativos não enchem a memória do aparelho.
+    if (this.hits.size > 10000) {
+      for (const [k, v] of this.hits) {
+        if (!v.length || now - v[v.length - 1] >= this.windowMs) this.hits.delete(k);
+        if (this.hits.size <= 10000) break;
+      }
     }
     return { allowed: true, retryAfter: 0 };
   }
@@ -106,8 +141,10 @@ function createLoginTracker() {
 module.exports = {
   SECURITY_HEADERS,
   PANEL_CSP,
+  isSensitiveStaticPath,
   hashPassword,
   verifyPassword,
+  verifyDummyPassword,
   validatePassword,
   validateUsername,
   randomToken,
