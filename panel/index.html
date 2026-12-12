@@ -425,6 +425,32 @@ body{overscroll-behavior-y:auto}
 #sidenav,.sheet,pre.term,#chat,.ide-tree,.tbl-wrap{-webkit-overflow-scrolling:touch}
 .proj-detail{transform-origin:top left}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* ===== Mobile polish 390/414 (auditoria 2026-12-12) =====
+   Campos 13,5px davam zoom no iOS; seg/tree/select 36px; switch 26px;
+   página/login/toast sem safe-area nem dvh. */
+@media(max-width:900px){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),select,textarea{font-size:16px}
+  .seg button{height:44px}
+  .tree-item{min-height:44px}
+  .ide-bar select{height:44px}
+  .sw{position:relative}
+  .sw::after{content:"";position:absolute;inset:-9px 0}
+  .cor{width:44px;height:44px}
+  .ide-tab .x{min-width:32px;min-height:44px;padding:2px 8px}
+  details.upd-cfg summary{min-height:44px;display:flex;align-items:center}
+  .page{padding:calc(16px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) calc(124px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))}
+  #tabbar{left:max(8px,env(safe-area-inset-left,0px));right:max(8px,env(safe-area-inset-right,0px))}
+  #tabbar a,#tabbar button{min-height:52px;justify-content:center}
+  #toast{bottom:calc(100px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 24px)}
+  #loginView{min-height:100dvh;padding:max(20px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(20px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));box-sizing:border-box}
+  #loginPairToggle{height:44px !important}
+  dialog{max-height:92dvh;overflow-y:auto;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px))}
+  .sheet{max-height:82dvh;padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+  body{min-height:100dvh}
+  #app{min-height:100dvh}
+  img,video,canvas{max-width:100%}
+}
 </style></head>
 <body>
 
