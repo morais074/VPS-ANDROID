@@ -50,9 +50,9 @@ const call = (method, url, body, authUser) => svc.handler(req(method, body), {},
 
   // defaults registrados (otimizador sem repo confirmado -> vazio editável)
   const apps0 = svc.listApps().apps;
-  ok(apps0.length === 5 && apps0.find((a) => a.id === 'quadro').repo === 'morais074/Quadro', 'apps padrão registrados');
-  ok(apps0.find((a) => a.id === 'otimizador').repo === '', 'otimizador com repo vazio (não confirmado)');
-  ok(apps0.find((a) => a.id === 'bot').repo === 'morais074/morais-store-bot', 'bot registrado');
+  ok(apps0.length === 5 && apps0.find((a) => a.id === 'quadro').channelConfigured === true, 'apps padrão registrados');
+  ok(apps0.find((a) => a.id === 'otimizador').channelConfigured === false, 'otimizador sem canal configurado');
+  ok(apps0.find((a) => a.id === 'bot').channelConfigured === true, 'bot registrado');
   ok((fs.statSync(path.join(dir, 'updates.json')).mode & 0o777) === 0o600, 'updates.json em modo 600');
   ok((fs.statSync(path.join(dir, 'updates-signing-key.json')).mode & 0o777) === 0o600, 'chave de assinatura em modo 600');
   ok(!fs.readFileSync(path.join(dir, 'updates.json'), 'utf8').includes('TOKEN-SECRETO'), 'token nunca guardado no updates.json');
@@ -61,7 +61,7 @@ const call = (method, url, body, authUser) => svc.handler(req(method, body), {},
   await call('GET', '/api/updates/manifest?app=quadro&current=' + SHA_OLD + '&device=dev1', null, null);
   ok(last.code === 200 && last.obj.ok === true, 'manifesto público sem login');
   const m0 = last.obj;
-  for (const k of ['appId', 'name', 'repo', 'branch', 'latestVersion', 'latestCommit', 'currentVersion',
+  for (const k of ['appId', 'name', 'latestVersion', 'latestCommit', 'currentVersion',
     'updateAvailable', 'force', 'rolloutPercent', 'changelog', 'downloadUrl', 'sha256',
     'publishedAt', 'checkedAt', 'manifestHash', 'signature', 'publicKey']) {
     assert(k in m0, 'campo ausente: ' + k);
@@ -116,8 +116,9 @@ const call = (method, url, body, authUser) => svc.handler(req(method, body), {},
 
   // updateAvailable: versão velha sim, atual não, prefixo de sha não
   let m = svc.manifest('quadro', SHA_OLD, 'dev1');
-  ok(m.updateAvailable === true && m.latestCommit === SHA_NEW && m.downloadUrl.includes('/archive/' + SHA_NEW + '.zip'),
-    'manifesto oferece atualização com downloadUrl do commit');
+  ok(m.updateAvailable === true && m.latestCommit === SHA_NEW && m.downloadUrl === '/api/updates/download?app=quadro',
+    'manifesto oferece download pelo próprio servidor');
+  ok(!/github|morais074/i.test(JSON.stringify(m)), 'manifesto white-label: sem origem nem endereço do canal');
   ok(svc.manifest('quadro', SHA_NEW, 'dev1').updateAvailable === false, 'já no commit novo = sem atualização');
   ok(svc.manifest('quadro', SHA_NEW.slice(0, 12), 'dev1').updateAvailable === false, 'prefixo do sha conta como atualizado');
 
@@ -145,15 +146,15 @@ const call = (method, url, body, authUser) => svc.handler(req(method, body), {},
   }, admin);
   ok(last.code === 200 && last.obj.app.publishedVersion === '2.0.0', 'publish define versão publicada');
   m = svc.manifest('quadro', '1.9.0', 'dev-fora-do-rollout');
-  ok(m.latestVersion === '2.0.0' && m.sha256 === 'c'.repeat(64) && m.downloadUrl === 'https://example.com/quadro-2.0.0.zip',
-    'manifesto traz versão/sha256/download publicados');
+  ok(m.latestVersion === '2.0.0' && m.sha256 === 'c'.repeat(64) && m.downloadUrl === '/api/updates/download?app=quadro',
+    'manifesto traz versão/sha256 e download interno, sem endereço de origem');
   ok(svc.manifest('quadro', '2.0.0', 'dev1').updateAvailable === false, 'semver igual = sem atualização');
   ok(svc.manifest('quadro', '2.1.0', 'dev1').updateAvailable === false, 'semver maior = sem atualização');
 
   // erros honestos do GitHub: 404, rate limit, offline, sem repo
   githubMode = '404';
   let r = await svc.checkApp('fabrica', admin);
-  ok(!r.ok && r.status === 'nao-encontrado' && /404/.test(r.error), 'erro honesto 404');
+  ok(!r.ok && r.status === 'nao-encontrado' && !/github|404/i.test(r.error), 'erro genérico white-label, sem origem');
   githubMode = 'ratelimit';
   r = await svc.checkApp('fabrica', admin);
   ok(!r.ok && r.status === 'rate-limit', 'erro honesto rate limit');

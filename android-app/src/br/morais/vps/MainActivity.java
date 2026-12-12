@@ -260,6 +260,18 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                // Atualização é sempre dentro do app: nunca abrir página
+                // externa de download/release no navegador.
+                String host = req.getUrl().getHost();
+                String path = req.getUrl().getPath();
+                if (host != null && (host.equals("github.com") || host.endsWith(".github.com"))
+                        && path != null && path.contains("/releases")) {
+                    Toast.makeText(MainActivity.this,
+                            "A atualização é feita dentro do app.",
+                            Toast.LENGTH_LONG).show();
+                    checkUpdates(true);
+                    return true;
+                }
                 String scheme = req.getUrl().getScheme();
                 if ("http".equals(scheme) || "https".equals(scheme)) return false;
                 try {
@@ -306,8 +318,18 @@ public class MainActivity extends Activity {
         });
 
         web.setDownloadListener((url, ua, disposition, mime, len) -> {
+            // Download de atualização nunca sai para o navegador.
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                Uri u = Uri.parse(url);
+                String host = u.getHost();
+                if (host != null && (host.equals("github.com") || host.endsWith(".github.com"))) {
+                    Toast.makeText(MainActivity.this,
+                            "A atualização é feita dentro do app.",
+                            Toast.LENGTH_LONG).show();
+                    checkUpdates(true);
+                    return;
+                }
+                startActivity(new Intent(Intent.ACTION_VIEW, u));
             } catch (Exception ignored) {}
         });
     }
@@ -447,8 +469,8 @@ public class MainActivity extends Activity {
                                             }
                                         });
                             } else {
-                                // Só código novo: o painel aplica pelo banner
-                                // (tarball do GitHub, dados preservados).
+                                // Só código novo: o painel aplica pelo banner,
+                                // dentro do app e com os dados preservados.
                                 if (web != null) {
                                     web.loadUrl(prefs.getString("panel_url", DEFAULT_URL));
                                     web.postDelayed(() -> web.evaluateJavascript(

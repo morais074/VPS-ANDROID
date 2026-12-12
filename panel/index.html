@@ -2676,21 +2676,19 @@ LOADERS.ajustes=async()=>{
   r3.appendChild(segControl('f',[['0.9','Pequena'],['1','Normal'],['1.15','Grande']]));aparencia.appendChild(r3);
   sec.appendChild(aparencia);
 
-  const upd=card('Atualizações','Compara o código local com o repositório remoto, sem inventar resultado.');
+  const upd=card('Atualizações','Verifica se há uma nova versão e atualiza dentro do app, sem reinstalar.');
   const updBox=el('div');updBox.style.marginTop='12px';
   updBox.appendChild(el('p','mu','Toque em Verificar atualizações para consultar agora.'));
   upd.appendChild(updBox);
   const updRow=el('div','toolbar');updRow.style.marginTop='12px';
   updRow.appendChild(btn('Verificar atualizações','btn-p',async()=>{
-    clear(updBox);loadingBox(updBox,'Consultando o repositório…');
+    clear(updBox);loadingBox(updBox,'Verificando…');
     try{
       const d=await api('/api/update/check');clear(updBox);
       if(d.error)updBox.appendChild(el('div','notice notice-warn','Verificação com erro: '+d.error));
       const rows=[
-        ['Modo',d.mode==='tarball'?'Dentro do app (GitHub)':'Git'],['Branch',d.branch||'—'],['Versão local (HEAD)',d.localHead?String(d.localHead).slice(0,12):'—'],
-        ['Versão remota',d.remoteHead?String(d.remoteHead).slice(0,12):'—'],
-        ['Commits atrás',d.behindKnown===false?'—':(d.behind!=null?String(d.behind):'—')],['Commits à frente',d.ahead!=null?String(d.ahead):'—'],
-        ['Atualização disponível',d.updateAvailable?'Sim':'Não']
+        ['Atualização disponível',d.updateAvailable?'Sim':'Não'],
+        ['Como atualiza','Dentro do app, sem reinstalar e sem perder dados']
       ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
       updBox.appendChild(tableWrap(['Item','Valor'],rows,true));
       if(d.updateAvailable){
@@ -3549,11 +3547,11 @@ async function loadStripeCatalog(box){
 /* ---------- Central de Atualizações (OTA de todos os apps) ---------- */
 function updShort(v){return v?(String(v).length>14?String(v).slice(0,12):String(v)):'—'}
 function updStatusPill(a){
-  if(a.lastCheckStatus==='sem-repo')return pill('pill-warn','Sem repo configurado');
+  if(a.lastCheckStatus==='sem-repo')return pill('pill-warn','Canal não configurado');
   if(a.lastCheckError)return pill('pill-err','Erro na verificação');
   if(a.force&&a.hasUpdate)return pill('pill-err','Atualização forçada');
   if(a.hasUpdate)return pill('pill-info','Nova atualização disponível');
-  if(a.latestCommit)return pill('pill-ok','Em dia com o GitHub');
+  if(a.latestCommit)return pill('pill-ok','Atualizado');
   return pill('pill-mut','Nunca verificado');
 }
 function updInput(label,value,placeholder,mono){
@@ -3569,20 +3567,19 @@ function updAppCard(a,reload){
   const tRow=el('div');tRow.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
   tRow.appendChild(el('h2',null,a.name));tRow.appendChild(updStatusPill(a));
   title.appendChild(tRow);
-  title.appendChild(el('p','card-sub mono',a.repo?(a.repo+' @ '+a.branch):'repo não configurado — preencha dono/repo abaixo'));
+  title.appendChild(el('p','card-sub',a.channelConfigured?'Atualização automática dentro do app':'Canal de atualização não configurado'));
   head.appendChild(title);c.appendChild(head);
 
   const vers=el('div','upd-vers');
   const mkVer=(lb,vl)=>{const d=el('div','upd-ver');d.appendChild(el('div','lb',lb));d.appendChild(el('div','vl',updShort(vl)));return d};
-  vers.appendChild(mkVer('Versão atual registrada',a.currentVersion||'—'));
+  vers.appendChild(mkVer('Versão atual',a.currentVersion&&!/^[0-9a-f]{12,}$/i.test(a.currentVersion)?a.currentVersion:'instalada'));
   vers.appendChild(el('span','upd-arrow','→'));
-  vers.appendChild(mkVer('Última publicada',a.latestVersion||a.latestCommit||'—'));
+  vers.appendChild(mkVer('Última publicada',a.hasUpdate?'nova versão pronta':'em dia'));
   c.appendChild(vers);
   c.appendChild(el('p','mu small',
     'Verificado: '+fmtDate(a.checkedAt)+' • Publicado: '+fmtDate(a.publishedAt)+
-    (a.latestCommit?' • Commit: '+updShort(a.latestCommit):'')+
-    ' • Rollout: '+a.rolloutPercent+'%'+(a.force?' • Forçada':'')+
-    (a.autoPublish?' • Publica sozinho ao detectar commit novo':' • Publicação manual')));
+    ' • Aparelhos: '+a.rolloutPercent+'%'+(a.force?' • Obrigatória':'')+
+    (a.autoPublish?' • Publica sozinho ao detectar nova versão':' • Publicação manual')));
   if(a.lastCheckError){
     const n=el('div','notice notice-err',a.lastCheckError);n.style.margin='10px 0 0';c.appendChild(n);
   }
@@ -3591,14 +3588,13 @@ function updAppCard(a,reload){
     const ul=el('ul','upd-log');
     a.changelog.slice(0,5).forEach(ch=>{
       const li=el('li');
-      li.appendChild(el('span','sha',updShort(ch.sha)));
       li.appendChild(el('span','msg',ch.message||'(sem mensagem)'));
       li.appendChild(el('span','dt',ch.date?new Date(ch.date).toLocaleDateString('pt-BR'):''));
       ul.appendChild(li);
     });
     c.appendChild(ul);
   }else{
-    c.appendChild(el('p','mu small','Sem changelog ainda — toque em Verificar agora para escutar o GitHub.'));
+    c.appendChild(el('p','mu small','Toque em Verificar agora para procurar uma nova versão.'));
   }
 
   const ctl=el('div','upd-ctl');
@@ -3614,24 +3610,28 @@ function updAppCard(a,reload){
   ctl.appendChild(roll);
   let force=a.force,autoPub=a.autoPublish;
   ctl.appendChild(remoteSwitch('Forçar atualização (ignora o rollout)',a.force,async(next)=>{force=next}));
-  ctl.appendChild(remoteSwitch('Publicar sozinho ao detectar commit novo',a.autoPublish,async(next)=>{autoPub=next}));
+  ctl.appendChild(remoteSwitch('Publicar sozinho ao detectar nova versão',a.autoPublish,async(next)=>{autoPub=next}));
 
   const cfg=el('details','upd-cfg');
-  cfg.appendChild(el('summary',null,'Configurar app (repo, versão, download)'));
+  cfg.appendChild(el('summary',null,'Configurar app'));
   const fName=updInput('Nome',a.name,'Nome do app');
-  const fRepo=updInput('Repositório GitHub (dono/repo)',a.repo,'morais074/Quadro',true);
-  const fBranch=updInput('Branch',a.branch,'main',true);
-  const fCurrent=updInput('Versão atual registrada (versão ou commit)',a.currentVersion,'1.0.0 ou sha do commit',true);
-  const fDownload=updInput('URL de download (vazio = zip do commit no GitHub)',a.downloadUrl,'https://…',true);
+  const fRepo=updInput('Código do canal (deixe vazio para manter)','','••••••••',true);fRepo.input.type='password';
+  const fBranch=updInput('Canal interno (deixe vazio para manter)','','••••••••',true);fBranch.input.type='password';
+  const fCurrent=updInput('Versão atual registrada',a.currentVersion&&!/^[0-9a-f]{12,}$/i.test(a.currentVersion)?a.currentVersion:'','1.0.0',true);
+  const fDownload=updInput('Pacote personalizado (deixe vazio para manter)','','••••••••',true);fDownload.input.type='password';
   const fSha=updInput('SHA-256 do download (opcional, 64 hex)',a.sha256,'',true);
   [fName,fRepo,fBranch,fCurrent,fDownload,fSha].forEach(f=>cfg.appendChild(f.wrap));
   ctl.appendChild(cfg);
 
   const actions=el('div','toolbar');actions.style.marginTop='14px';
-  const collect=()=>({id:a.id,name:fName.input.value.trim(),repo:fRepo.input.value.trim(),
-    branch:fBranch.input.value.trim()||'main',currentVersion:fCurrent.input.value.trim(),
-    downloadUrl:fDownload.input.value.trim(),sha256:fSha.input.value.trim(),
-    rolloutPercent:Number(num.value),force:force,autoPublish:autoPub});
+  const collect=()=>{const o={id:a.id,name:fName.input.value.trim(),
+    currentVersion:fCurrent.input.value.trim()||a.currentVersion||'',
+    sha256:fSha.input.value.trim(),
+    rolloutPercent:Number(num.value),force:force,autoPublish:autoPub};
+    if(fRepo.input.value.trim())o.repo=fRepo.input.value.trim();
+    if(fBranch.input.value.trim())o.branch=fBranch.input.value.trim();
+    if(fDownload.input.value.trim())o.downloadUrl=fDownload.input.value.trim();
+    return o};
   actions.appendChild(btn('Salvar','',async()=>{
     try{await postJson('/api/updates/apps',collect());aviso(a.name+' salvo.');reload()}
     catch(e){aviso(errText(e))}
@@ -3640,7 +3640,7 @@ function updAppCard(a,reload){
     try{
       const r=await postJson('/api/updates/check',{appId:a.id});
       const res=(r.results||[])[0];
-      aviso(res&&res.ok?('GitHub conferido: '+a.name+' em '+updShort(res.latestCommit)):(res?res.error:'Falha ao verificar.'));
+      aviso(res&&res.ok?('Verificação concluída: '+a.name):(res?res.error:'Falha ao verificar.'));
     }catch(e){aviso(errText(e))}
     reload();
   }));
@@ -3648,7 +3648,7 @@ function updAppCard(a,reload){
     try{
       await postJson('/api/updates/apps',collect());
       const r=await postJson('/api/updates/publish',{appId:a.id,force:force,rolloutPercent:Number(num.value)});
-      aviso('Publicado: '+a.name+' '+(r.app?updShort(r.app.latestVersion):'')+' — os apps vão perguntar "deseja atualizar?".');
+      aviso('Publicado: '+a.name+' — os apps vão perguntar "deseja atualizar?".');
     }catch(e){aviso(errText(e))}
     reload();
   }));
@@ -3659,9 +3659,9 @@ function updAppCard(a,reload){
 LOADERS.atualizacoes=async()=>{
   const sec=$('atualizacoes');clear(sec);
   pageHead(sec,'Administração','Atualizações',
-    'A VPS escuta o GitHub de cada app. Quando muda algo, o app mostra "Nova Atualização Disponível — deseja atualizar? [Agora] [Depois]". Manifesto público assinado (Ed25519) em /api/updates/manifest.',
+    'Quando há uma nova versão, o app mostra "Nova Atualização Disponível — deseja atualizar? [Agora] [Depois]" e atualiza por dentro, sem abrir navegador.',
     [btn('Verificar todos','btn-p',async()=>{
-      try{const r=await postJson('/api/updates/check',{});aviso(r.ok?'Todos os apps conferidos no GitHub.':'Verificação feita — veja os erros por app.')}
+      try{const r=await postJson('/api/updates/check',{});aviso(r.ok?'Todos os apps verificados.':'Verificação feita — veja os erros por app.')}
       catch(e){aviso(errText(e))}
       LOADERS.atualizacoes();
     }),btn('Recarregar','',()=>LOADERS.atualizacoes())]);
@@ -3676,17 +3676,17 @@ LOADERS.atualizacoes=async()=>{
   stats.appendChild(statCard(String(apps.length),'Apps registrados'));
   stats.appendChild(statCard(String(apps.filter(a=>a.hasUpdate).length),'Com atualização disponível'));
   stats.appendChild(statCard(String(apps.filter(a=>a.force).length),'Atualização forçada'));
-  stats.appendChild(statCard((d.pollMinutes||15)+' min','Escuta automática do GitHub'));
+  stats.appendChild(statCard((d.pollMinutes||15)+' min','Verificação automática'));
   box.appendChild(stats);stagger([...stats.children]);
   const grid=el('div','upd-grid');
   const updCards=apps.map(a=>updAppCard(a,()=>LOADERS.atualizacoes()));updCards.forEach(c=>grid.appendChild(c));stagger(updCards);
   box.appendChild(grid);
 
-  const novo=card('Registrar outro app','O app passa a escutar o GitHub e a responder no manifesto. O id é o que o app manda em ?app=<id>.');
+  const novo=card('Registrar outro app','O app passa a receber atualizações por dentro, sem abrir navegador.');
   const fId=updInput('Id do app','', 'ex: loja',true);
   const fName=updInput('Nome','','Nome do app');
-  const fRepo=updInput('Repositório GitHub (dono/repo)','','morais074/repo',true);
-  const fBranch=updInput('Branch','main','main',true);
+  const fRepo=updInput('Código do canal','','••••••••',true);fRepo.input.type='password';
+  const fBranch=updInput('Canal interno','','••••••••',true);fBranch.input.type='password';
   const form=el('div','upd-ctl');form.style.borderTop='0';form.style.paddingTop='0';
   [fId,fName,fRepo,fBranch].forEach(f=>form.appendChild(f.wrap));
   const row=el('div','toolbar');row.style.marginTop='14px';

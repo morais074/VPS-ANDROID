@@ -178,8 +178,26 @@ function createUpdates(ctx, opts) {
     return out.replace(/https:\/\/[^@\s/'"]+@/g, 'https://***@');
   }
 
+  // White-label: nada na interface/manifesto revela a origem do pacote.
+  function cleanText(text) {
+    return String(text == null ? '' : text)
+      .replace(/https?:\/\/[^\s)'"]+/gi, '')
+      .replace(/\bgithub(?:\.com)?\b/gi, 'servidor de atualizações')
+      .replace(/\b[\w.-]+\/[\w.-]+@[\w./-]+/g, 'nova versão')
+      .replace(/\s{2,}/g, ' ').trim();
+  }
+  function cleanChangelog(list) {
+    return (Array.isArray(list) ? list : []).slice(0, CHANGELOG_CAP).map((c) => ({
+      message: cleanText(c && c.message) || 'Melhorias e correções.',
+      date: (c && c.date) || null,
+    }));
+  }
+  function cleanHistory(list) {
+    return (Array.isArray(list) ? list : []).map((h) => ({ ...h, detail: h && h.detail ? cleanText(h.detail) : h.detail }));
+  }
+
   /* ---------- manifesto público ---------- */
-  function manifest(appId, current, device) {
+  function manifest(appId, current, device, baseUrl) {
     const s = loadState();
     const app = s.apps[String(appId || '')];
     if (!app) return null;
@@ -192,17 +210,18 @@ function createUpdates(ctx, opts) {
       ok: true,
       appId: app.id,
       name: app.name,
-      repo: app.repo || '',
-      branch: app.branch || 'main',
       latestVersion: latestVersion || '',
       latestCommit: latestCommit || '',
       currentVersion: currentVersion || '',
       updateAvailable: Boolean(newer && (app.force || inRollout)),
       force: Boolean(app.force),
       rolloutPercent: app.rolloutPercent,
-      changelog: Array.isArray(app.changelog) ? app.changelog.slice(0, CHANGELOG_CAP) : [],
-      downloadUrl: app.downloadUrl ||
-        (app.repo && latestCommit ? 'https://github.com/' + app.repo + '/archive/' + latestCommit + '.zip' : null),
+      changelog: cleanChangelog(app.changelog),
+      // Download sempre pelo próprio servidor (proxy interno): o app
+      // nunca recebe nem abre o endereço de origem do pacote.
+      downloadUrl: (app.downloadUrl || (app.repo && latestCommit))
+        ? String(baseUrl || '').replace(/\/+$/, '') + '/api/updates/download?app=' + encodeURIComponent(app.id)
+        : null,
       sha256: app.sha256 || null,
       publishedAt: app.publishedAt || null,
       checkedAt: app.checkedAt || null,
@@ -217,7 +236,7 @@ function createUpdates(ctx, opts) {
     const latestCommit = app.publishedCommit || app.latestCommit || null;
     const latestVersion = app.publishedVersion || app.latestVersion || app.currentVersion || null;
     return {
-      id: app.id, name: app.name, repo: app.repo || '', branch: app.branch || 'main',
+      id: app.id, name: app.name, channelConfigured: Boolean(app.repo),
       currentVersion: app.currentVersion || '',
       latestVersion: latestVersion || null, latestCommit: latestCommit || null,
       checkedVersion: app.latestVersion || null, checkedCommit: app.latestCommit || null,
@@ -226,13 +245,13 @@ function createUpdates(ctx, opts) {
       hasUpdate: hasNewer(app.currentVersion, latestVersion, latestCommit),
       force: Boolean(app.force), rolloutPercent: app.rolloutPercent,
       autoPublish: app.autoPublish !== false,
-      downloadUrl: app.downloadUrl || null, sha256: app.sha256 || null,
-      changelog: Array.isArray(app.changelog) ? app.changelog : [],
+      downloadConfigured: Boolean(app.downloadUrl), sha256: app.sha256 || null,
+      changelog: cleanChangelog(app.changelog),
       checkedAt: app.checkedAt || null,
       lastCheckStatus: app.lastCheckStatus || 'nunca-verificado',
-      lastCheckError: app.lastCheckError || null,
+      lastCheckError: app.lastCheckError ? cleanText(app.lastCheckError) : null,
       createdAt: app.createdAt || null, updatedAt: app.updatedAt || null,
-      history: (history || []).filter((h) => h.appId === app.id).slice(-20).reverse(),
+      history: cleanHistory((history || []).filter((h) => h.appId === app.id).slice(-20).reverse()),
     };
   }
   function listApps() {
@@ -240,7 +259,7 @@ function createUpdates(ctx, opts) {
     return {
       ok: true,
       apps: Object.values(s.apps).map((a) => publicApp(a, s.history)),
-      history: s.history.slice(-100).reverse(),
+      history: cleanHistory(s.history.slice(-100).reverse()),
       publicKey: signingKey().publicKeyB64,
       pollMinutes: Math.round(pollMs / 60000),
     };
@@ -252,10 +271,10 @@ function createUpdates(ctx, opts) {
     if (!/^[a-z0-9][a-z0-9-_]{0,63}$/.test(id)) return { error: 'id inválido (letras minúsculas, números, - e _)' };
     const repo = body.repo != null ? String(body.repo).trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '')
       : (existing ? existing.repo : '');
-    if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: 'repo inválido (use dono/repo ou deixe vazio)' };
+    if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: 'canal de atualização inválido' };
     const branch = body.branch != null ? String(body.branch).trim() : (existing ? existing.branch : 'main');
     if (!branch || branch.length > 120 || !/^[\w./-]+$/.test(branch) || branch.startsWith('-') || branch.includes('..')) {
-      return { error: 'branch inválida' };
+      return { error: 'canal de atualização inválido' };
     }
     let rollout = existing ? existing.rolloutPercent : 100;
     if (body.rolloutPercent != null) {
@@ -294,7 +313,7 @@ function createUpdates(ctx, opts) {
     Object.assign(app, clean, { updatedAt: now().toISOString() });
     s.apps[app.id] = app;
     record(s, user, existing ? 'register_update' : 'register', app.id,
-      (existing ? 'atualizou ' : 'registrou ') + app.name + (app.repo ? ' (' + app.repo + '@' + app.branch + ')' : ' (sem repo)'));
+      (existing ? 'atualizou ' : 'registrou ') + app.name);
     if (forceBefore !== app.force) {
       record(s, user, 'force_change', app.id, 'force ' + (forceBefore ? 'ligado' : 'desligado') + ' -> ' + (app.force ? 'ligado' : 'desligado'));
     }
@@ -316,14 +335,10 @@ function createUpdates(ctx, opts) {
     return { status: r.status, ok: r.ok, headers: r.headers, body };
   }
   function githubError(r, app) {
-    if (r.status === 404) return 'GitHub 404: repo ou branch não encontrado (repo privado exige token conectado em Ajustes > Conexões)';
-    if (r.status === 401) return 'GitHub 401: token inválido ou expirado';
     if (r.status === 403 || r.status === 429) {
-      const remaining = r.headers && typeof r.headers.get === 'function' ? r.headers.get('x-ratelimit-remaining') : null;
-      if (remaining === '0' || r.status === 429) return 'GitHub: limite de requisições (rate limit) — tente de novo mais tarde ou conecte um token';
-      return 'GitHub 403: acesso negado (token sem permissão neste repo?)';
+      return 'servidor de atualizações ocupado no momento — tente de novo mais tarde';
     }
-    return 'GitHub: HTTP ' + r.status + (r.body && r.body.message ? ' — ' + String(r.body.message).slice(0, 160) : '');
+    return 'servidor de atualizações indisponível no momento — tente de novo mais tarde';
   }
   function commitEntry(c) {
     const msg = c && c.commit && c.commit.message ? String(c.commit.message).split('\n')[0].trim() : '';
@@ -338,7 +353,7 @@ function createUpdates(ctx, opts) {
     app.checkedAt = checkedAt;
     if (!app.repo) {
       app.lastCheckStatus = 'sem-repo';
-      app.lastCheckError = 'sem repo configurado — preencha dono/repo no painel para escutar o GitHub';
+      app.lastCheckError = 'canal de atualização ainda não configurado';
       app.updatedAt = checkedAt;
       record(s, user, 'check', app.id, app.lastCheckError, 'fail');
       saveState(s);
@@ -371,7 +386,7 @@ function createUpdates(ctx, opts) {
       app.lastCheckStatus = 'ok';
       app.lastCheckError = null;
       app.updatedAt = checkedAt;
-      let detail = 'GitHub ' + app.repo + '@' + app.branch + ' em ' + sha.slice(0, 12) + (isNew ? ' (commit novo)' : ' (sem mudança)');
+      let detail = 'verificação concluída' + (isNew ? ' (nova versão encontrada)' : ' (sem mudança)');
       if (app.autoPublish !== false && app.publishedCommit !== sha) {
         app.publishedCommit = sha;
         app.publishedVersion = app.latestVersion;
@@ -387,7 +402,7 @@ function createUpdates(ctx, opts) {
       };
     } catch (e) {
       app.lastCheckStatus = 'offline';
-      app.lastCheckError = redact('sem conexão com o GitHub: ' + (e && e.message ? e.message : e));
+      app.lastCheckError = 'sem conexão com o servidor de atualizações — verifique a internet';
       app.updatedAt = checkedAt;
       record(s, user, 'check', app.id, app.lastCheckError, 'fail');
       saveState(s);
@@ -423,9 +438,9 @@ function createUpdates(ctx, opts) {
     const version = body.latestVersion != null ? String(body.latestVersion).trim()
       : (app.latestVersion || app.publishedVersion || (commit ? commit.slice(0, 12) : null));
     if (!commit && !version) {
-      return { error: 'nada para publicar: verifique o GitHub antes (Verificar agora) ou informe latestVersion/latestCommit', status: 400 };
+      return { error: 'nada para publicar: toque em Verificar agora primeiro', status: 400 };
     }
-    if (commit && !/^[0-9a-f]{7,64}$/i.test(commit)) return { error: 'latestCommit inválido (sha hex)', status: 400 };
+    if (commit && !/^[0-9a-f]{7,64}$/i.test(commit)) return { error: 'versão inválida', status: 400 };
     app.publishedCommit = commit || null;
     app.publishedVersion = version || null;
     if (commit) app.latestCommit = app.latestCommit || commit;
@@ -433,8 +448,7 @@ function createUpdates(ctx, opts) {
     app.publishedAt = now().toISOString();
     app.updatedAt = app.publishedAt;
     record(s, user, 'publish', app.id,
-      'publicou ' + (app.publishedVersion || '') + (app.publishedCommit ? ' (' + app.publishedCommit.slice(0, 12) + ')' : '') +
-      ' rollout=' + app.rolloutPercent + '% force=' + (app.force ? 'sim' : 'não'));
+      'publicou nova versão para ' + app.rolloutPercent + '% dos aparelhos' + (app.force ? ' (obrigatória)' : ''));
     if (forceBefore !== app.force) {
       record(s, user, 'force_change', app.id, 'force ' + (forceBefore ? 'ligado' : 'desligado') + ' -> ' + (app.force ? 'ligado' : 'desligado'));
     }
@@ -461,20 +475,77 @@ function createUpdates(ctx, opts) {
   }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
+  /* Download interno: busca o pacote na origem com a credencial do
+     servidor e entrega ao app. O endereço de origem nunca aparece. */
+  async function downloadPackage(appId, res) {
+    const s = loadState();
+    const app = s.apps[String(appId || '')];
+    const commit = app && (app.publishedCommit || app.latestCommit);
+    if (!app || (!app.downloadUrl && !(app.repo && commit))) {
+      ctx.send(res, 404, { ok: false, error: 'atualização não encontrada' }); return true;
+    }
+    if (!fetchImpl) { ctx.send(res, 503, { ok: false, error: 'servidor de atualizações indisponível' }); return true; }
+    const headers = { 'User-Agent': 'VPS-MORAIS' };
+    let target;
+    if (app.downloadUrl) target = app.downloadUrl;
+    else {
+      target = 'https://api.github.com/repos/' + app.repo + '/zipball/' + commit;
+      headers.Accept = 'application/vnd.github+json';
+      const token = githubToken();
+      if (token) headers.Authorization = 'Bearer ' + token;
+    }
+    let r;
+    try {
+      const init = { headers, redirect: 'follow' };
+      try { init.signal = AbortSignal.timeout(120000); } catch (e) {}
+      r = await fetchImpl(target, init);
+    } catch (e) {
+      ctx.send(res, 502, { ok: false, error: 'não consegui baixar a atualização — tente de novo' }); return true;
+    }
+    if (!r.ok) { ctx.send(res, 502, { ok: false, error: 'não consegui baixar a atualização — tente de novo' }); return true; }
+    let buf;
+    if (typeof r.arrayBuffer === 'function') buf = Buffer.from(await r.arrayBuffer());
+    else if (r.body && typeof r.body.getReader === 'function') {
+      const chunks = []; const reader = r.body.getReader();
+      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(Buffer.from(value)); }
+      buf = Buffer.concat(chunks);
+    } else { ctx.send(res, 502, { ok: false, error: 'pacote de atualização inválido' }); return true; }
+    if (typeof res.writeHead === 'function') {
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': buf.length,
+        'Content-Disposition': 'attachment; filename="atualizacao.zip"',
+        'Cache-Control': 'no-store',
+      });
+      res.end(buf);
+    } else {
+      // Ambiente de teste sem socket real.
+      res._download = buf; ctx.send(res, 200, { ok: true, bytes: buf.length });
+    }
+    return true;
+  }
+
   /* ---------- rotas ---------- */
   async function handler(req, res, url, authUser) {
     const p = url.pathname;
-    const known = ['/api/updates/manifest', '/api/updates/apps', '/api/updates/check', '/api/updates/publish', '/api/updates/history'];
+    const known = ['/api/updates/manifest', '/api/updates/download', '/api/updates/apps', '/api/updates/check', '/api/updates/publish', '/api/updates/history'];
     if (!known.includes(p)) return false;
     try {
       if (p === '/api/updates/manifest') {
         if (req.method !== 'GET') { ctx.send(res, 405, { ok: false, error: 'método não permitido' }); return true; }
         const appId = url.searchParams.get('app') || '';
         if (!appId) { ctx.send(res, 400, { ok: false, error: 'informe ?app=<id>' }); return true; }
-        const m = manifest(appId, url.searchParams.get('current') || '', url.searchParams.get('device') || '');
+        const proto = String((req.headers && (req.headers['x-forwarded-proto'] || '')) || 'http').split(',')[0].trim();
+        const host = req.headers && req.headers.host;
+        const m = manifest(appId, url.searchParams.get('current') || '', url.searchParams.get('device') || '',
+          host ? proto + '://' + host : '');
         if (!m) { ctx.send(res, 404, { ok: false, error: 'app não registrado: ' + appId }); return true; }
         ctx.send(res, 200, m);
         return true;
+      }
+      if (p === '/api/updates/download') {
+        if (req.method !== 'GET') { ctx.send(res, 405, { ok: false, error: 'método não permitido' }); return true; }
+        return downloadPackage(url.searchParams.get('app') || '', res);
       }
       // Daqui em diante: só admin autenticado.
       if (!authUser) { ctx.send(res, 401, { ok: false, error: 'auth_required' }); return true; }
@@ -509,7 +580,7 @@ function createUpdates(ctx, opts) {
       ctx.send(res, 405, { ok: false, error: 'método não permitido' });
       return true;
     } catch (e) {
-      if (!res.headersSent) ctx.send(res, e.status || 500, { ok: false, error: e.status ? e.message : 'erro interno: ' + redact(e.message) });
+      if (!res.headersSent) ctx.send(res, e.status || 500, { ok: false, error: e.status ? cleanText(e.message) : 'erro interno ao verificar atualizações' });
       return true;
     }
   }

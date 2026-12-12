@@ -28,7 +28,6 @@ import java.nio.file.Files;
 public final class UpdateChecker {
     public static final String REPO = "morais074/VPS-ANDROID";
     private static final String API = "https://api.github.com/repos/" + REPO;
-    public static final String RELEASES_URL = "https://github.com/" + REPO + "/releases";
 
     public interface Callback {
         /** apkAssetUrl != null: baixar e instalar APK. Senão: código pelo painel. */
@@ -114,28 +113,27 @@ public final class UpdateChecker {
                 // Commit já aplicado pelo painel não alarma de novo.
                 String applied = appliedCommit(ctx);
                 if (sha.equals(applied)) {
-                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
+                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ").");
                     return;
                 }
                 String known = prefs.getString("last_known_sha", "");
                 if (known.isEmpty() && applied == null) {
                     prefs.edit().putString("last_known_sha", sha).apply();
-                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
+                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ").");
                     return;
                 }
                 if (!sha.equals(known)) {
                     String key = "commit:" + sha;
                     if (manual || !key.equals(prefs.getString("dismissed_update", ""))) {
                         cb.onUpdate("Nova Atualização Disponível",
-                                "Novo código no GitHub (commit " + shortSha + ")"
-                                        + (msg.isEmpty() ? "" : ":\n" + msg)
+                                "Uma nova versão está pronta."
                                         + "\n\nDeseja atualizar? Atualiza dentro do app, "
                                         + "sem reinstalar e sem perder dados.",
                                 null, key);
                         return;
                     }
                 }
-                if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
+                if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ").");
             } catch (Exception e) {
                 if (manual) cb.onError("Não consegui checar atualização: " + friendly(e));
             }
@@ -162,10 +160,10 @@ public final class UpdateChecker {
 
     private static String friendly(Exception e) {
         String m = String.valueOf(e.getMessage());
-        if (m.contains("HTTP 404")) {
-            return "GitHub respondeu 404 — conecte o GitHub em Ajustes > Conexões (repositório privado).";
+        if (m.contains("HTTP 404") || m.contains("HTTP 401") || m.contains("HTTP 403")) {
+            return "servidor de atualizações indisponível no momento. Tente de novo mais tarde.";
         }
-        return m;
+        return "sem conexão com o servidor de atualizações. Verifique a internet e tente de novo.";
     }
 
     /** Baixa o APK da release (autenticado) p/ cacheDir/updates. */
@@ -177,7 +175,7 @@ public final class UpdateChecker {
                 conn.setRequestProperty("Accept", "application/octet-stream");
                 conn.setInstanceFollowRedirects(true);
                 int code = conn.getResponseCode();
-                if (code != 200) throw new Exception("GitHub respondeu HTTP " + code);
+                if (code != 200) throw new Exception("HTTP " + code);
                 File dir = new File(ctx.getCacheDir(), "updates");
                 dir.mkdirs();
                 String arch = Bootstrap.arch(ctx);
@@ -230,7 +228,7 @@ public final class UpdateChecker {
     private static JSONObject getJson(String url, String token) throws Exception {
         HttpURLConnection conn = open(url, token);
         int code = conn.getResponseCode();
-        if (code != 200) { conn.disconnect(); throw new Exception("GitHub respondeu HTTP " + code); }
+        if (code != 200) { conn.disconnect(); throw new Exception("HTTP " + code); }
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(
                 new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {

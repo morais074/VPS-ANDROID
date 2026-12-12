@@ -37,6 +37,22 @@ function redact(text, token) {
   return out;
 }
 
+// White-label: erros e status nunca revelam a origem do pacote.
+function cleanUpdateText(text, token) {
+  return redact(String(text == null ? '' : text), token)
+    .replace(/https?:\/\/[^\s)'"]+/gi, '')
+    .replace(/\bgithub(?:\.com)?\b/gi, 'servidor de atualizações')
+    .replace(/\b[\w.-]+\/[\w.-]+@[\w./-]+/g, 'nova versão')
+    .replace(/\s{2,}/g, ' ').trim();
+}
+function publicCheck(result, token) {
+  if (!result) return null;
+  const out = { ...result };
+  delete out.remote; delete out.remoteMessage; delete out.branch;
+  out.error = out.error ? cleanUpdateText(out.error, token) : null;
+  return out;
+}
+
 function runGit(cwd, args, timeoutMs) {
   return new Promise((resolve) => {
     execFile('git', args, {
@@ -134,9 +150,7 @@ async function ghJson(ctx, token, urlPath) {
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error(r.status === 404
-      ? 'GitHub respondeu 404 — conecte o GitHub em Ajustes > Conexões (repositório privado)'
-      : 'GitHub: HTTP ' + r.status + (j.message ? ' ' + j.message : ''));
+    const e = new Error('servidor de atualizações indisponível no momento');
     e.status = 502;
     throw e;
   }
@@ -344,21 +358,19 @@ async function checkTarball(ctx, token) {
   const result = {
     isRepo: false, mode: 'tarball', branch: UPDATE_BRANCH,
     localHead: localCommit(root), remoteHead: null, behind: 0, ahead: 0,
-    updateAvailable: false, remote: 'https://github.com/' + UPDATE_REPO,
+    updateAvailable: false,
     checkedAt: new Date().toISOString(), error: null,
   };
   try {
     const j = await ghJson(ctx, token,
       '/repos/' + UPDATE_REPO + '/commits/' + UPDATE_BRANCH);
     result.remoteHead = j.sha || null;
-    result.remoteMessage = j.commit && j.commit.message
-      ? String(j.commit.message).split('\n')[0] : null;
     // Sem commit local registrado (código do APK): sincronizar 1x registra.
     result.updateAvailable = !!result.remoteHead && result.remoteHead !== result.localHead;
     result.behind = result.updateAvailable ? 1 : 0;
     result.behindKnown = false; // tarball não conta commits; não inventa
   } catch (e) {
-    result.error = 'falha ao buscar atualizações: ' + redact(e.message, token);
+    result.error = 'falha ao buscar atualizações — tente de novo mais tarde';
   }
   lastCheck = result;
   return result;
@@ -373,7 +385,7 @@ async function applyTarball(ctx, token) {
     '/tarball/' + check.remoteHead, {
     headers: ghHeaders(token), signal: AbortSignal.timeout(120000),
   });
-  if (!r.ok) throw new Error('download da atualização falhou: GitHub HTTP ' + r.status);
+  if (!r.ok) throw new Error('download da atualização falhou — tente de novo');
   const buffer = Buffer.from(await r.arrayBuffer());
   if (buffer.length < 1024 || buffer.length > 60 * 1024 * 1024) {
     throw new Error('tarball com tamanho inesperado (' + buffer.length + ' bytes)');
@@ -410,17 +422,17 @@ async function checkUpdate(ctx) {
     const remote = await originOf(root);
     result.remote = remote ? redact(remote, token) : null;
     if (!result.localHead) {
-      result.error = 'repositório sem nenhum commit ainda';
+      result.error = 'nenhuma versão publicada ainda';
       lastCheck = result;
       return result;
     }
     if (!remote) {
-      result.error = 'sem remote origin configurado — não há de onde atualizar';
+      result.error = 'canal de atualização ainda não configurado';
       lastCheck = result;
       return result;
     }
     if (!result.branch) {
-      result.error = 'HEAD destacado (detached): faça checkout de uma branch para atualizar';
+      result.error = 'atualização indisponível nesta instalação';
       lastCheck = result;
       return result;
     }
@@ -448,7 +460,7 @@ async function checkUpdate(ctx) {
         result.behind = Number(parts[1]) || 0;
       }
     } else if (!result.error) {
-      result.error = 'branch remota origin/' + result.branch + ' não encontrada';
+      result.error = 'nenhuma versão publicada ainda';
     }
     result.updateAvailable = result.behind > 0;
   } catch (e) {
@@ -470,7 +482,7 @@ function createRoutes(ctx) {
     try {
       if (pathname === '/api/update/check' && req.method === 'GET') {
         const result = await checkUpdate(ctx);
-        ctx.send(res, 200, result);
+        ctx.send(res, 200, publicCheck(result, token));
         return true;
       }
 
@@ -482,9 +494,9 @@ function createRoutes(ctx) {
           ahead: lastCheck ? lastCheck.ahead : 0,
           localHead: lastCheck ? lastCheck.localHead : null,
           remoteHead: lastCheck ? lastCheck.remoteHead : null,
-          error: lastCheck ? lastCheck.error : null,
+          error: lastCheck && lastCheck.error ? cleanUpdateText(lastCheck.error, token) : null,
           mode: lastCheck ? lastCheck.mode : null,
-          result: lastCheck,
+          result: publicCheck(lastCheck, token),
         });
         return true;
       }
@@ -503,7 +515,7 @@ function createRoutes(ctx) {
           ctx.send(res, 200, { ok: true, ...r, restarting: canRestart });
           if (canRestart) setTimeout(() => { try { ctx.requestRestart(); } catch (e) {} }, 500);
         } catch (e) {
-          ctx.send(res, 400, { error: 'rollback falhou: ' + redact(e.message, token) });
+          ctx.send(res, 400, { error: 'não consegui voltar para a versão anterior' });
         }
         return true;
       }
@@ -539,19 +551,19 @@ function createRoutes(ctx) {
           } catch (e) {
             ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'fail', redact(e.message, token));
             ctx.send(res, 400, {
-              error: 'falha ao atualizar (o servidor continua na versão atual): ' + redact(e.message, token),
+              error: 'falha ao atualizar — o servidor continua na versão atual. Tente de novo.',
             });
           }
           return true;
         }
         const branch = await branchOf(root);
         if (!branch) {
-          ctx.send(res, 400, { error: 'HEAD destacado (detached): faça checkout de uma branch para atualizar' });
+          ctx.send(res, 400, { error: 'atualização indisponível nesta instalação' });
           return true;
         }
         const remote = await originOf(root);
         if (!remote) {
-          ctx.send(res, 400, { error: 'sem remote origin configurado — não há de onde atualizar' });
+          ctx.send(res, 400, { error: 'canal de atualização ainda não configurado' });
           return true;
         }
         // Árvore suja: recusa listando a quantidade, salvo force:true.
