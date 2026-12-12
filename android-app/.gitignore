@@ -1,0 +1,7 @@
+# Nunca versionar chave de assinatura nem artefatos de build
+*.keystore
+*.jks
+keystore.properties
+build/
+dist/*.apk
+!dist/.gitkeep

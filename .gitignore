@@ -19,3 +19,6 @@ projects/*
 *.db
 *.tar.gz
 backups/
+
+# Schema do Supabase é código, não backup de banco
+!supabase/schema.sql

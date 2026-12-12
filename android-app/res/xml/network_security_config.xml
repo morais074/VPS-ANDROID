@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext liberado porque o painel roda em http://localhost:8080 (Termux)
+     e em IPs de LAN (192.168.x.x), que o Android nao permite listar por faixa.
+     Para acesso remoto, use o tunel HTTPS da VPS, nao HTTP puro na internet. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

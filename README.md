@@ -135,6 +135,12 @@ Na mesma tela, **Compartilhar um projeto**: escolha o projeto e a porta onde ele
 - Segredos (token do túnel, hash do PIN) ficam em `data/remote.json` modo 600 e nunca aparecem na tela, nos logs ou nas respostas.
 - A auditoria de segurança confere o acesso remoto (rota sem login = 401, alvo só loopback, URL HTTPS, arquivo 600).
 
+### Entrar em outro aparelho (pareamento + Supabase)
+
+Em **Ajustes > Entrar em outro aparelho** (só admin): **Gerar código de pareamento** mostra um QR + código que vale 10 minutos e só funciona uma vez. No aparelho novo, aponte a câmera para o QR (abre o painel com o código preenchido) ou abra o link do túnel, toque em "Tenho um código de pareamento" e digite código + usuário e senha do admin — a senha é conferida localmente na VPS (scrypt) e a sessão é emitida na hora. Aparelho pareado aparece na lista do card; **Revogar** derruba a sessão dele. Isso funciona **sem Supabase**, só com o link do túnel.
+
+O Supabase (grátis, opcional) guarda só o **registro público dos aparelhos** (nome, link atual do túnel, usuário admin, fingerprint da chave pública, último visto) e recebe ping a cada 12h para o projeto gratuito não pausar. Senha nunca vai para lá — nem hash. Passo a passo (retomar o projeto "MORAIS AI", colar `supabase/schema.sql` no SQL Editor, copiar URL + chave anon de Settings > API para o card): [SUPABASE.md](SUPABASE.md). As tabelas têm RLS default-deny: com a chave anon ninguém lê nem grava; para o registro sincronizar, a chave `service_role` entra no campo opcional do card e fica só no servidor da VPS (`data/accountsync.json`, modo 600, nunca volta para a tela, nunca em app).
+
 ## Animações e correções (v2.2)
 
 O painel mantém o mesmo visual, mas agora é fluido: troca de aba com fade + leve subida, botões com elevação no hover e escala ao tocar, interruptor com deslize suave, toast que sobe e some com fade, cartões com entrada suave, dialog com zoom/fade, e respeito a `prefers-reduced-motion` (sem animações para quem desativa).

@@ -23,6 +23,8 @@ const clusterSvcModule = require('./services/cluster');
 const adsSvcModule = require('./services/ads');
 const productUsersSvcModule = require('./services/productusers');
 const updatesSvcModule = require('./services/updates');
+const accountSyncSvcModule = require('./services/accountsync');
+const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
 
 const PORT = Number(process.env.PORT || 8080);
@@ -512,10 +514,22 @@ const routeCtx = {
   db, sec, listProjects, canAccessProject, resolveProjectPath, validName,
   getGithubToken, requestRestart,
 };
+// Entrar em outro aparelho: registro no Supabase (só identidade pública,
+// sem senha/hash) + pareamento por código/QR conferido localmente.
+const accountSync = accountSyncSvcModule.createAccountSync({
+  ...routeCtx,
+  getClientIp: (req) => getClientIp(req),
+  sessionCookie: (req, token) => sessionCookie(req, token),
+  getTunnelUrl: () => {
+    const st = ownTunnelSvc.status();
+    return st.publicUrl || (st.tempLink && st.tempLink.url) || null;
+  },
+});
 const billing = billingSvc.createBilling(routeCtx);
 const updatesSvc = updatesSvcModule.createUpdates(routeCtx);
 const productUsers = productUsersSvcModule.createProductUsers(routeCtx);
 const extraRoutes = [
+  accountSync.handler,
   productUsers.handler,
   ownTunnelSvc.handler,
   clusterSvc.handler,
@@ -528,6 +542,7 @@ const extraRoutes = [
   dbviewerSvc.createRoutes(routeCtx),
   updateSvc.createRoutes(routeCtx),
   portabilitySvc.createRoutes(routeCtx),
+  catalogSvc.createRoutes(routeCtx),
   updatesSvc.handler,
 ];
 
@@ -660,6 +675,7 @@ const server = http.createServer(async (req, res) => {
         || (pathname === '/api/stripe/webhook' && req.method === 'POST') // webhook: assinatura Stripe
         || pathname.startsWith('/api/cluster/node/') // nó: token próprio do aparelho
         || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
+        || (pathname === '/api/accountsync/pair' && req.method === 'POST') // pareamento: código uso único + senha admin conferida localmente
         || pathname.startsWith('/api/product-users/events') || pathname.startsWith('/api/product-users/commands') // apps: token de serviço próprio
         || (pathname === '/api/updates/manifest' && req.method === 'GET'); // manifesto OTA público assinado (sem segredos)
       if (!publicApi) {
@@ -1081,6 +1097,32 @@ const server = http.createServer(async (req, res) => {
           ' (esperado 401); updates-signing-key.json modo ' + keyMode);
       } catch (e) { push('updates_center', 'Atualizações: manifesto OTA público assinado sem segredos, admin exige login', 'not_verified', 'não consegui verificar: ' + e.message); }
 
+      // (m) entrar em outro aparelho: status exige admin, chaves do Supabase
+      // e chave privada do aparelho nunca voltam na resposta, config 600
+      try {
+        const noAuthSync = await call(base + '/api/accountsync/status');
+        const syncR = await call(base + '/api/accountsync/status', { headers: { Authorization: 'Bearer ' + adminToken } });
+        const storedSync = readJsonFile(path.join(DATA_DIR, 'accountsync.json'), {});
+        const syncSecrets = [storedSync.supabase && storedSync.supabase.anonKey,
+          storedSync.supabase && storedSync.supabase.serviceKey,
+          storedSync.device && storedSync.device.privateKeyPem]
+          .filter((v) => typeof v === 'string' && v.length > 0);
+        const leakedSync = syncSecrets.some((v) => syncR.text.includes(v));
+        let syncMode = 'ausente (nunca configurado)';
+        let syncBad = false;
+        try {
+          syncMode = (fs.statSync(path.join(DATA_DIR, 'accountsync.json')).mode & 0o777).toString(8);
+          syncBad = syncMode !== '600';
+        } catch (e) {}
+        const ok = noAuthSync.status === 401 && syncR.status === 200 && !leakedSync && !syncBad
+          && syncR.body && typeof syncR.body.hasAnonKey === 'boolean';
+        push('account_sync', 'Outro aparelho: status do Supabase/pareamento exige admin, chaves nunca voltam na resposta, config em modo 600',
+          ok ? 'pass' : 'fail',
+          'GET /api/accountsync/status sem token -> HTTP ' + noAuthSync.status + ' (esperado 401); com admin -> HTTP ' +
+          syncR.status + ', configurado=' + Boolean(syncR.body && syncR.body.configured) +
+          ', vazou chave=' + leakedSync + ' (' + syncSecrets.length + ' segredo(s) conferido(s)); accountsync.json modo ' + syncMode);
+      } catch (e) { push('account_sync', 'Outro aparelho: status do Supabase/pareamento exige admin, chaves nunca voltam na resposta, config em modo 600', 'not_verified', 'não consegui verificar: ' + e.message); }
+
       const pass = checks.filter((c) => c.status === 'pass').length;
       const fail = checks.filter((c) => c.status === 'fail').length;
       const notVerified = checks.filter((c) => c.status === 'not_verified').length;
@@ -1402,4 +1444,6 @@ server.listen(PORT, () => {
   setInterval(check, 6 * 60 * 60 * 1000).unref();
   // Central de Atualizações: escuta o GitHub dos apps no boot e a cada 15 min.
   updatesSvc.startPolling();
+  // Supabase (se conectado): ping anti-pausa + sync do registro a cada 12h.
+  accountSync.start();
 });

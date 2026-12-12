@@ -442,8 +442,10 @@ body{overscroll-behavior-y:auto}
       <div class="field"><label for="loginUser">Usuário</label><input id="loginUser" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
       <div class="field"><label for="loginPass">Senha</label><input id="loginPass" type="password" autocomplete="current-password"></div>
       <div class="field" id="loginPass2Wrap" style="display:none"><label for="loginPass2">Confirmar senha</label><input id="loginPass2" type="password" autocomplete="new-password"></div>
+      <div class="field" id="loginPairWrap" style="display:none"><label for="loginPairCode">Código de pareamento</label><input id="loginPairCode" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-FGHJK"></div>
       <p class="hint" id="loginHint" style="margin-bottom:14px"></p>
       <button class="btn btn-p full" type="submit" id="loginBtn" style="height:44px">Entrar</button>
+      <button class="btn full" type="button" id="loginPairToggle" style="height:40px;margin-top:8px">Tenho um código de pareamento</button>
     </form>
   </div>
 </div>
@@ -490,6 +492,7 @@ body{overscroll-behavior-y:auto}
     <section id="agendamentos"></section>
     <section id="backups"></section>
     <section id="ssh"></section>
+    <section id="servicos"></section>
     <section id="banco"></section>
     <section id="registros"></section>
     <section id="ia"></section>
@@ -727,6 +730,7 @@ const ICONS={
   pacotes:'M12 3l9 5v8l-9 5-9-5V8zM3 8l9 5 9-5M12 13v8',
   agendamentos:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   backups:'M12 3v10M7 8l5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+  servicos:'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 18a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM7 8h.01M7 18h.01',
   ssh:'M14 10a4 4 0 1 0-4 4c.5 0 1-.1 1.4-.3L21 23l3-3-2-2 2-2-2.6-2.6A4 4 0 0 0 14 10z',
   banco:'M12 3c-4.5 0-8 1-8 2.5S7.5 8 12 8s8-1 8-2.5S16.5 3 12 3zM4 5.5V12c0 1.5 3.5 2.5 8 2.5s8-1 8-2.5V5.5M4 12v6.5c0 1.5 3.5 2.5 8 2.5s8-1 8-2.5V12',
   registros:'M5 6h14M5 12h14M5 18h9',
@@ -740,7 +744,7 @@ const ICONS={
 const GROUPS=[
   {label:'Principal',tabs:[['inicio','Início'],['projetos','Projetos']]},
   {label:'Trabalho',tabs:[['editor','Editor'],['terminal','Terminal'],['arquivos','Arquivos']]},
-  {label:'Sistema',tabs:[['monitor','Monitor'],['portas','Portas'],['pacotes','Pacotes'],['agendamentos','Agendamentos'],['backups','Backups'],['ssh','SSH']]},
+  {label:'Sistema',tabs:[['monitor','Monitor'],['portas','Portas'],['pacotes','Pacotes'],['agendamentos','Agendamentos'],['backups','Backups'],['ssh','SSH'],['servicos','Serviços']]},
   {label:'Dados',tabs:[['banco','Banco'],['registros','Registros'],['ia','IA']]},
   {label:'Administração',tabs:[['usuarios','Usuários'],['atualizacoes','Atualizações'],['seguranca','Segurança'],['ajustes','Ajustes']]}
 ];
@@ -843,8 +847,24 @@ function showLogin(mode,msg){
   $('loginHint').textContent=setup?'A senha precisa ter no mínimo 8 caracteres, com letra e número.':'';
   const err=$('loginErr');
   if(msg){err.textContent=msg;err.classList.add('show')}else{err.textContent='';err.classList.remove('show')}
+  if(!setup){
+    let pairCode='';
+    try{pairCode=new URLSearchParams(location.search).get('parear')||''}catch(e){}
+    if(pairCode){
+      $('loginPairCode').value=pairCode;
+      $('loginPairWrap').style.display='';
+      $('loginSub').textContent='Aparelho novo: confira o código de pareamento e digite o usuário e a senha do admin. O código só funciona uma vez.';
+      try{history.replaceState(null,'',location.pathname+location.hash)}catch(e){}
+    }
+  }
   $('loginUser').focus();
 }
+$('loginPairToggle').addEventListener('click',()=>{
+  const wrap=$('loginPairWrap');
+  const show=wrap.style.display==='none';
+  wrap.style.display=show?'':'none';
+  if(show)$('loginPairCode').focus();
+});
 $('loginForm').addEventListener('submit',async e=>{
   e.preventDefault();
   const user=$('loginUser').value.trim(),pass=$('loginPass').value;
@@ -856,13 +876,16 @@ $('loginForm').addEventListener('submit',async e=>{
   if(setup&&pass!==$('loginPass2').value)return fail('As senhas não conferem.');
   const b=$('loginBtn');b.disabled=true;
   try{
-    const d=await postJson(setup?'/api/auth/setup':'/api/auth/login',{username:user,password:pass});
+    const pairCode=setup?'':$('loginPairCode').value.trim();
+    const d=pairCode
+      ? await postJson('/api/accountsync/pair',{code:pairCode,username:user,password:pass,label:'Aparelho pareado'})
+      : await postJson(setup?'/api/auth/setup':'/api/auth/login',{username:user,password:pass});
     if(d.token)saveToken(d.token);
     currentUser=d.user||{username:user,role:setup?'admin':'user'};
     isAdmin=currentUser.role==='admin';showApp();
-    aviso(setup?'Administrador criado. Bem-vindo.':'Login feito.');
+    aviso(setup?'Administrador criado. Bem-vindo.':(pairCode?'Aparelho pareado. Bem-vindo.':'Login feito.'));
   }catch(ex){
-    if(ex.code===401)fail('Usuário ou senha incorretos.');
+    if(ex.code===401)fail(pairCode?'Código ou senha inválidos. Gere um código novo no painel da VPS.':'Usuário ou senha incorretos.');
     else if(ex.code===0)fail('Backend offline — rode node server.js no Termux.');
     else if(ex.code===404)fail('Este backend ainda não tem login (rota ausente). Atualize o servidor.');
     else fail(ex.message||'Falha ao entrar.');
@@ -2070,6 +2093,53 @@ LOADERS.ssh=async()=>{
 
 /* ---------- Banco ---------- */
 let dbTable='',dbOffset=0;const DB_LIMIT=25;
+
+/* ---------- Serviços (catálogo de um clique) ---------- */
+LOADERS.servicos=async()=>{
+  const sec=$('servicos');clear(sec);
+  pageHead(sec,'Sistema','Serviços','Catálogo de um clique: instalar, iniciar, parar e ver log (admin). O que não roda aqui vem declarado, sem fingir.',[btn('Atualizar','',()=>LOADERS.servicos())]);
+  const box=el('div');sec.appendChild(box);loadingBox(box);
+  let d;
+  try{d=await api('/api/catalog')}
+  catch(e){if(e.code!==401)errorBox(box,e,()=>LOADERS.servicos());return}
+  if(currentScreen!=='servicos')return;
+  clear(box);
+  const v=d.vitals||{};
+  const vg=el('div','grid3');
+  vg.appendChild(statCard(v.battery?v.battery.percent+'%':'—','Bateria'+(v.battery&&v.battery.status?' • '+v.battery.status:'')));
+  vg.appendChild(statCard(v.temperatureC!=null?v.temperatureC+' °C':'—','Temperatura'));
+  vg.appendChild(statCard(v.memory?v.memory.usedMB+' / '+v.memory.totalMB+' MB':'—','Memória'));
+  vg.appendChild(statCard(v.disk?v.disk.freeGB+' GB livres':'—','Armazenamento'));
+  box.appendChild(vg);
+  const grid=el('div','grid3');
+  for(const sv of d.services||[]){
+    const c=card();
+    const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
+    title.appendChild(el('h3',null,sv.name));
+    title.appendChild(pill(sv.running?'pill-ok':(sv.installed?'pill-info':'pill-mut'),sv.running?'Rodando':(sv.installed?'Instalado':'Não instalado')));
+    if(sv.support==='manual')title.appendChild(pill('pill-warn','Manual'));
+    if(sv.support==='inviavel')title.appendChild(pill('pill-err','Não roda aqui'));
+    c.appendChild(title);
+    c.appendChild(el('p','card-sub',sv.desc+(sv.port?' Porta '+sv.port+'.':'')));
+    if(sv.note)c.appendChild(el('div','notice notice-info',sv.note));
+    const acts=el('div');acts.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:10px';
+    const act=async(action,label)=>{
+      workStart(label+' '+sv.name+'…');
+      try{await postJson('/api/catalog/'+sv.id+'/'+action,{});workEnd(true,sv.name+': pronto');aviso(sv.name+': '+label.toLowerCase()+' concluído.');LOADERS.servicos()}
+      catch(e){workEnd(false,'Falhou');aviso(errText(e))}
+    };
+    if(sv.canInstall)acts.appendChild(btn('Instalar','btn-p',()=>act('install','Instalando')));
+    if(sv.canStart)acts.appendChild(btn('Iniciar','btn-p',()=>act('start','Iniciando')));
+    if(sv.canStop)acts.appendChild(btn('Parar','btn-danger',()=>act('stop','Parando')));
+    if(sv.support==='builtin'||sv.installed)acts.appendChild(btn('Log','',async()=>{
+      try{const r=await api('/api/catalog/'+sv.id+'/logs');await confirmDlg('Log — '+sv.name,(r.log||'').slice(-1500),'Fechar')}
+      catch(e){aviso(errText(e))}
+    }));
+    c.appendChild(acts);
+    grid.appendChild(c);
+  }
+  box.appendChild(grid);
+};
 LOADERS.banco=async()=>{
   const sec=$('banco');clear(sec);
   pageHead(sec,'Dados','Banco de dados','Tabelas do banco interno (somente leitura) e valores guardados.',[btn('Atualizar','',()=>LOADERS.banco())]);
@@ -2622,6 +2692,10 @@ LOADERS.ajustes=async()=>{
   const ownBox=el('div');ownBox.style.marginTop='12px';ownCard.appendChild(ownBox);sec.appendChild(ownCard);
   loadOwnTunnel(ownBox);
 
+  const syncCard=card('Entrar em outro aparelho','Pareie um celular ou computador novo com código/QR (vale 10 minutos, uso único, senha do admin conferida aqui na VPS) e, se quiser, registre este aparelho no seu Supabase gratuito para achar o link de qualquer lugar. Senha nunca sai daqui — nem para o Supabase.');
+  const syncBox=el('div');syncBox.style.marginTop='12px';syncCard.appendChild(syncBox);sec.appendChild(syncCard);
+  loadAccountSync(syncBox);
+
   const clusterCard=card('Dispositivos trabalhando juntos','Outros aparelhos entram com código e executam tarefas da fila com a própria CPU, RAM e disco. Mais aparelhos = mais tarefas ao mesmo tempo.');
   const clusterBox=el('div');clusterBox.style.marginTop='12px';clusterCard.appendChild(clusterBox);sec.appendChild(clusterCard);
   loadCluster(clusterBox);
@@ -2708,6 +2782,137 @@ async function loadConnections(box){
     cardEl.appendChild(row);
     if(def.id==='stripe')renderStripeExtras(cardEl,c,box);
     box.appendChild(cardEl);
+  }
+}
+/* ---------- Entrar em outro aparelho (Supabase + pareamento) ---------- */
+async function loadAccountSync(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador pode parear aparelhos e conectar o Supabase.'));return}
+  loadingBox(box,'Carregando…');
+  let d;
+  try{d=await api('/api/accountsync/status')}
+  catch(e){errorBox(box,e,()=>loadAccountSync(box));return}
+  clear(box);
+  const st=el('p','mu');
+  st.appendChild(el('span','dot'+(d.configured?' on':'')));
+  st.appendChild(document.createTextNode(d.configured
+    ? ' Supabase conectado'+(d.supabaseUrl?' — '+d.supabaseUrl.replace('https://',''):'')+(d.hasServiceKey?' (com service_role no servidor)':' (só chave anon)')
+    : ' Supabase não conectado — o pareamento abaixo funciona mesmo assim, pelo link do túnel.'));
+  box.appendChild(st);
+  if(d.device)box.appendChild(el('p','mu small','Este aparelho: '+d.device.label+' • fingerprint '+String(d.device.fingerprint||'').slice(0,16)+'…'));
+  if(d.lastSync)box.appendChild(el('p','mu small','Último registro no Supabase: '+fmtDate(d.lastSync.at)+(d.lastSync.ok?' — ok':' — falhou: '+(d.lastSync.error||''))));
+  if(d.lastPing)box.appendChild(el('p','mu small','Último ping anti-pausa: '+fmtDate(d.lastPing.at)+(d.lastPing.ok?' — ok':' — falhou: '+(d.lastPing.error||''))));
+  if(d.syncWarning)box.appendChild(el('div','notice notice-warn',d.syncWarning));
+  box.appendChild(el('p','mu small','Passo a passo completo (retomar o projeto "MORAIS AI", colar o schema, copiar as chaves): arquivo SUPABASE.md no repositório da VPS. Chave só aqui no painel — nunca no chat, nunca em app.'));
+
+  const urlI=document.createElement('input');urlI.className='grow mono';urlI.placeholder='URL do projeto (https://SEU-PROJETO.supabase.co)';
+  urlI.setAttribute('aria-label','URL do projeto Supabase');urlI.value=d.supabaseUrl||'';
+  const urlRow=el('div','toolbar');urlRow.style.marginTop='12px';urlRow.appendChild(urlI);box.appendChild(urlRow);
+  const anonI=document.createElement('input');anonI.type='password';anonI.className='grow';
+  anonI.placeholder=d.hasAnonKey?'Chave anon/public guardada — cole para trocar':'Chave anon/public (Settings > API)';
+  anonI.setAttribute('aria-label','Chave anon do Supabase');
+  const anonRow=el('div','toolbar');anonRow.style.marginTop='8px';anonRow.appendChild(anonI);box.appendChild(anonRow);
+  const svcI=document.createElement('input');svcI.type='password';svcI.className='grow';
+  svcI.placeholder=d.hasServiceKey?'service_role guardada no servidor — cole para trocar':'service_role (opcional, só p/ sincronizar o registro)';
+  svcI.setAttribute('aria-label','Chave service_role do Supabase (opcional)');
+  const svcRow=el('div','toolbar');svcRow.style.marginTop='8px';svcRow.appendChild(svcI);box.appendChild(svcRow);
+
+  const actions=el('div','toolbar');actions.style.marginTop='12px';
+  actions.appendChild(btn(d.configured?'Salvar e sincronizar':'Conectar Supabase','btn-p',async()=>{
+    const body={url:urlI.value.trim()};
+    if(anonI.value.trim())body.anonKey=anonI.value.trim();
+    if(svcI.value.trim())body.serviceKey=svcI.value.trim();
+    if(!body.url){aviso('Cole a URL do projeto Supabase.');urlI.focus();return}
+    if(!d.hasAnonKey&&!body.anonKey){aviso('Cole a chave anon/public.');anonI.focus();return}
+    try{
+      const r=await postJson('/api/accountsync/config',body);
+      anonI.value='';svcI.value='';
+      aviso(r.sync&&r.sync.ok?'Supabase conectado e aparelho registrado.':'Supabase conectado, mas o registro falhou — veja o aviso no card.');
+    }catch(e){aviso(errText(e))}
+    loadAccountSync(box);
+  }));
+  if(d.configured){
+    actions.appendChild(btn('Sincronizar agora','',async()=>{
+      try{await postJson('/api/accountsync/sync',{});aviso('Registro do aparelho atualizado no Supabase.')}
+      catch(e){aviso(errText(e))}
+      loadAccountSync(box);
+    }));
+    actions.appendChild(btn('Desconectar','btn-danger',async()=>{
+      if(!await confirmDlg('Desconectar Supabase','As chaves guardadas neste aparelho são apagadas. O login pelo túnel e o pareamento continuam funcionando. Desconectar?','Desconectar'))return;
+      try{await postJson('/api/accountsync/disconnect',{});aviso('Supabase desconectado. Chaves apagadas deste aparelho.')}
+      catch(e){aviso(errText(e))}
+      loadAccountSync(box);
+    }));
+  }
+  box.appendChild(actions);
+
+  const pairBox=el('div');pairBox.style.marginTop='16px';
+  pairBox.appendChild(el('h3',null,'Parear aparelho novo'));
+  pairBox.appendChild(el('p','mu small','Gera um código que vale 10 minutos e só funciona uma vez. No outro aparelho: aponte a câmera para o QR ou digite o código + usuário e senha do admin.'));
+  if(d.pairing&&d.pairing.active)pairBox.appendChild(el('p','mu small','Já existe um código ativo até '+fmtDate(d.pairing.expiresAt)+' — gerar outro invalida o anterior.'));
+  const pairResult=el('div');pairResult.style.marginTop='12px';
+  const pairRow=el('div','toolbar');
+  pairRow.appendChild(btn('Gerar código de pareamento','btn-p',async()=>{
+    try{
+      const r=await postJson('/api/accountsync/pairing',{});
+      clear(pairResult);
+      const codeEl=el('p','mono',r.code);codeEl.style.fontSize='28px';codeEl.style.fontWeight='700';codeEl.style.letterSpacing='.08em';
+      pairResult.appendChild(codeEl);
+      pairResult.appendChild(el('p','mu small','Vale até '+fmtDate(r.expiresAt)+' e só funciona uma vez. '+(r.note||'')));
+      if(r.qrSvg){
+        const qrRow=el('div','row');
+        qrRow.appendChild(qrImg(r.qrSvg,180));
+        const cap=el('div','grow');
+        cap.appendChild(el('h3',null,'Abrir no outro aparelho'));
+        cap.appendChild(el('p','mu',r.pairUrl?'Aponte a câmera para o QR Code. Abre o painel com o código preenchido — é só digitar usuário e senha do admin.':'Este QR guarda só o código. Com o nosso túnel ligado, o QR passa a abrir o painel direto no outro aparelho.'));
+        qrRow.appendChild(cap);
+        pairResult.appendChild(qrRow);
+      }
+      if(r.pairUrl){
+        const linkRow=el('div','toolbar');
+        const linkI=document.createElement('input');linkI.className='grow mono';linkI.readOnly=true;linkI.value=r.pairUrl;
+        linkI.setAttribute('aria-label','Link de pareamento');
+        linkRow.appendChild(linkI);
+        linkRow.appendChild(copyBtn(r.pairUrl,'Copiar link'));
+        pairResult.appendChild(linkRow);
+      }
+    }catch(e){aviso(errText(e))}
+  }));
+  pairBox.appendChild(pairRow);
+  pairBox.appendChild(pairResult);
+  box.appendChild(pairBox);
+
+  const devBox=el('div');devBox.style.marginTop='16px';
+  devBox.appendChild(el('h3',null,'Aparelhos'));
+  const devList=el('div');devList.style.marginTop='8px';devBox.appendChild(devList);
+  box.appendChild(devBox);
+  try{
+    const dd=await api('/api/accountsync/devices');
+    clear(devList);
+    if(dd.remoteError)devList.appendChild(el('p','mu small','Não consegui ler os aparelhos do Supabase: '+dd.remoteError));
+    const fonte={este:'este aparelho',pareado:'pareado aqui',supabase:'registro no Supabase'};
+    for(const dev of (dd.devices||[])){
+      const row=el('div','row');
+      const info=el('div','grow');
+      info.appendChild(el('h3',null,dev.label||dev.id));
+      info.appendChild(el('span','mu',(fonte[dev.source]||dev.source)
+        +(dev.adminUsername?' • admin '+dev.adminUsername:'')
+        +(dev.lastSeenAt?' • visto '+fmtDate(dev.lastSeenAt):'')
+        +(dev.revokedAt?' • revogado '+fmtDate(dev.revokedAt):'')));
+      if(dev.tunnelUrl&&dev.source==='supabase')info.appendChild(el('div','mu small mono',dev.tunnelUrl));
+      row.appendChild(info);
+      if(dev.source!=='este'&&!dev.revokedAt)row.appendChild(btn('Revogar','btn-sm btn-danger',async()=>{
+        if(!await confirmDlg('Revogar aparelho','"'+(dev.label||dev.id)+'" perde o acesso'+(dev.source==='pareado'?' e a sessão dele cai na hora':' no registro do Supabase')+'. Revogar?','Revogar'))return;
+        try{await postJson('/api/accountsync/devices/'+encodeURIComponent(dev.id)+'/revoke',{});aviso('Aparelho revogado.')}
+        catch(e){aviso(errText(e))}
+        loadAccountSync(box);
+      }));
+      devList.appendChild(row);
+    }
+    if(!(dd.devices||[]).length)devList.appendChild(el('p','mu','Nenhum aparelho ainda.'));
+  }catch(e){
+    clear(devList);
+    devList.appendChild(el('p','mu','Aparelhos indisponíveis: '+errText(e)));
   }
 }
 /* ---------- Acesso remoto ---------- */
