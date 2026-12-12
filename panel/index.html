@@ -472,8 +472,8 @@ body{overscroll-behavior-y:auto}
   <div id="main"><div class="page">
     <div class="notice notice-warn" id="offlineBar" role="status">Servidor da VPS não respondeu — ele religa sozinho, aguarde alguns segundos e recarregue. Se continuar, toque em Log no topo do app.</div>
     <div class="notice notice-info" id="updateBar" role="status">
-      <span class="grow" id="updateText">Há uma atualização disponível, deseja atualizar?</span>
-      <button class="btn btn-p btn-sm" id="updateNow">Atualizar</button>
+      <span class="grow" id="updateText">Nova Atualização Disponível — deseja atualizar?</span>
+      <button class="btn btn-p btn-sm" id="updateNow">Agora</button>
       <button class="btn btn-sm" id="updateLater">Depois</button>
     </div>
     <div class="notice notice-info" id="queueBar" role="status">
@@ -929,7 +929,7 @@ async function checkUpdateBanner(){
   try{
     const d=await api('/api/update/status');
     if(d&&d.updateAvailable){
-      $('updateText').textContent='Há uma atualização disponível'+(d.behind?' ('+d.behind+' commit'+(d.behind>1?'s':'')+' atrás)':'')+', deseja atualizar?';
+      $('updateText').textContent='Nova Atualização Disponível — deseja atualizar?';
       $('updateBar').classList.add('show');
     }else $('updateBar').classList.remove('show');
   }catch(e){$('updateBar').classList.remove('show')}
@@ -940,7 +940,7 @@ $('updateNow').addEventListener('click',async()=>{
   const b=$('updateNow');b.disabled=true;b.textContent='Atualizando…';
   workStart('Baixando atualização e reiniciando…');
   try{await postJson('/api/update/apply',{confirm:true})}
-  catch(e){if(e.code!==0){workEnd(false,'Atualização falhou');aviso(errText(e));b.disabled=false;b.textContent='Atualizar';return}}
+  catch(e){if(e.code!==0){workEnd(false,'Atualização falhou');aviso(errText(e));b.disabled=false;b.textContent='Agora';return}}
   $('updateText').textContent='Atualizando e reiniciando o servidor… aguardando voltar.';
   const t0=Date.now();
   const poll=async()=>{
@@ -948,7 +948,7 @@ $('updateNow').addEventListener('click',async()=>{
       const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include'});
       if(r.ok||r.status===401){workEnd(true,'Servidor de volta');aviso('Servidor de volta. Recarregando o painel.');location.reload();return}
     }catch(e){}
-    if(Date.now()-t0>120000){workEnd(false,'Servidor não voltou em 2 min');$('updateText').textContent='O servidor ainda não voltou depois de 2 minutos. Verifique o Termux e recarregue a página.';b.disabled=false;b.textContent='Atualizar';return}
+    if(Date.now()-t0>120000){workEnd(false,'Servidor não voltou em 2 min');$('updateText').textContent='O servidor ainda não voltou depois de 2 minutos. Verifique o Log do app e recarregue a página.';b.disabled=false;b.textContent='Agora';return}
     setTimeout(poll,2000);
   };
   setTimeout(poll,2500);
@@ -2660,11 +2660,10 @@ LOADERS.ajustes=async()=>{
     try{
       const d=await api('/api/update/check');clear(updBox);
       if(d.error)updBox.appendChild(el('div','notice notice-warn','Verificação com erro: '+d.error));
-      if(d.isRepo===false){updBox.appendChild(el('p','mu','Esta instalação não é um repositório Git — atualização automática indisponível.'));return}
       const rows=[
-        ['Branch',d.branch||'—'],['Versão local (HEAD)',d.localHead?String(d.localHead).slice(0,12):'—'],
+        ['Modo',d.mode==='tarball'?'Dentro do app (GitHub)':'Git'],['Branch',d.branch||'—'],['Versão local (HEAD)',d.localHead?String(d.localHead).slice(0,12):'—'],
         ['Versão remota',d.remoteHead?String(d.remoteHead).slice(0,12):'—'],
-        ['Commits atrás',d.behind!=null?String(d.behind):'—'],['Commits à frente',d.ahead!=null?String(d.ahead):'—'],
+        ['Commits atrás',d.behindKnown===false?'—':(d.behind!=null?String(d.behind):'—')],['Commits à frente',d.ahead!=null?String(d.ahead):'—'],
         ['Atualização disponível',d.updateAvailable?'Sim':'Não']
       ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
       updBox.appendChild(tableWrap(['Item','Valor'],rows,true));

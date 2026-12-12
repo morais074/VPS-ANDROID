@@ -7,16 +7,23 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 /**
- * Checa atualizacao no GitHub (morais074/VPS-ANDROID):
- * 1) releases/latest -> se a tag for maior que a versao instalada, oferece o APK da release.
- * 2) commits/main    -> se o SHA mudou desde a ultima checagem, avisa que ha codigo novo.
- * Sem release publicada, o botao "Agora" abre a pagina de releases/commits.
+ * Atualização dentro do app, sem reinstalar manualmente:
+ * 1) Release nova no GitHub com APK da arquitetura -> "Agora" baixa o APK
+ *    aqui dentro e abre o instalador do Android (1 toque de confirmação).
+ * 2) Só código novo (commit) -> "Agora" manda o painel aplicar pelo
+ *    banner (tarball do GitHub, dados preservados).
+ * O repositório é PRIVADO: usa o token já conectado no painel
+ * (filesDir/vps/data/github.json). Sem token, erro honesto.
  */
 public final class UpdateChecker {
     public static final String REPO = "morais074/VPS-ANDROID";
@@ -24,12 +31,28 @@ public final class UpdateChecker {
     public static final String RELEASES_URL = "https://github.com/" + REPO + "/releases";
 
     public interface Callback {
-        void onUpdate(String title, String message, String downloadUrl, String seenKey);
+        /** apkAssetUrl != null: baixar e instalar APK. Senão: código pelo painel. */
+        void onUpdate(String title, String message, String apkAssetUrl, String seenKey);
         void onUpToDate(String message);
+        void onError(String message);
+    }
+    public interface DownloadCallback {
+        void onProgress(String message);
+        void onDone(File apk);
         void onError(String message);
     }
 
     private UpdateChecker() {}
+
+    static String githubToken(Context ctx) {
+        try {
+            File f = new File(Bootstrap.serverDir(ctx), "data/github.json");
+            JSONObject j = new JSONObject(new String(
+                    Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            String t = j.optString("token", "");
+            return t.isEmpty() ? null : t;
+        } catch (Exception e) { return null; }
+    }
 
     public static void check(Context ctx, boolean manual, Callback cb) {
         new Thread(() -> {
@@ -37,43 +60,55 @@ public final class UpdateChecker {
                 SharedPreferences prefs = ctx.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE);
                 String installed = ctx.getPackageManager()
                         .getPackageInfo(ctx.getPackageName(), 0).versionName;
+                String token = githubToken(ctx);
+                String arch = Bootstrap.arch(ctx);
 
-                // 1) Release mais recente (pode nao existir ainda -> 404, segue p/ commit)
+                // 1) Release mais recente com APK desta arquitetura
                 try {
-                    JSONObject rel = getJson(API + "/releases/latest");
+                    JSONObject rel = getJson(API + "/releases/latest", token);
                     String tag = rel.optString("tag_name", "").replaceFirst("^[vV]", "");
                     if (!tag.isEmpty() && isNewer(tag, installed)) {
-                        String url = rel.optString("html_url", RELEASES_URL);
+                        String assetUrl = null;
                         JSONArray assets = rel.optJSONArray("assets");
                         if (assets != null) {
                             for (int i = 0; i < assets.length(); i++) {
                                 JSONObject a = assets.getJSONObject(i);
-                                if (a.optString("name").toLowerCase().endsWith(".apk")) {
-                                    url = a.optString("browser_download_url", url);
+                                String name = a.optString("name").toLowerCase();
+                                if (name.endsWith(".apk") && arch != null && name.contains(arch)) {
+                                    // URL da API (autenticada) p/ repo privado.
+                                    assetUrl = a.optString("url", "");
                                     break;
                                 }
                             }
                         }
                         String key = "release:" + tag;
-                        if (manual || !key.equals(prefs.getString("dismissed_update", ""))) {
+                        if (assetUrl != null && !assetUrl.isEmpty()
+                                && (manual || !key.equals(prefs.getString("dismissed_update", "")))) {
                             cb.onUpdate("Nova Atualização Disponível",
-                                    "Versão " + tag + " disponível (instalada: " + installed + ").\n\nDeseja atualizar?",
-                                    url, key);
+                                    "Versão " + tag + " do app disponível (instalada: " + installed
+                                            + ").\n\nDeseja atualizar? O app baixa e abre o instalador; "
+                                            + "seus dados, projetos e conexões ficam.",
+                                    assetUrl, key);
                             return;
                         }
                     }
                 } catch (Exception ignored) { /* sem release: checa commit */ }
 
-                // 2) Ultimo commit da main
-                JSONObject commit = getJson(API + "/commits/main");
+                // 2) Código novo na main: quem aplica é o painel (tarball).
+                JSONObject commit = getJson(API + "/commits/main", token);
                 String sha = commit.optString("sha", "");
                 String shortSha = sha.length() > 7 ? sha.substring(0, 7) : sha;
                 String msg = "";
                 JSONObject c = commit.optJSONObject("commit");
                 if (c != null) msg = c.optString("message", "").split("\n")[0];
+                // Commit já aplicado pelo painel não alarma de novo.
+                String applied = appliedCommit(ctx);
+                if (sha.equals(applied)) {
+                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
+                    return;
+                }
                 String known = prefs.getString("last_known_sha", "");
-                if (known.isEmpty()) {
-                    // Primeira checagem: grava a base sem alarmar.
+                if (known.isEmpty() && applied == null) {
                     prefs.edit().putString("last_known_sha", sha).apply();
                     if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
                     return;
@@ -84,26 +119,89 @@ public final class UpdateChecker {
                         cb.onUpdate("Nova Atualização Disponível",
                                 "Novo código no GitHub (commit " + shortSha + ")"
                                         + (msg.isEmpty() ? "" : ":\n" + msg)
-                                        + "\n\nDeseja atualizar? \"Agora\" abre a página de download; o servidor no Termux atualiza pelo painel/VPS.",
-                                RELEASES_URL, key);
+                                        + "\n\nDeseja atualizar? Atualiza dentro do app, "
+                                        + "sem reinstalar e sem perder dados.",
+                                null, key);
                         return;
                     }
                 }
                 if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ", commit " + shortSha + ").");
             } catch (Exception e) {
-                if (manual) cb.onError("Não consegui checar atualização: " + e.getMessage());
+                if (manual) cb.onError("Não consegui checar atualização: " + friendly(e));
             }
         }, "update-check").start();
     }
 
-    private static JSONObject getJson(String url) throws Exception {
+    private static String appliedCommit(Context ctx) {
+        try {
+            File f = new File(Bootstrap.serverDir(ctx), ".code-commit");
+            String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            return s.matches("[0-9a-f]{40}") ? s : null;
+        } catch (Exception e) { return null; }
+    }
+
+    private static String friendly(Exception e) {
+        String m = String.valueOf(e.getMessage());
+        if (m.contains("HTTP 404")) {
+            return "GitHub respondeu 404 — conecte o GitHub em Ajustes > Conexões (repositório privado).";
+        }
+        return m;
+    }
+
+    /** Baixa o APK da release (autenticado) p/ cacheDir/updates. */
+    public static void downloadApk(Context ctx, String assetApiUrl, DownloadCallback cb) {
+        new Thread(() -> {
+            try {
+                cb.onProgress("Baixando atualização…");
+                HttpURLConnection conn = open(assetApiUrl, githubToken(ctx));
+                conn.setRequestProperty("Accept", "application/octet-stream");
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                if (code != 200) throw new Exception("GitHub respondeu HTTP " + code);
+                File dir = new File(ctx.getCacheDir(), "updates");
+                dir.mkdirs();
+                String arch = Bootstrap.arch(ctx);
+                File out = new File(dir, "morais-vps-" + (arch == null ? "update" : arch) + ".apk");
+                long total = 0;
+                byte[] head = new byte[2];
+                try (InputStream in = conn.getInputStream();
+                     FileOutputStream fos = new FileOutputStream(out)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        if (total == 0 && n >= 2) { head[0] = buf[0]; head[1] = buf[1]; }
+                        fos.write(buf, 0, n);
+                        total += n;
+                        if (total > 300L * 1024 * 1024) throw new Exception("APK grande demais");
+                    }
+                } finally { conn.disconnect(); }
+                // APK é ZIP: magic PK + tamanho mínimo. Assinatura quem
+                // confere é o instalador do Android (mesma chave ou recusa).
+                if (total < 1024 * 1024 || head[0] != 'P' || head[1] != 'K') {
+                    out.delete();
+                    throw new Exception("download não parece um APK válido (" + total + " bytes)");
+                }
+                cb.onDone(out);
+            } catch (Exception e) {
+                cb.onError("Falha ao baixar atualização: " + friendly(e));
+            }
+        }, "update-download").start();
+    }
+
+    private static HttpURLConnection open(String url, String token) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(8000);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(120000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
         conn.setRequestProperty("User-Agent", "VPS-MORAIS-Android");
+        if (token != null) conn.setRequestProperty("Authorization", "Bearer " + token);
+        return conn;
+    }
+
+    private static JSONObject getJson(String url, String token) throws Exception {
+        HttpURLConnection conn = open(url, token);
         int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("GitHub respondeu HTTP " + code);
+        if (code != 200) { conn.disconnect(); throw new Exception("GitHub respondeu HTTP " + code); }
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(
                 new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {

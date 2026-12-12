@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="br.morais.vps"
-    android:versionCode="5"
-    android:versionName="2.0.3">
+    android:versionCode="6"
+    android:versionName="2.0.4">
 
     <!-- targetSdk 28 DE PROPOSITO: o servidor roda DENTRO do app a partir de
          um prefixo estilo Termux extraido em filesDir/usr (Node, git, python).
@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Atualizacao dentro do app: baixar APK novo e abrir o instalador -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="@string/app_name"
@@ -40,6 +42,11 @@
         <service
             android:name=".ServerService"
             android:exported="false" />
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="br.morais.vps.apkprovider"
+            android:exported="true"
+            android:grantUriPermissions="true" />
         <service
             android:name=".KeepAliveService"
             android:exported="false" />

@@ -24,6 +24,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -43,6 +44,10 @@ public class MainActivity extends Activity {
     private WebView web;
     private ProgressBar progress;
     private LinearLayout root;
+    private ScrollView statusScroll;
+    private TextView statusText;
+    private volatile int waitGeneration;
+    private volatile boolean panelUp;
     private ValueCallback<Uri[]> fileCallback;
 
     @Override
@@ -78,7 +83,11 @@ public class MainActivity extends Activity {
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        bar.addView(barButton("Recarregar", v -> { if (web != null) web.reload(); }));
+        bar.addView(barButton("Recarregar", v -> {
+            if (panelUp && web != null) web.reload();
+            else loadPanelWhenReady(prefs.getString("panel_url", DEFAULT_URL));
+        }));
+        bar.addView(barButton("Log", v -> showLogScreen()));
         bar.addView(barButton("Config", v -> showSettings()));
         root.addView(bar);
 
@@ -88,7 +97,19 @@ public class MainActivity extends Activity {
         root.addView(progress, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
+        statusText = new TextView(this);
+        statusText.setTextColor(Color.parseColor("#111111"));
+        statusText.setTextSize(13);
+        statusText.setTypeface(android.graphics.Typeface.MONOSPACE);
+        statusText.setPadding(dp(20), dp(20), dp(20), dp(20));
+        statusText.setTextIsSelectable(true);
+        statusScroll = new ScrollView(this);
+        statusScroll.addView(statusText);
+        root.addView(statusScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         web = new WebView(this);
+        web.setVisibility(View.GONE);
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setupWebView();
@@ -126,6 +147,7 @@ public class MainActivity extends Activity {
 
     private void showSettings() {
         String[] items = {
+                "Ver log de inicialização",
                 "Reiniciar servidor (dentro do app)",
                 "Parar servidor",
                 "Trocar endereço do painel",
@@ -136,7 +158,8 @@ public class MainActivity extends Activity {
                 .setTitle("Configurações")
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 0: {
+                        case 0: showLogScreen(); break;
+                        case 1: {
                             Intent i = new Intent(this, ServerService.class)
                                     .setAction(ServerService.ACTION_RESTART);
                             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
@@ -145,14 +168,14 @@ public class MainActivity extends Activity {
                             loadPanelWhenReady(prefs.getString("panel_url", DEFAULT_URL));
                             break;
                         }
-                        case 1: {
+                        case 2: {
                             Intent i = new Intent(this, ServerService.class)
                                     .setAction(ServerService.ACTION_STOP);
                             startService(i);
                             Toast.makeText(this, "Servidor parado.", Toast.LENGTH_SHORT).show();
                             break;
                         }
-                        case 2: {
+                        case 3: {
                             EditText input = urlInput(prefs.getString("panel_url", DEFAULT_URL));
                             new AlertDialog.Builder(this)
                                     .setTitle("Endereço do painel")
@@ -163,8 +186,8 @@ public class MainActivity extends Activity {
                                     .show();
                             break;
                         }
-                        case 3: checkUpdates(true); break;
-                        case 4:
+                        case 4: checkUpdates(true); break;
+                        case 5:
                             CookieManager.getInstance().removeAllCookies(ok -> {
                                 CookieManager.getInstance().flush();
                                 Toast.makeText(this, "Sessão limpa. Faça login de novo.", Toast.LENGTH_LONG).show();
@@ -253,17 +276,10 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (!req.isForMainFrame()) return;
-                String url = prefs.getString("panel_url", DEFAULT_URL);
-                String html = "<html><body style='font-family:sans-serif;background:#F7F2E9;"
-                        + "color:#111;padding:32px 24px'>"
-                        + "<h2>Painel não respondeu</h2>"
-                        + "<p>Não consegui abrir <b>" + url + "</b>.</p>"
-                        + "<p>O servidor roda dentro do app e sobe sozinho. "
-                        + "Se ele ainda está ligando, espere e toque em <b>Recarregar</b>.</p>"
-                        + "<p>Se não voltar, toque em <b>Config</b> e depois "
-                        + "<b>Reiniciar servidor</b>.</p>"
-                        + "</body></html>";
-                view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+                panelUp = false;
+                BootLog.append(MainActivity.this, "Painel nao respondeu: "
+                        + err.getDescription() + " (" + err.getErrorCode() + ")");
+                showLogScreen();
             }
         });
 
@@ -297,20 +313,45 @@ public class MainActivity extends Activity {
     }
 
     private void loadPanel(String url) {
+        panelUp = true;
+        statusScroll.setVisibility(View.GONE);
+        web.setVisibility(View.VISIBLE);
         web.loadUrl(url);
     }
 
-    /** Mostra tela de ligando e so abre o painel quando o servidor responder. */
+    /** Tela de log: status atual + log de inicializacao + log do servidor. */
+    private String logScreenText() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("VPS MORAIS — inicialização\n\n");
+        String status = BootLog.readStatus(this);
+        sb.append("Status: ").append(status.isEmpty() ? "(aguardando)" : status).append("\n\n");
+        String boot = BootLog.tail(BootLog.logFile(this), 60);
+        if (!boot.isEmpty()) sb.append("--- log de inicialização ---\n").append(boot).append("\n\n");
+        java.io.File serverLog = new java.io.File(Bootstrap.serverDir(this), "logs/apk-server.log");
+        String srv = BootLog.tail(serverLog, 40);
+        if (!srv.isEmpty()) sb.append("--- log do servidor ---\n").append(srv).append("\n\n");
+        sb.append("Se travar aqui, toque em Config > Reiniciar servidor.\n");
+        sb.append("Se o erro continuar, mande print desta tela.");
+        return sb.toString();
+    }
+
+    private void showLogScreen() {
+        panelUp = false;
+        web.setVisibility(View.GONE);
+        statusScroll.setVisibility(View.VISIBLE);
+        statusText.setText(logScreenText());
+    }
+
+    /** Tela de ligando com log ao vivo; abre o painel quando responder. */
     private void loadPanelWhenReady(String url) {
-        web.loadDataWithBaseURL(null,
-                "<html><body style='font-family:sans-serif;background:#F7F2E9;color:#111;"
-                        + "padding:48px 24px;text-align:center'>"
-                        + "<h2>Ligando a VPS...</h2>"
-                        + "<p>O servidor roda dentro do app. Na primeira vez ele prepara "
-                        + "o ambiente (Node, git, python) e pode levar 1 minuto.</p>"
-                        + "</body></html>", "text/html", "utf-8", null);
+        final int gen = ++waitGeneration;
+        panelUp = false;
+        web.setVisibility(View.GONE);
+        statusScroll.setVisibility(View.VISIBLE);
+        statusText.setText(logScreenText());
         new Thread(() -> {
-            for (int i = 0; i < 180; i++) {
+            for (int i = 0; i < 600; i++) {
+                if (gen != waitGeneration) return;
                 try {
                     java.net.HttpURLConnection c = (java.net.HttpURLConnection)
                             new java.net.URL(url).openConnection();
@@ -319,13 +360,19 @@ public class MainActivity extends Activity {
                     int code = c.getResponseCode();
                     c.disconnect();
                     if (code > 0) {
-                        runOnUiThread(() -> loadPanel(url));
+                        runOnUiThread(() -> { if (gen == waitGeneration) loadPanel(url); });
                         return;
                     }
                 } catch (Exception ignored) {}
+                runOnUiThread(() -> {
+                    if (gen == waitGeneration && !panelUp) {
+                        statusText.setText(logScreenText());
+                        statusScroll.post(() -> statusScroll.fullScroll(View.FOCUS_DOWN));
+                    }
+                });
                 try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
             }
-            runOnUiThread(() -> loadPanel(url)); // mostra a tela de erro honesta
+            runOnUiThread(() -> { if (gen == waitGeneration) showLogScreen(); });
         }, "wait-panel").start();
     }
 
@@ -364,17 +411,52 @@ public class MainActivity extends Activity {
     private void checkUpdates(boolean manual) {
         UpdateChecker.check(this, manual, new UpdateChecker.Callback() {
             @Override
-            public void onUpdate(String title, String message, String downloadUrl, String seenKey) {
+            public void onUpdate(String title, String message, String apkAssetUrl, String seenKey) {
                 runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
                         .setTitle(title)
                         .setMessage(message)
                         .setPositiveButton("Agora", (d, w) -> {
                             prefs.edit().putString("dismissed_update", seenKey).apply();
-                            try {
-                                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)));
-                            } catch (Exception e) {
+                            if (apkAssetUrl != null) {
+                                // APK novo: baixa dentro do app e abre o
+                                // instalador do Android. Nada de caçar arquivo.
                                 Toast.makeText(MainActivity.this,
-                                        "Não consegui abrir o download.", Toast.LENGTH_LONG).show();
+                                        "Baixando atualização…", Toast.LENGTH_LONG).show();
+                                UpdateChecker.downloadApk(MainActivity.this, apkAssetUrl,
+                                        new UpdateChecker.DownloadCallback() {
+                                            public void onProgress(String m) {}
+                                            public void onDone(java.io.File apk) {
+                                                runOnUiThread(() -> {
+                                                    try {
+                                                        Intent i = new Intent(Intent.ACTION_VIEW);
+                                                        i.setDataAndType(ApkProvider.uriFor(apk),
+                                                                "application/vnd.android.package-archive");
+                                                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                                                | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                                        startActivity(i);
+                                                    } catch (Exception e) {
+                                                        Toast.makeText(MainActivity.this,
+                                                                "Não consegui abrir o instalador: " + e.getMessage(),
+                                                                Toast.LENGTH_LONG).show();
+                                                    }
+                                                });
+                                            }
+                                            public void onError(String m) {
+                                                runOnUiThread(() -> Toast.makeText(
+                                                        MainActivity.this, m, Toast.LENGTH_LONG).show());
+                                            }
+                                        });
+                            } else {
+                                // Só código novo: o painel aplica pelo banner
+                                // (tarball do GitHub, dados preservados).
+                                if (web != null) {
+                                    web.loadUrl(prefs.getString("panel_url", DEFAULT_URL));
+                                    web.postDelayed(() -> web.evaluateJavascript(
+                                            "(function(){var b=document.getElementById('updateNow');"
+                                            + "var bar=document.getElementById('updateBar');"
+                                            + "if(bar)bar.classList.add('show');"
+                                            + "if(b)b.click();})()", null), 4000);
+                                }
                             }
                         })
                         .setNegativeButton("Depois", (d, w) ->

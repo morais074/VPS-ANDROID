@@ -100,7 +100,13 @@ public final class Bootstrap {
         File vps = serverDir(ctx);
         String codeVersion = readSmall(new File(vps, ".code-version"));
         String apkVersion = apkVersion(ctx);
-        if (!apkVersion.equals(codeVersion) || !new File(vps, "server.js").exists()) {
+        // Codigo atualizado DENTRO do app pelo painel (banner Agora):
+        // .code-version = "panel:<sha>". Reextrair o vps-server.tar.gz do
+        // APK reverteria a atualizacao a cada restart — nunca fazer isso.
+        // O painel confere o GitHub no boot e atualiza o codigo sozinho.
+        boolean panelUpdated = codeVersion.startsWith("panel:")
+                && new File(vps, "server.js").exists();
+        if (!panelUpdated && (!apkVersion.equals(codeVersion) || !new File(vps, "server.js").exists())) {
             progress.onProgress("Atualizando o servidor da VPS...");
             vps.mkdirs();
             extractTarGz(ctx.getAssets().open("vps-server.tar.gz"), vps, null, null);

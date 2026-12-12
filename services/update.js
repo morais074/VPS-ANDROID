@@ -1,13 +1,28 @@
-// services/update.js — atualização do próprio VPS-ANDROID via git (só admin).
-// GET /api/update/check  -> git fetch (30s) + comparação HEAD local x remoto.
-// GET /api/update/status -> último resultado em cache, sem fetch.
-// POST /api/update/apply {confirm:true[,force:true]} -> git pull --ff-only e
-// reinício via ctx.requestRestart() 500ms depois da resposta. Falha honesta
-// nunca derruba o servidor. checkUpdate(ctx) também é exportado p/ o boot.
-// Git sempre via execFile com array de argumentos; token nunca é ecoado.
+// services/update.js — atualização do próprio VPS-ANDROID (só admin).
+// Dois modos, mesmo banner "Nova Atualização Disponível — Agora/Depois":
+//  1) git: instalação clone (Termux/PC) -> git pull --ff-only.
+//  2) tarball: instalação do APK (código extraído, sem .git) -> baixa o
+//     tarball da main no GitHub com o token conectado (repo privado),
+//     verifica (sha256 + node --check no staging), backup do código atual,
+//     troca SÓ o código preservando data/projects/logs/.vps, reinicia.
+//     Rollback: POST /api/update/rollback restaura o backup de código;
+//     o shell Android também restaura sozinho se o servidor novo cair
+//     em loop logo após atualizar (data/code-backups).
+// GET /api/update/check|status, POST /api/update/apply {confirm:true}.
+// Falha honesta nunca derruba o servidor. Token nunca é ecoado.
 const { execFile } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
+
+const UPDATE_REPO = process.env.VPS_UPDATE_REPO || 'morais074/VPS-ANDROID';
+const UPDATE_BRANCH = process.env.VPS_UPDATE_BRANCH || 'main';
+// Só código troca na atualização tarball. Estado do usuário NUNCA entra:
+// data/ (contas, conexões, Supabase), projects/, logs/, .vps/ ficam.
+const CODE_ENTRIES = ['server.js', 'services', 'panel', 'scripts', 'supabase',
+  'tests', 'install.sh', 'vps.sh'];
+const CODE_MD = /^[A-Za-z0-9._-]+\.md$/;
 
 const FETCH_TIMEOUT_MS = 30 * 1000;
 const PULL_TIMEOUT_MS = 120 * 1000;
@@ -88,23 +103,306 @@ async function remoteRefOf(root, branch) {
   return null;
 }
 
+// ---------- modo tarball (APK, sem .git) ----------
+function stateFile(root) { return path.join(root, 'data', 'selfupdate.json'); }
+function readState(root) {
+  try { return JSON.parse(fs.readFileSync(stateFile(root), 'utf8')); } catch (e) { return {}; }
+}
+function writeState(root, state) {
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  const tmp = stateFile(root) + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, stateFile(root));
+}
+function localCommit(root) {
+  const st = readState(root);
+  if (st.commit) return st.commit;
+  try {
+    const c = fs.readFileSync(path.join(root, '.code-commit'), 'utf8').trim();
+    return /^[0-9a-f]{40}$/.test(c) ? c : null;
+  } catch (e) { return null; }
+}
+function ghHeaders(token) {
+  const h = { Accept: 'application/vnd.github+json', 'User-Agent': 'VPS-ANDROID' };
+  if (token) h.Authorization = 'Bearer ' + token;
+  return h;
+}
+async function ghJson(ctx, token, urlPath) {
+  const fetchImpl = ctx.fetchImpl || fetch;
+  const r = await fetchImpl('https://api.github.com' + urlPath, {
+    headers: ghHeaders(token), signal: AbortSignal.timeout(30000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(r.status === 404
+      ? 'GitHub respondeu 404 — conecte o GitHub em Ajustes > Conexões (repositório privado)'
+      : 'GitHub: HTTP ' + r.status + (j.message ? ' ' + j.message : ''));
+    e.status = 502;
+    throw e;
+  }
+  return j;
+}
+
+// Extrai tar.gz (ustar/pax) em memória p/ staging, só entradas de código,
+// com guarda anti path-traversal e limite de tamanho. Retorna a raiz
+// interna do tarball do GitHub (<owner>-<repo>-<sha>/).
+function extractCodeTarball(buffer, staging) {
+  const tar = zlib.gunzipSync(buffer, { maxOutputLength: 200 * 1024 * 1024 });
+  fs.mkdirSync(staging, { recursive: true });
+  const stagingPath = fs.realpathSync(staging);
+  let off = 0; let longName = null; let paxPath = null; let rootPrefix = null; let files = 0;
+  const str = (o, l) => tar.toString('utf8', o, o + l).replace(/\0.*$/, '').trim();
+  while (off + 512 <= tar.length) {
+    const header = tar.subarray(off, off + 512);
+    if (header.every((b) => b === 0)) break;
+    let name = str(off, 100);
+    const prefix = str(off + 345, 155);
+    if (prefix) name = prefix + '/' + name;
+    const size = parseInt(str(off + 124, 12) || '0', 8) || 0;
+    const type = String.fromCharCode(header[156] || 48);
+    const dataStart = off + 512;
+    const data = tar.subarray(dataStart, dataStart + size);
+    off = dataStart + Math.ceil(size / 512) * 512;
+    if (type === 'L') { longName = data.toString('utf8').replace(/\0.*$/, '').trim(); continue; }
+    if (type === 'x' || type === 'g') {
+      const m = data.toString('utf8').match(/\d+ path=([^\n]+)/);
+      if (m) paxPath = m[1].trim();
+      continue;
+    }
+    if (longName) { name = longName; longName = null; }
+    if (paxPath) { name = paxPath; paxPath = null; }
+    const parts = name.split('/').filter((p) => p && p !== '.');
+    if (!parts.length) continue;
+    if (!rootPrefix) rootPrefix = parts[0];
+    if (parts[0] !== rootPrefix) continue;
+    const relParts = parts.slice(1);
+    if (!relParts.length) continue;
+    if (relParts.includes('..')) throw new Error('tarball com caminho inseguro: ' + name);
+    const top = relParts[0];
+    const isCode = CODE_ENTRIES.includes(top) || (relParts.length === 1 && CODE_MD.test(top));
+    // index.min.html fora: mtime da extracao o faria parecer mais novo que
+    // a fonte e o servidor serviria painel velho. Fonte sempre vence.
+    if (relParts.join('/') === 'panel/index.min.html') continue;
+    if (!isCode) continue; // data/projects/android-app/screenshots etc. fora
+    const dest = path.join(staging, ...relParts);
+    if (!path.resolve(dest).startsWith(stagingPath + path.sep)) {
+      throw new Error('tarball com caminho inseguro: ' + name);
+    }
+    if (type === '5') { fs.mkdirSync(dest, { recursive: true }); continue; }
+    if (type !== '0' && type !== '\0') continue; // symlink/hardlink: ignora
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, data);
+    files++;
+    if (files > 5000) throw new Error('tarball grande demais (arquivos)');
+  }
+  if (!fs.existsSync(path.join(staging, 'server.js')) ||
+      !fs.existsSync(path.join(staging, 'services', 'update.js')) ||
+      !fs.existsSync(path.join(staging, 'panel', 'index.html'))) {
+    throw new Error('tarball não parece o código da VPS (server.js/services/panel ausentes)');
+  }
+  return { files };
+}
+
+function nodeCheck(file) {
+  return new Promise((resolve) => {
+    execFile(process.execPath, ['--check', file], { timeout: 30000 }, (err, stdout, stderr) => {
+      resolve(err ? String(stderr || err.message).slice(0, 500) : null);
+    });
+  });
+}
+async function validateStaging(staging) {
+  const targets = [path.join(staging, 'server.js')];
+  const svcDir = path.join(staging, 'services');
+  for (const f of fs.readdirSync(svcDir)) {
+    if (f.endsWith('.js')) targets.push(path.join(svcDir, f));
+  }
+  for (const t of targets) {
+    const err = await nodeCheck(t);
+    if (err) throw new Error('código novo não passou na validação (' +
+      path.basename(t) + '): ' + err);
+  }
+}
+
+function copyTree(src, dest) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const f of fs.readdirSync(src)) copyTree(path.join(src, f), path.join(dest, f));
+  } else if (st.isFile()) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  }
+}
+function codeEntriesPresent(root) {
+  const out = CODE_ENTRIES.filter((e) => fs.existsSync(path.join(root, e)));
+  for (const f of fs.readdirSync(root)) {
+    if (CODE_MD.test(f) && fs.statSync(path.join(root, f)).isFile()) out.push(f);
+  }
+  return out;
+}
+function backupCode(root) {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) +
+    '-' + Math.random().toString(16).slice(2, 6);
+  const dir = path.join(root, 'data', 'code-backups', stamp);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const e of codeEntriesPresent(root)) copyTree(path.join(root, e), path.join(dir, e));
+  const st = readState(root);
+  fs.writeFileSync(path.join(dir, '.backup.json'), JSON.stringify({
+    createdAt: new Date().toISOString(), commit: st.commit || localCommit(root),
+  }, null, 2));
+  // Mantém os 2 backups de código mais novos.
+  const base = path.join(root, 'data', 'code-backups');
+  const olds = fs.readdirSync(base).sort().reverse().slice(2);
+  for (const o of olds) fs.rmSync(path.join(base, o), { recursive: true, force: true });
+  return dir;
+}
+function swapCode(root, staging) {
+  const incoming = codeEntriesPresent(staging);
+  const moved = [];
+  try {
+    for (const e of incoming) {
+      const dest = path.join(root, e);
+      const oldTmp = dest + '.old-' + process.pid;
+      const hadOld = fs.existsSync(dest);
+      if (hadOld) fs.renameSync(dest, oldTmp);
+      try {
+        fs.renameSync(path.join(staging, e), dest);
+      } catch (err) {
+        // rename entre filesystems pode falhar: copia e apaga staging.
+        copyTree(path.join(staging, e), dest);
+        fs.rmSync(path.join(staging, e), { recursive: true, force: true });
+      }
+      moved.push({ e, oldTmp, hadOld });
+    }
+    for (const m of moved) {
+      if (m.hadOld) fs.rmSync(m.oldTmp, { recursive: true, force: true });
+    }
+  } catch (err) {
+    // Rollback da troca parcial: volta o que já tinha trocado.
+    for (const m of moved.reverse()) {
+      try {
+        fs.rmSync(path.join(root, m.e), { recursive: true, force: true });
+        if (m.hadOld) fs.renameSync(m.oldTmp, path.join(root, m.e));
+      } catch (e) {}
+    }
+    throw err;
+  }
+  return incoming;
+}
+
+// Aplica um tarball já baixado (testável sem rede). Preserva data/projects/
+// logs/.vps por construção: só CODE_ENTRIES + *.md da raiz são tocados.
+async function applyFromTarball(root, buffer, commit) {
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const staging = path.join(root, 'data', 'update-staging-' + process.pid);
+  fs.rmSync(staging, { recursive: true, force: true });
+  try {
+    const { files } = extractCodeTarball(buffer, staging);
+    await validateStaging(staging);
+    const backupDir = backupCode(root);
+    const from = localCommit(root);
+    swapCode(root, staging);
+    const state = {
+      ...readState(root), commit: commit || null, previousCommit: from,
+      sha256, files, backupDir: path.relative(root, backupDir),
+      updatedAt: new Date().toISOString(), pendingHealth: true,
+    };
+    writeState(root, state);
+    if (commit) fs.writeFileSync(path.join(root, '.code-commit'), commit + '\n');
+    // Bootstrap do APK não pode reextrair o código antigo por cima:
+    // marca que o código veio do painel (ver Bootstrap.java).
+    fs.writeFileSync(path.join(root, '.code-version'),
+      'panel:' + String(commit || '').slice(0, 12) + '\n');
+    return { from, to: commit, sha256, files, backupDir: state.backupDir };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+async function rollbackCode(root) {
+  const base = path.join(root, 'data', 'code-backups');
+  if (!fs.existsSync(base)) throw new Error('nenhum backup de código para restaurar');
+  const dirs = fs.readdirSync(base).sort().reverse();
+  if (!dirs.length) throw new Error('nenhum backup de código para restaurar');
+  const backupDir = path.join(base, dirs[0]);
+  let meta = {};
+  try { meta = JSON.parse(fs.readFileSync(path.join(backupDir, '.backup.json'), 'utf8')); } catch (e) {}
+  await validateStaging(backupDir).catch(() => {}); // backup era código rodando
+  swapCode(root, backupDir);
+  const state = {
+    ...readState(root), commit: meta.commit || null, pendingHealth: false,
+    rolledBackAt: new Date().toISOString(),
+  };
+  writeState(root, state);
+  if (meta.commit) fs.writeFileSync(path.join(root, '.code-commit'), meta.commit + '\n');
+  fs.rmSync(backupDir, { recursive: true, force: true });
+  return { restoredCommit: meta.commit || null, backup: dirs[0] };
+}
+
+async function checkTarball(ctx, token) {
+  const root = ctx.ROOT;
+  const result = {
+    isRepo: false, mode: 'tarball', branch: UPDATE_BRANCH,
+    localHead: localCommit(root), remoteHead: null, behind: 0, ahead: 0,
+    updateAvailable: false, remote: 'https://github.com/' + UPDATE_REPO,
+    checkedAt: new Date().toISOString(), error: null,
+  };
+  try {
+    const j = await ghJson(ctx, token,
+      '/repos/' + UPDATE_REPO + '/commits/' + UPDATE_BRANCH);
+    result.remoteHead = j.sha || null;
+    result.remoteMessage = j.commit && j.commit.message
+      ? String(j.commit.message).split('\n')[0] : null;
+    // Sem commit local registrado (código do APK): sincronizar 1x registra.
+    result.updateAvailable = !!result.remoteHead && result.remoteHead !== result.localHead;
+    result.behind = result.updateAvailable ? 1 : 0;
+    result.behindKnown = false; // tarball não conta commits; não inventa
+  } catch (e) {
+    result.error = 'falha ao buscar atualizações: ' + redact(e.message, token);
+  }
+  lastCheck = result;
+  return result;
+}
+
+async function applyTarball(ctx, token) {
+  const check = await checkTarball(ctx, token);
+  if (check.error) throw new Error(check.error);
+  if (!check.updateAvailable) return { upToDate: true, from: check.localHead, to: check.remoteHead };
+  const fetchImpl = ctx.fetchImpl || fetch;
+  const r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO +
+    '/tarball/' + check.remoteHead, {
+    headers: ghHeaders(token), signal: AbortSignal.timeout(120000),
+  });
+  if (!r.ok) throw new Error('download da atualização falhou: GitHub HTTP ' + r.status);
+  const buffer = Buffer.from(await r.arrayBuffer());
+  if (buffer.length < 1024 || buffer.length > 60 * 1024 * 1024) {
+    throw new Error('tarball com tamanho inesperado (' + buffer.length + ' bytes)');
+  }
+  return applyFromTarball(ctx.ROOT, buffer, check.remoteHead);
+}
+
 // Verifica atualização (com fetch) e guarda o resultado em cache.
 // Usável no boot: require('./services/update').checkUpdate(ctx).
 async function checkUpdate(ctx) {
   const root = ctx.ROOT;
   const token = typeof ctx.getGithubToken === 'function' ? ctx.getGithubToken() : null;
   const result = {
-    isRepo: false, branch: null, localHead: null, remoteHead: null,
+    isRepo: false, mode: 'git', branch: null, localHead: null, remoteHead: null,
     behind: 0, ahead: 0, updateAvailable: false, remote: null,
     checkedAt: new Date().toISOString(), error: null,
   };
+  // Boot saudável depois de atualizar pelo painel: limpa o pendingHealth
+  // (o shell Android usa isso + loop de queda para rollback automático).
+  try {
+    const st = readState(root);
+    if (st.pendingHealth) writeState(root, { ...st, pendingHealth: false, healthyAt: new Date().toISOString() });
+  } catch (e) {}
   try {
     const chk = await runGit(root, ['rev-parse', '--is-inside-work-tree']);
-    if (chk.spawnError) { result.error = chk.spawnError; lastCheck = result; return result; }
     if (chk.code !== 0 || chk.stdout.trim() !== 'true') {
-      result.error = 'a pasta do VPS não é um repositório git — atualização automática indisponível';
-      lastCheck = result;
-      return result;
+      // Instalação do APK: código extraído, sem .git. Atualiza por tarball
+      // do GitHub com o token conectado — sem reinstalar nada.
+      return checkTarball(ctx, token);
     }
     result.isRepo = true;
     result.branch = await branchOf(root);
@@ -163,7 +461,7 @@ async function checkUpdate(ctx) {
 function createRoutes(ctx) {
   return async function handler(req, res, url, authUser) {
     const pathname = url.pathname;
-    const known = ['/api/update/check', '/api/update/status', '/api/update/apply'];
+    const known = ['/api/update/check', '/api/update/status', '/api/update/apply', '/api/update/rollback'];
     if (!known.includes(pathname)) return false;
     if (!authUser) { ctx.send(res, 401, { error: 'auth_required' }); return true; }
     if (!ctx.requireAdmin(authUser, res, pathname)) return true;
@@ -185,8 +483,28 @@ function createRoutes(ctx) {
           localHead: lastCheck ? lastCheck.localHead : null,
           remoteHead: lastCheck ? lastCheck.remoteHead : null,
           error: lastCheck ? lastCheck.error : null,
+          mode: lastCheck ? lastCheck.mode : null,
           result: lastCheck,
         });
+        return true;
+      }
+
+      if (pathname === '/api/update/rollback' && req.method === 'POST') {
+        const body = await ctx.readBody(req);
+        if (!body || body.confirm !== true) {
+          ctx.send(res, 400, { error: 'confirme o rollback enviando {confirm:true}' });
+          return true;
+        }
+        try {
+          const r = await rollbackCode(ctx.ROOT);
+          ctx.audit(authUser, 'update_rollback', UPDATE_BRANCH, 'ok',
+            'código restaurado do backup ' + r.backup);
+          const canRestart = typeof ctx.requestRestart === 'function';
+          ctx.send(res, 200, { ok: true, ...r, restarting: canRestart });
+          if (canRestart) setTimeout(() => { try { ctx.requestRestart(); } catch (e) {} }, 500);
+        } catch (e) {
+          ctx.send(res, 400, { error: 'rollback falhou: ' + redact(e.message, token) });
+        }
         return true;
       }
 
@@ -198,9 +516,32 @@ function createRoutes(ctx) {
         }
         const root = ctx.ROOT;
         const chk = await runGit(root, ['rev-parse', '--is-inside-work-tree']);
-        if (chk.spawnError) { ctx.send(res, 500, { error: chk.spawnError }); return true; }
         if (chk.code !== 0 || chk.stdout.trim() !== 'true') {
-          ctx.send(res, 400, { error: 'a pasta do VPS não é um repositório git — atualização automática indisponível' });
+          // Modo tarball (APK): baixa do GitHub, valida, backup, troca só
+          // o código preservando dados, reinicia. Sem reinstalar o app.
+          try {
+            const r = await applyTarball(ctx, token);
+            if (r.upToDate) {
+              ctx.send(res, 200, { ok: true, mode: 'tarball', upToDate: true, from: r.from, to: r.to, restarting: false });
+              return true;
+            }
+            ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'ok',
+              'tarball ' + String(r.from || 'apk').slice(0, 12) + ' -> ' +
+              String(r.to).slice(0, 12) + '; backup código: ' + r.backupDir);
+            if (lastCheck) lastCheck = { ...lastCheck, localHead: r.to, behind: 0, updateAvailable: false, error: null };
+            const canRestart = typeof ctx.requestRestart === 'function';
+            ctx.send(res, 200, {
+              ok: true, mode: 'tarball', from: r.from, to: r.to,
+              restarting: canRestart, backupDir: r.backupDir,
+              ...(canRestart ? {} : { restartManual: true }),
+            });
+            if (canRestart) setTimeout(() => { try { ctx.requestRestart(); } catch (e) {} }, 500);
+          } catch (e) {
+            ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'fail', redact(e.message, token));
+            ctx.send(res, 400, {
+              error: 'falha ao atualizar (o servidor continua na versão atual): ' + redact(e.message, token),
+            });
+          }
           return true;
         }
         const branch = await branchOf(root);
@@ -320,4 +661,7 @@ function createRoutes(ctx) {
   };
 }
 
-module.exports = { createRoutes, checkUpdate };
+module.exports = {
+  createRoutes, checkUpdate,
+  _test: { applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState },
+};

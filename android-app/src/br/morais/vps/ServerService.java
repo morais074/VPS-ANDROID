@@ -62,17 +62,42 @@ public class ServerService extends Service {
         int failures = 0;
         while (!stopping) {
             try {
-                Bootstrap.ensure(this, msg -> updateNotification(msg));
+                BootLog.status(this, "Ligando a VPS (arquitetura "
+                        + Bootstrap.arch(this) + ")...");
+                Bootstrap.ensure(this, msg -> {
+                    updateNotification(msg);
+                    BootLog.status(this, msg);
+                });
+                selfTestNode();
+                BootLog.status(this, "Ambiente OK. Subindo o servidor...");
                 startNode();
                 updateNotification("VPS rodando neste aparelho — painel em localhost:" + PORT);
+                BootLog.status(this, "Servidor subindo, painel em localhost:" + PORT);
+                long startedAt = System.currentTimeMillis();
                 int code = process.waitFor();
+                long livedMs = System.currentTimeMillis() - startedAt;
+                if (livedMs > 60000) failures = 0; // rodou bem: zera o contador
+                // Rollback automatico: atualizou pelo painel (pendingHealth)
+                // e o servidor novo cai em loop -> restaura o backup de
+                // codigo anterior. Dados/projetos/conexoes nao sao tocados.
+                if (!stopping && livedMs < 60000 && failures >= 2 && rollbackIfPending()) {
+                    failures = 0;
+                    BootLog.status(this, "Atualizacao quebrou o servidor: codigo anterior restaurado (rollback). Religando...");
+                    continue;
+                }
                 Log.w(TAG, "node saiu com codigo " + code);
+                BootLog.status(this, "Servidor caiu (codigo " + code
+                        + "). Veja o log do servidor abaixo; religando...");
                 if (stopping) break;
                 failures++;
                 updateNotification("Servidor caiu (codigo " + code + "), religando...");
                 Thread.sleep(Math.min(30000, 2000L * failures));
             } catch (Exception e) {
                 Log.e(TAG, "falha ao subir servidor", e);
+                BootLog.status(this, "ERRO ao ligar a VPS: " + e);
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                BootLog.append(this, sw.toString());
                 if (stopping) break;
                 failures++;
                 updateNotification("Erro ao ligar a VPS: " + e.getMessage());
@@ -80,6 +105,140 @@ public class ServerService extends Service {
                 catch (InterruptedException ie) { break; }
             }
         }
+    }
+
+
+    /** Restaura data/code-backups/<mais novo> sobre o codigo, se houver
+     *  atualizacao pendente de saude. Retorna true se restaurou. */
+    private boolean rollbackIfPending() {
+        try {
+            File vps = Bootstrap.serverDir(this);
+            File state = new File(vps, "data/selfupdate.json");
+            if (!state.isFile()) return false;
+            String text = new String(java.nio.file.Files.readAllBytes(state.toPath()), "UTF-8");
+            if (!text.contains("\"pendingHealth\": true")
+                    && !text.contains("\"pendingHealth\":true")) return false;
+            File base = new File(vps, "data/code-backups");
+            File[] dirs = base.listFiles();
+            if (dirs == null || dirs.length == 0) return false;
+            java.util.Arrays.sort(dirs, (a, b) -> b.getName().compareTo(a.getName()));
+            File backup = dirs[0];
+            String[] entries = {"server.js", "services", "panel", "scripts",
+                    "supabase", "tests", "install.sh", "vps.sh"};
+            for (String e : entries) {
+                File src = new File(backup, e);
+                if (!src.exists()) continue;
+                File dest = new File(vps, e);
+                Bootstrap.deleteTree(dest);
+                copyTree(src, dest);
+            }
+            java.nio.file.Files.write(state.toPath(),
+                    text.replace("\"pendingHealth\": true", "\"pendingHealth\": false")
+                        .replace("\"pendingHealth\":true", "\"pendingHealth\":false")
+                        .getBytes("UTF-8"));
+            Bootstrap.deleteTree(backup);
+            Log.w(TAG, "rollback automatico aplicado de " + backup.getName());
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "rollback automatico falhou", e);
+            return false;
+        }
+    }
+
+    private static void copyTree(File src, File dest) throws java.io.IOException {
+        if (src.isDirectory()) {
+            dest.mkdirs();
+            File[] kids = src.listFiles();
+            if (kids != null) for (File k : kids) copyTree(k, new File(dest, k.getName()));
+        } else {
+            dest.getParentFile().mkdirs();
+            java.nio.file.Files.copy(src.toPath(), dest.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private void applyEnv(ProcessBuilder pb) {
+        File usr = Bootstrap.prefix(this);
+        File home = Bootstrap.home(this);
+        Map<String, String> env = pb.environment();
+        String prefix = usr.getAbsolutePath();
+        env.put("PREFIX", prefix);
+        env.put("HOME", home.getAbsolutePath());
+        env.put("TMPDIR", new File(getFilesDir(), "tmp").getAbsolutePath());
+        env.put("PATH", prefix + "/bin:/system/bin:/system/xbin");
+        env.put("LD_LIBRARY_PATH", prefix + "/lib");
+        env.put("PORT", String.valueOf(PORT));
+        env.put("SHELL", prefix + "/bin/bash");
+        env.put("TERM", "xterm-256color");
+        env.put("LANG", "pt_BR.UTF-8");
+        // Binarios do repositorio Termux trazem o prefixo /data/data/com.termux
+        // gravado (OpenSSL, git, python, curl...). Sem estas variaveis o Node
+        // sobe no autoteste mas cai (codigo 13) ao usar crypto/TLS:
+        // "OpenSSL configuration error: fopen(/data/data/com.termux/.../openssl.cnf)
+        // Permission denied". Tudo aponta para o NOSSO prefixo; os filhos do
+        // servidor (terminal, projetos, git) herdam via process.env.
+        env.put("OPENSSL_CONF", prefix + "/etc/tls/openssl.cnf");
+        env.put("OPENSSL_MODULES", prefix + "/lib/ossl-modules");
+        env.put("SSL_CERT_FILE", prefix + "/etc/tls/cert.pem");
+        env.put("SSL_CERT_DIR", prefix + "/etc/tls/certs");
+        env.put("NODE_EXTRA_CA_CERTS", prefix + "/etc/tls/cert.pem");
+        env.put("CURL_CA_BUNDLE", prefix + "/etc/tls/cert.pem");
+        env.put("REQUESTS_CA_BUNDLE", prefix + "/etc/tls/cert.pem");
+        env.put("GIT_SSL_CAINFO", prefix + "/etc/tls/cert.pem");
+        env.put("GIT_EXEC_PATH", prefix + "/libexec/git-core");
+        env.put("GIT_TEMPLATE_DIR", prefix + "/share/git-core/templates");
+        env.put("GIT_CONFIG_SYSTEM", prefix + "/etc/gitconfig");
+        env.put("GIT_CONFIG_GLOBAL", home.getAbsolutePath() + "/.gitconfig");
+        env.put("PYTHONHOME", prefix);
+        env.put("TERMINFO", prefix + "/share/terminfo");
+        env.put("npm_config_prefix", prefix);
+        env.put("npm_config_cache", home.getAbsolutePath() + "/.npm");
+        env.put("XDG_CONFIG_HOME", home.getAbsolutePath() + "/.config");
+        env.put("XDG_CACHE_HOME", home.getAbsolutePath() + "/.cache");
+        env.put("XDG_DATA_HOME", home.getAbsolutePath() + "/.local/share");
+        env.put("VPS_APK", "1");
+    }
+
+    /**
+     * Autoteste antes de subir: se o Node nao executa neste aparelho
+     * (arquitetura errada, biblioteca faltando, exec bloqueado), o erro
+     * exato aparece na tela de log em vez de "Painel nao respondeu".
+     */
+    private void selfTestNode() throws Exception {
+        File node = new File(Bootstrap.prefix(this), "bin/node");
+        // --version sozinho nao carrega o OpenSSL: o servidor caia depois,
+        // no primeiro crypto/TLS. O autoteste exercita crypto + https.
+        ProcessBuilder pb = new ProcessBuilder(node.getAbsolutePath(), "-e",
+                "const c=require('crypto');"
+                + "c.createHash('sha256').update('morais').digest('hex');"
+                + "require('https');require('node:sqlite');"
+                + "console.log(process.version+' crypto-ok')");
+        pb.redirectErrorStream(true);
+        applyEnv(pb);
+        Process p = pb.start();
+        StringBuilder out = new StringBuilder();
+        Thread reader = new Thread(() -> {
+            try (InputStream in = p.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    synchronized (out) { out.append(new String(buf, 0, n, "UTF-8")); }
+                }
+            } catch (Exception ignored) {}
+        });
+        reader.start();
+        if (!p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            throw new java.io.IOException("node --version travou (20s sem responder)");
+        }
+        reader.join(2000);
+        String text;
+        synchronized (out) { text = out.toString().trim(); }
+        if (p.exitValue() != 0) {
+            throw new java.io.IOException("Node nao executou (codigo "
+                    + p.exitValue() + "): " + text);
+        }
+        BootLog.append(this, "Autoteste OK: node " + text);
     }
 
     private void startNode() throws Exception {
@@ -95,42 +254,30 @@ public class ServerService extends Service {
                 new File(vps, "server.js").getAbsolutePath());
         pb.directory(vps);
         pb.redirectErrorStream(true);
-        Map<String, String> env = pb.environment();
-        String prefix = usr.getAbsolutePath();
-        env.put("PREFIX", prefix);
-        env.put("HOME", home.getAbsolutePath());
-        env.put("TMPDIR", new File(getFilesDir(), "tmp").getAbsolutePath());
-        env.put("PATH", prefix + "/bin:/system/bin:/system/xbin");
-        env.put("LD_LIBRARY_PATH", prefix + "/lib");
-        env.put("PORT", String.valueOf(PORT));
-        env.put("SHELL", prefix + "/bin/bash");
-        env.put("TERM", "xterm-256color");
-        env.put("LANG", "pt_BR.UTF-8");
-        env.put("SSL_CERT_FILE", prefix + "/etc/tls/cert.pem");
-        env.put("CURL_CA_BUNDLE", prefix + "/etc/tls/cert.pem");
-        env.put("GIT_EXEC_PATH", prefix + "/libexec/git-core");
-        env.put("GIT_TEMPLATE_DIR", prefix + "/share/git-core/templates");
-        env.put("PYTHONHOME", prefix);
-        env.put("VPS_APK", "1");
+        applyEnv(pb);
         process = pb.start();
 
         // Log do servidor em arquivo (Config > ver no painel/arquivos).
         Thread logger = new Thread(() -> {
-            try (InputStream in = process.getInputStream();
-                 FileOutputStream out = new FileOutputStream(log, true)) {
+            FileOutputStream out = null;
+            try (InputStream in = process.getInputStream()) {
+                out = new FileOutputStream(log, true);
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) > 0) {
                     out.write(buf, 0, n);
                     out.flush();
-                    if (log.length() > 2_000_000) { /* rotacao simples */
+                    if (log.length() > 2_000_000) { /* rotacao simples, sem parar o log */
                         out.close();
                         new File(logDir, "apk-server.old.log").delete();
                         log.renameTo(new File(logDir, "apk-server.old.log"));
-                        return;
+                        out = new FileOutputStream(log, true);
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            } finally {
+                try { if (out != null) out.close(); } catch (Exception ignored) {}
+            }
         }, "vps-log");
         logger.setDaemon(true);
         logger.start();
