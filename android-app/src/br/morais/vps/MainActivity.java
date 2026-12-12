@@ -424,7 +424,7 @@ public class MainActivity extends Activity {
                                         "Baixando atualização…", Toast.LENGTH_LONG).show();
                                 UpdateChecker.downloadApk(MainActivity.this, apkAssetUrl,
                                         new UpdateChecker.DownloadCallback() {
-                                            public void onProgress(String m) {}
+                                            public void onProgress(String m) { runOnUiThread(() -> Toast.makeText(MainActivity.this, m, Toast.LENGTH_SHORT).show()); }
                                             public void onDone(java.io.File apk) {
                                                 runOnUiThread(() -> {
                                                     try {

@@ -69,18 +69,28 @@ public final class UpdateChecker {
                     String tag = rel.optString("tag_name", "").replaceFirst("^[vV]", "");
                     if (!tag.isEmpty() && isNewer(tag, installed)) {
                         String assetUrl = null;
+                        String universalUrl = null;
                         JSONArray assets = rel.optJSONArray("assets");
                         if (assets != null) {
                             for (int i = 0; i < assets.length(); i++) {
                                 JSONObject a = assets.getJSONObject(i);
                                 String name = a.optString("name").toLowerCase();
-                                if (name.endsWith(".apk") && arch != null && name.contains(arch)) {
-                                    // URL da API (autenticada) p/ repo privado.
+                                if (!name.endsWith(".apk")) continue;
+                                // URL da API (autenticada) p/ repo privado.
+                                if (arch != null && name.contains(arch)) {
                                     assetUrl = a.optString("url", "");
                                     break;
                                 }
+                                // Reserva: APK universal ou sem arquitetura no
+                                // nome (release com um APK só também atualiza).
+                                if (name.contains("universal")
+                                        || (!name.contains("aarch64") && !name.contains("arm64")
+                                            && !name.contains("x86_64") && !name.contains("armv7"))) {
+                                    universalUrl = a.optString("url", "");
+                                }
                             }
                         }
+                        if (assetUrl == null) assetUrl = universalUrl;
                         String key = "release:" + tag;
                         if (assetUrl != null && !assetUrl.isEmpty()
                                 && (manual || !key.equals(prefs.getString("dismissed_update", "")))) {
@@ -136,6 +146,16 @@ public final class UpdateChecker {
         try {
             File f = new File(Bootstrap.serverDir(ctx), ".code-commit");
             String s = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            if (s.matches("[0-9a-f]{40}")) return s;
+        } catch (Exception ignored) { /* tenta o registro do atualizador */ }
+        try {
+            // Mesmo registro que o servidor usa (data/selfupdate.json):
+            // ponte e tarball gravam aqui; sem ler, o app realarmava
+            // "código novo" para um commit já aplicado.
+            File f = new File(Bootstrap.serverDir(ctx), "data/selfupdate.json");
+            JSONObject j = new JSONObject(new String(
+                    Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            String s = j.optString("commit", "").trim();
             return s.matches("[0-9a-f]{40}") ? s : null;
         } catch (Exception e) { return null; }
     }
@@ -163,6 +183,8 @@ public final class UpdateChecker {
                 String arch = Bootstrap.arch(ctx);
                 File out = new File(dir, "morais-vps-" + (arch == null ? "update" : arch) + ".apk");
                 long total = 0;
+                long length = conn.getContentLengthLong();
+                int lastPercent = -1;
                 byte[] head = new byte[2];
                 try (InputStream in = conn.getInputStream();
                      FileOutputStream fos = new FileOutputStream(out)) {
@@ -172,6 +194,13 @@ public final class UpdateChecker {
                         if (total == 0 && n >= 2) { head[0] = buf[0]; head[1] = buf[1]; }
                         fos.write(buf, 0, n);
                         total += n;
+                        if (length > 0) {
+                            int percent = (int) (total * 100 / length);
+                            if (percent != lastPercent && percent % 10 == 0) {
+                                lastPercent = percent;
+                                cb.onProgress("Baixando atualização… " + percent + "%");
+                            }
+                        }
                         if (total > 300L * 1024 * 1024) throw new Exception("APK grande demais");
                     }
                 } finally { conn.disconnect(); }
