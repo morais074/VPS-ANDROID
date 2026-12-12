@@ -26,6 +26,7 @@ const updatesSvcModule = require('./services/updates');
 const accountSyncSvcModule = require('./services/accountsync');
 const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
+const projectRunnerSvc = require('./services/projectrunner');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -48,6 +49,15 @@ const PROVIDER_IDS = { 'NVIDIA NIM': 'nvidia', 'nvidia': 'nvidia', 'Google': 'go
 for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
   fs.mkdirSync(d, { recursive: true });
 }
+// O painel NUNCA cai por erro de projeto/filho: registra e continua.
+// (spawn sem handler de 'error' derrubou o backend em 2026-12-12.)
+process.on('uncaughtException', (e) => {
+  console.error('[vps] erro não tratado (painel continua no ar):', e && e.stack || e);
+});
+process.on('unhandledRejection', (e) => {
+  console.error('[vps] rejeição não tratada (painel continua no ar):', e && e.stack || e);
+});
+const projectRunner = projectRunnerSvc.createProjectRunner({ PROJECTS_DIR, LOGS_DIR, VPS_DIR });
 
 // ---------- segurança v4-secure: SQLite, auth, RLS, auditoria ----------
 // Cria data/vps.db (chmod 600), tabelas versionadas e importa os dados legados
@@ -254,9 +264,15 @@ function listProjects() {
   return names.map((name) => {
     const pid = readPid(name);
     const online = isAlive(pid);
+    const st = projectRunner.readState(name) || {};
+    const busy = ['instalando', 'compilando', 'ligando'].includes(st.phase);
     return {
       name,
       online,
+      busy,
+      phase: online ? 'online' : (busy ? st.phase : (st.phase === 'erro' ? 'erro' : 'parado')),
+      error: !online && st.phase === 'erro' ? (st.error || null) : null,
+      port: st.port || null,
       pid: online ? pid : null,
       memoryMB: dirSizeMB(path.join(PROJECTS_DIR, name)),
       device: (map[name] && map[name].device) || 'Este aparelho',
@@ -451,36 +467,9 @@ async function githubStatus() {
   }
 }
 // ---------- start de projeto ----------
-function startProject(name) {
-  const dir = path.join(PROJECTS_DIR, name);
-  let cmd, args;
-  const has = (f) => fs.existsSync(path.join(dir, f));
-  if (has('start.sh')) { cmd = 'bash'; args = ['start.sh']; }
-  else if (has('package.json')) {
-    let start = null;
-    try { const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); start = pkg.scripts && pkg.scripts.start; } catch (e) {}
-    if (start) { cmd = 'npm'; args = ['start']; }
-    else if (has('server-app.js')) { cmd = 'node'; args = ['server-app.js']; }
-    else if (has('index.js')) { cmd = 'node'; args = ['index.js']; }
-    else { return { error: 'package.json sem script start e sem server-app.js' }; }
-  }
-  else if (has('server-app.js')) { cmd = 'node'; args = ['server-app.js']; }
-  else if (has('index.js')) { cmd = 'node'; args = ['index.js']; }
-  else if (has('main.py')) { cmd = 'python3'; args = ['main.py']; }
-  else if (has('app.py')) { cmd = 'python3'; args = ['app.py']; }
-  else { return { error: 'Não sei como iniciar este projeto (sem start.sh, package.json, server-app.js ou main.py)' }; }
-
-  const logPath = path.join(LOGS_DIR, name + '.log');
-  ensureDir(LOGS_DIR);
-  const logFd = fs.openSync(logPath, 'a');
-  const child = spawn(cmd, args, { cwd: dir, detached: true, stdio: ['ignore', logFd, logFd], env: { ...process.env, PORT: '3000' } });
-  child.unref();
-  fs.closeSync(logFd);
-  ensureDir(VPS_DIR);
-  fs.writeFileSync(pidFile(name), String(child.pid), 'utf8');
-  fs.appendFileSync(logPath, '\n[' + new Date().toISOString() + '] ' + name + ' iniciado (pid ' + child.pid + ', ' + cmd + ' ' + args.join(' ') + ')\n');
-  return { ok: true, pid: child.pid, command: cmd + ' ' + args.join(' ') };
-}
+// Motor em services/projectrunner.js: instala/compila se preciso, npm sem
+// shebang, spawn com handler de erro (projeto nunca derruba o painel).
+function startProject(name) { return projectRunner.start(name); }
 
 // ---------- módulos v5: sistema, workspace, git, banco, atualização ----------
 // Todos recebem o mesmo ctx e só rodam depois da autenticação (dispatch abaixo).
@@ -1172,7 +1161,7 @@ const server = http.createServer(async (req, res) => {
         const cloneUrl = githubCloneUrl(repo, token);
         // spawn com argumentos (sem shell): o link não pode injetar comandos.
         const errMsg = await new Promise((resolve) => {
-          const child = spawn('git', ['clone', cloneUrl, dir], { timeout: 120000 });
+          const child = spawn('git', ['clone', '--depth', '1', cloneUrl, dir], { timeout: 600000 });
           let errOut = '';
           child.stderr.on('data', (d) => { errOut += d; });
           child.on('error', (e) => resolve('Falha ao rodar git: ' + e.message));
@@ -1190,6 +1179,7 @@ const server = http.createServer(async (req, res) => {
       } else {
         fs.mkdirSync(dir, { recursive: true });
       }
+      dirSizeCache.delete(dir);
       if (body.device) saveProjectDevice(name, body.device);
       db.upsertProject(name, authUser.id, body.device || 'Este aparelho');
       audit(authUser, 'project_create', name, 'ok', body.repo ? 'git clone' : 'pasta vazia');
@@ -1197,7 +1187,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' } });
     }
 
-    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file)$/);
+    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log)$/);
     if (m) {
       const name = decodeURIComponent(m[1]);
       const action = m[2];
@@ -1212,12 +1202,16 @@ const server = http.createServer(async (req, res) => {
       if (action === 'start' && req.method === 'POST') {
         const existing = readPid(name);
         if (isAlive(existing)) return send(res, 200, { ok: true, pid: existing, alreadyRunning: true });
-        const r = startProject(name);
-        if (r.error) return send(res, 400, { error: r.error });
-        audit(authUser, 'project_start', name, 'ok', 'pid ' + r.pid);
+        const r = await startProject(name);
+        if (r.error) {
+          audit(authUser, 'project_start', name, 'error', r.error);
+          return send(res, 400, { error: r.error });
+        }
+        audit(authUser, 'project_start', name, 'ok', r.phase || ('pid ' + r.pid));
         return send(res, 200, r);
       }
       if (action === 'stop' && req.method === 'POST') {
+        projectRunner.cancel(name);
         const pid = readPid(name);
         if (pid && isAlive(pid)) {
           // Mata o grupo inteiro (o filho foi criado com detached:true);
@@ -1235,6 +1229,11 @@ const server = http.createServer(async (req, res) => {
         const body = await readBody(req);
         saveProjectDevice(name, body.device || 'Este aparelho');
         return send(res, 200, { ok: true, name, device: body.device || 'Este aparelho' });
+      }
+      if (action === 'log' && req.method === 'GET') {
+        const st = projectRunner.readState(name) || {};
+        return send(res, 200, { name, phase: st.phase || null, error: st.error || null,
+          log: projectRunner.logTail(name, 12000) });
       }
       if (action === 'files' && req.method === 'GET') {
         const files = listFilesRecursive(dir, dir);

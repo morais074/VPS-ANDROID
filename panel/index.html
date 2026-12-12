@@ -470,7 +470,7 @@ body{overscroll-behavior-y:auto}
   </aside>
 
   <div id="main"><div class="page">
-    <div class="notice notice-warn" id="offlineBar" role="status">Backend offline — rode <span class="mono">node server.js</span> no Termux para ligar a VPS.</div>
+    <div class="notice notice-warn" id="offlineBar" role="status">Servidor da VPS não respondeu — ele religa sozinho, aguarde alguns segundos e recarregue. Se continuar, toque em Log no topo do app.</div>
     <div class="notice notice-info" id="updateBar" role="status">
       <span class="grow" id="updateText">Há uma atualização disponível, deseja atualizar?</span>
       <button class="btn btn-p btn-sm" id="updateNow">Atualizar</button>
@@ -694,7 +694,7 @@ function errText(e){
   if(!e)return 'Erro desconhecido.';
   if(e.code===403)return 'Sem permissão (admin) — esta área exige usuário administrador.'+(e.message&&e.message!=='HTTP 403'?' Servidor: '+e.message:'');
   if(e.code===404)return 'Rota indisponível neste backend (404) — atualize o servidor para a versão com este recurso.'+(e.message&&e.message!=='HTTP 404'?' Servidor: '+e.message:'');
-  if(e.code===0)return 'Backend offline — rode node server.js no Termux.';
+  if(e.code===0)return 'Servidor da VPS não respondeu — ele religa sozinho, aguarde e tente de novo.';
   return e.message||'Erro desconhecido.';
 }
 function errorBox(box,e,retry){return stateBox(box,'error',e&&e.code===403?'Sem permissão (admin)':'Não foi possível carregar',errText(e),retry)}
@@ -886,7 +886,7 @@ $('loginForm').addEventListener('submit',async e=>{
     aviso(setup?'Administrador criado. Bem-vindo.':(pairCode?'Aparelho pareado. Bem-vindo.':'Login feito.'));
   }catch(ex){
     if(ex.code===401)fail(pairCode?'Código ou senha inválidos. Gere um código novo no painel da VPS.':'Usuário ou senha incorretos.');
-    else if(ex.code===0)fail('Backend offline — rode node server.js no Termux.');
+    else if(ex.code===0)fail('Servidor da VPS não respondeu — ele religa sozinho, aguarde e tente de novo.');
     else if(ex.code===404)fail('Este backend ainda não tem login (rota ausente). Atualize o servidor.');
     else fail(ex.message||'Falha ao entrar.');
   }
@@ -911,7 +911,7 @@ async function checkAuth(){
 }
 function offline(){
   backendOnline=false;
-  if(Date.now()-lastOfflineToast>8000){lastOfflineToast=Date.now();aviso('Backend offline — rode node server.js')}
+  if(Date.now()-lastOfflineToast>8000){lastOfflineToast=Date.now();aviso('Servidor da VPS religando — aguarde alguns segundos')}
   const dot=$('footDot');dot.classList.remove('on');dot.classList.add('warn');
   $('footStatus').textContent='Backend offline';$('offlineBar').classList.add('show');
 }
@@ -960,7 +960,7 @@ async function loadProjectsCache(){
     // status e projects são independentes: em paralelo, não um atrás do outro
     const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
     statusCache=st;
-    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,device:p.device||'Este aparelho'}));
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho'}));
     online(statusCache.hostname,statusCache.version);
     cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,freeMB:st.freeMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
     return true;
@@ -981,11 +981,12 @@ function projectSelect(id){
 const KNOWN_DEVICES=['Este aparelho','Tablet M10','A05'];
 async function toggleProject(p,sw){
   if(sw.dataset.busy)return;
-  const target=!p.online;sw.setAttribute('aria-checked',String(target));setPending(sw,true);
+  const target=!(p.online||p.busy);sw.setAttribute('aria-checked',String(target));setPending(sw,true);
   try{
-    await api('/api/projects/'+encodeURIComponent(p.name)+'/'+(target?'start':'stop'),{method:'POST'});
-    p.online=target;aviso(p.name+(target?' ligado':' parado'));
-  }catch(e){sw.setAttribute('aria-checked',String(p.online));if(e.code!==401)aviso('Não foi possível '+(target?'ligar':'parar')+' '+p.name+' — revertido. '+errText(e))}
+    const r=await api('/api/projects/'+encodeURIComponent(p.name)+'/'+(target?'start':'stop'),{method:'POST'});
+    p.online=target&&r.phase==='online';p.busy=target&&r.phase!=='online';p.phase=r.phase||null;
+    aviso(r.message||(p.name+(target?' ligado':' parado')));
+  }catch(e){sw.setAttribute('aria-checked',String(!!(p.online||p.busy)));if(e.code!==401)aviso('Não foi possível '+(target?'ligar':'parar')+' '+p.name+' — revertido. '+errText(e))}
   setPending(sw,false);
   loadProjectsCache().then(()=>{if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()});
 }
@@ -995,9 +996,11 @@ function projectRow(p,full){
   const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
   const nameBtn=el('button',null,p.name);nameBtn.style.cssText='background:none;border:0;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0;text-align:left';nameBtn.setAttribute('aria-expanded','false');
   title.appendChild(nameBtn);
-  title.appendChild(pill(p.online?'pill-ok':'pill-mut',p.online?'Online':'Parado'));
+  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',erro:'Erro'};
+  title.appendChild(pill(p.online?'pill-ok':(p.phase==='erro'?'pill-err':(p.busy?'pill-info':'pill-mut')),p.online?'Online':(phaseLabel[p.phase]||'Parado')));
   info.appendChild(title);
-  info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device));
+  info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device+(p.online&&p.port?' • porta '+p.port:'')));
+  if(p.error)info.appendChild(el('div','mu',p.error));
   row.appendChild(info);
   if(full){
     const sel=document.createElement('select');sel.setAttribute('aria-label','Aparelho de '+p.name);
@@ -1017,7 +1020,7 @@ function projectRow(p,full){
     row.appendChild(btn('Editor','btn-sm',()=>{editorProject=p.name;location.hash='editor'}));
     row.appendChild(btn('Arquivos','btn-sm',()=>{filesProject=p.name;filesPath='';location.hash='arquivos'}));
   }
-  const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(p.online));
+  const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!(p.online||p.busy)));
   sw.setAttribute('aria-label','Ligar '+p.name);
   sw.addEventListener('click',()=>toggleProject(p,sw));
   row.appendChild(sw);
@@ -1027,7 +1030,15 @@ function projectRow(p,full){
   const acts=el('div','toolbar');acts.style.marginTop='8px';
   acts.appendChild(btn('Editor','btn-sm',()=>{editorProject=p.name;location.hash='editor'}));
   acts.appendChild(btn('Arquivos','btn-sm',()=>{filesProject=p.name;filesPath='';location.hash='arquivos'}));
-  detail.appendChild(acts);row.appendChild(detail);
+  const logPre=el('pre','mono');logPre.style.cssText='display:none;white-space:pre-wrap;word-break:break-word;max-height:320px;overflow:auto;font-size:12px;margin-top:8px';
+  acts.appendChild(btn('Log','btn-sm',async()=>{
+    if(logPre.style.display!=='none'){logPre.style.display='none';return}
+    logPre.style.display='';logPre.textContent='Carregando log…';
+    try{const r=await api('/api/projects/'+encodeURIComponent(p.name)+'/log');
+      logPre.textContent=(r.error?r.error+'\n\n':'')+(r.log||'(log vazio)');}
+    catch(e){logPre.textContent=errText(e)}
+  }));
+  detail.appendChild(acts);detail.appendChild(logPre);row.appendChild(detail);
   nameBtn.addEventListener('click',()=>{const open=detail.style.display==='none';detail.style.display=open?'':'none';nameBtn.setAttribute('aria-expanded',String(open))});
   return row;
 }

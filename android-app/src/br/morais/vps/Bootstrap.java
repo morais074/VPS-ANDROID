@@ -29,17 +29,28 @@ import java.util.zip.GZIPInputStream;
  */
 public final class Bootstrap {
     private static final String TAG = "VpsBootstrap";
-    public static final String BOOTSTRAP_VERSION = "2026.12.12-1";
+    public static final String BOOTSTRAP_VERSION = "2026.12.12-4";
     public static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
 
     public interface Progress { void onProgress(String msg); }
 
     private Bootstrap() {}
 
-    public static String arch() {
+    /**
+     * Arquitetura = a do bootstrap que VEIO NESTE APK, nao a ordem de
+     * Build.SUPPORTED_ABIS. Emulador x86_64 (MSI/BlueStacks) lista arm64-v8a
+     * por compatibilidade/traducao; escolher pela ABI fazia o APK x86_64
+     * procurar bootstrap-aarch64.tar.gz, nao achar e nunca subir o painel.
+     */
+    public static String arch(Context ctx) {
+        for (String candidate : new String[]{"x86_64", "aarch64"}) {
+            try (InputStream in = ctx.getAssets().open("bootstrap-" + candidate + ".tar.gz")) {
+                return candidate;
+            } catch (Exception ignored) {}
+        }
         for (String abi : Build.SUPPORTED_ABIS) {
-            if (abi.contains("arm64")) return "aarch64";
             if (abi.contains("x86_64")) return "x86_64";
+            if (abi.contains("arm64")) return "aarch64";
         }
         return null;
     }
@@ -49,7 +60,7 @@ public final class Bootstrap {
     public static File serverDir(Context ctx) { return new File(ctx.getFilesDir(), "vps"); }
 
     public static synchronized void ensure(Context ctx, Progress progress) throws IOException {
-        String arch = arch();
+        String arch = arch(ctx);
         if (arch == null) throw new IOException("Arquitetura nao suportada: "
                 + java.util.Arrays.toString(Build.SUPPORTED_ABIS));
         File usr = prefix(ctx);
@@ -61,19 +72,29 @@ public final class Bootstrap {
             deleteTree(tmp);
             tmp.mkdirs();
             try {
-                extractTarGz(ctx.getAssets().open("bootstrap-" + arch + ".tar.gz"), tmp);
+                extractTarGz(ctx.getAssets().open("bootstrap-" + arch + ".tar.gz"), tmp,
+                        progress, usr.getAbsolutePath());
             } catch (java.io.FileNotFoundException e) {
                 throw new IOException("APK de arquitetura errada para este aparelho (" + arch
                         + "). Instale o morais-vps-" + arch + ".apk");
             }
-            fixShebangs(tmp, usr.getAbsolutePath());
+            fixTextConfigs(tmp, usr.getAbsolutePath());
             deleteTree(usr);
             if (!tmp.renameTo(usr)) throw new IOException("Nao consegui mover o ambiente extraido");
             writeSmall(marker, BOOTSTRAP_VERSION);
+            File node = new File(usr, "bin/node");
+            if (!node.exists()) throw new IOException(
+                    "Ambiente extraido mas bin/node nao existe (arquitetura " + arch + ")");
+            node.setExecutable(true, false);
+            for (String b : new String[]{"bin/bash", "bin/python3", "bin/git", "bin/sh"}) {
+                File f = new File(usr, b);
+                if (f.exists()) f.setExecutable(true, false);
+            }
             Log.i(TAG, "bootstrap " + arch + " instalado");
         }
         home(ctx).mkdirs();
         new File(ctx.getFilesDir(), "tmp").mkdirs();
+        ensureRuntimeFiles(usr);
 
         // Codigo do servidor: sempre sincroniza com o APK, preservando dados.
         File vps = serverDir(ctx);
@@ -82,7 +103,7 @@ public final class Bootstrap {
         if (!apkVersion.equals(codeVersion) || !new File(vps, "server.js").exists()) {
             progress.onProgress("Atualizando o servidor da VPS...");
             vps.mkdirs();
-            extractTarGz(ctx.getAssets().open("vps-server.tar.gz"), vps);
+            extractTarGz(ctx.getAssets().open("vps-server.tar.gz"), vps, null, null);
             writeSmall(new File(vps, ".code-version"), apkVersion);
             Log.i(TAG, "servidor sincronizado " + apkVersion);
         }
@@ -98,30 +119,79 @@ public final class Bootstrap {
         } catch (Exception e) { return "dev"; }
     }
 
-    /** Scripts do prefixo trazem shebang do Termux; aponta para o nosso prefixo. */
-    private static void fixShebangs(File usrTmp, String finalPrefix) {
-        File bin = new File(usrTmp, "bin");
-        File[] files = bin.listFiles();
+    /**
+     * Arquivos de texto do prefixo trazem /data/data/com.termux gravado:
+     * shebang dos scripts em bin/, etc/profile, etc/bash.bashrc,
+     * etc/ssh/ssh_config (Include), etc. Aponta tudo para o nosso prefixo.
+     * So texto pequeno sem NUL; binario nunca e tocado.
+     */
+    private static void fixTextConfigs(File usrTmp, String finalPrefix) {
+        fixTextTree(new File(usrTmp, "bin"), finalPrefix, false);
+        fixTextTree(new File(usrTmp, "etc"), finalPrefix, true);
+        fixTextTree(new File(usrTmp, "libexec"), finalPrefix, false);
+        // bin/npm e bin/npx sao symlinks para lib/node_modules/npm/bin/*.js,
+        // cujo shebang aponta para o Termux: spawn('npm') dava ENOENT e,
+        // sem handler de erro, derrubava o painel (2026-12-12).
+        fixTextTree(new File(usrTmp, "lib/node_modules/npm/bin"), finalPrefix, false);
+        fixTextTree(new File(usrTmp, "lib/node_modules/corepack/dist"), finalPrefix, false);
+    }
+
+    private static void fixTextTree(File dir, String finalPrefix, boolean recursive) {
+        File[] files = dir.listFiles();
         if (files == null) return;
         for (File f : files) {
             try {
-                if (!f.isFile() || f.length() > 2_000_000) continue;
-                byte[] head = new byte[256];
-                int n;
-                try (InputStream in = new FileInputStream(f)) { n = in.read(head); }
-                if (n < 2 || head[0] != '#' || head[1] != '!') continue;
-                String text = new String(java.nio.file.Files.readAllBytes(f.toPath()),
-                        StandardCharsets.UTF_8);
+                if (f.isDirectory()) {
+                    if (recursive && !isSymlink(f)) fixTextTree(f, finalPrefix, true);
+                    continue;
+                }
+                if (!f.isFile() || isSymlink(f) || f.length() > 2_000_000) continue;
+                byte[] bytes = java.nio.file.Files.readAllBytes(f.toPath());
+                for (byte b : bytes) if (b == 0) { bytes = null; break; }
+                if (bytes == null) continue;
+                String text = new String(bytes, StandardCharsets.UTF_8);
                 if (!text.contains(TERMUX_PREFIX)) continue;
+                boolean exec = f.canExecute();
                 text = text.replace(TERMUX_PREFIX, finalPrefix);
                 java.nio.file.Files.write(f.toPath(), text.getBytes(StandardCharsets.UTF_8));
-                f.setExecutable(true, false);
+                if (exec) f.setExecutable(true, false);
             } catch (Exception ignored) {}
         }
     }
 
+    /**
+     * Arquivos que as variaveis de ambiente do ServerService apontam:
+     * garante que existam mesmo se um bootstrap futuro vier sem eles.
+     * openssl.cnf/cert.pem ja vem no bootstrap; isto e rede de seguranca.
+     */
+    private static void ensureRuntimeFiles(File usr) {
+        try {
+            File tls = new File(usr, "etc/tls");
+            new File(tls, "certs").mkdirs(); // SSL_CERT_DIR
+            File cnf = new File(tls, "openssl.cnf");
+            if (!cnf.exists()) {
+                tls.mkdirs();
+                java.nio.file.Files.write(cnf.toPath(), (
+                        "openssl_conf = openssl_init\n"
+                        + "[openssl_init]\nproviders = provider_sect\n"
+                        + "[provider_sect]\ndefault = default_sect\n"
+                        + "[default_sect]\nactivate = 1\n")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            File gitconfig = new File(usr, "etc/gitconfig");
+            if (!gitconfig.exists()) {
+                gitconfig.getParentFile().mkdirs();
+                java.nio.file.Files.write(gitconfig.toPath(), new byte[0]);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureRuntimeFiles: " + e);
+        }
+    }
+
     // ---------- tar.gz (ustar) minimo, com symlink/hardlink ----------
-    static void extractTarGz(InputStream raw, File dest) throws IOException {
+    static void extractTarGz(InputStream raw, File dest, Progress progress,
+                             String finalPrefix) throws IOException {
+        int entries = 0;
         dest.mkdirs();
         String destPath = dest.getCanonicalPath();
         try (InputStream in = new BufferedInputStream(new GZIPInputStream(raw), 65536)) {
@@ -143,6 +213,11 @@ public final class Bootstrap {
                     continue;
                 }
                 if (longName != null) { name = longName; longName = null; }
+                entries++;
+                if (progress != null && entries % 1000 == 0) {
+                    progress.onProgress("Preparando o ambiente da VPS... "
+                            + entries + " arquivos extraidos");
+                }
                 if (type == 'x' || type == 'g') { skipFully(in, size); skipPad(in, size); continue; }
                 File out = new File(dest, name);
                 if (!out.getCanonicalPath().startsWith(destPath)) {
@@ -155,7 +230,11 @@ public final class Bootstrap {
                     case '2': // symlink
                         out.getParentFile().mkdirs();
                         deleteQuiet(out);
-                        try { Os.symlink(link, out.getAbsolutePath()); } catch (Exception e) {
+                        String target = link;
+                        if (finalPrefix != null && target.startsWith(TERMUX_PREFIX)) {
+                            target = finalPrefix + target.substring(TERMUX_PREFIX.length());
+                        }
+                        try { Os.symlink(target, out.getAbsolutePath()); } catch (Exception e) {
                             Log.w(TAG, "symlink falhou " + name + " -> " + link);
                         }
                         break;
