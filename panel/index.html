@@ -450,6 +450,16 @@ body{overscroll-behavior-y:auto}
   body{min-height:100dvh}
   #app{min-height:100dvh}
   img,video,canvas{max-width:100%}
+  /* Editor: 16px evita zoom do iOS ao focar (pre acompanha p/ alinhar) */
+  .code-scroll pre,.code-scroll textarea{font-size:16px;line-height:24px}
+  /* Alvos de toque >=44px que faltavam */
+  .btn-icon.btn-sm{width:44px}
+  .ide-tab .x{min-width:44px}
+  .pill{min-height:28px}
+  /* QR nao espreme o texto: empilha no mobile */
+  .qr-row{flex-direction:column;align-items:flex-start}
+  .qr-row img{width:min(220px,100%);height:auto}
+  .qr-row .grow{min-width:0;width:100%}
 }
 </style></head>
 <body>
@@ -2894,7 +2904,7 @@ async function loadAccountSync(box){
       pairResult.appendChild(codeEl);
       pairResult.appendChild(el('p','mu small','Vale até '+fmtDate(r.expiresAt)+' e só funciona uma vez. '+(r.note||'')));
       if(r.qrSvg){
-        const qrRow=el('div','row');
+        const qrRow=el('div','row qr-row');
         qrRow.appendChild(qrImg(r.qrSvg,180));
         const cap=el('div','grow');
         cap.appendChild(el('h3',null,'Abrir no outro aparelho'));
@@ -3016,7 +3026,7 @@ async function loadRemote(box){
     urlRow.appendChild(open);
     box.appendChild(urlRow);
     if(p.qrSvg){
-      const qrRow=el('div','row');
+      const qrRow=el('div','row qr-row');
       qrRow.appendChild(qrImg(p.qrSvg,180));
       const cap=el('div','grow');
       cap.appendChild(el('h3',null,'Abrir no celular'));
@@ -3135,7 +3145,7 @@ async function loadRemote(box){
     linkRow.appendChild(linkI);
     tsBox.appendChild(linkRow);
     if(d.tailscale.qrSvg){
-      const qrRow=el('div','row');
+      const qrRow=el('div','row qr-row');
       qrRow.appendChild(qrImg(d.tailscale.qrSvg,140));
       qrRow.appendChild(el('p','mu grow','QR do link privado — só abre em aparelho com o Tailscale ligado na sua conta.'));
       tsBox.appendChild(qrRow);
@@ -3177,7 +3187,7 @@ async function loadRemote(box){
     }));
     shareBox.appendChild(row);
     if(s.qrSvg){
-      const qrRow=el('div','row');
+      const qrRow=el('div','row qr-row');
       qrRow.appendChild(qrImg(s.qrSvg,120));
       qrRow.appendChild(el('p','mu grow','QR Code de '+s.project+' — quem escanear abre o projeto de qualquer lugar.'));
       shareBox.appendChild(qrRow);
@@ -3237,7 +3247,7 @@ async function loadOwnTunnel(box){
     row.appendChild(i);row.appendChild(copyBtn(d.publicUrl,'Copiar link fixo'));
     box.appendChild(row);
     if(d.qrSvg){
-      const qrRow=el('div','row');
+      const qrRow=el('div','row qr-row');
       qrRow.appendChild(qrImg(d.qrSvg,160));
       qrRow.appendChild(el('p','mu grow','QR do link fixo — o cliente escaneia de qualquer lugar do mundo e cai no login.'));
       box.appendChild(qrRow);
