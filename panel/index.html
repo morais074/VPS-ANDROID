@@ -849,7 +849,7 @@ async function api(p,opt){
   catch(e){throw new ApiError('Falha de rede',0)}
   let j={};try{j=await r.json()}catch(e){}
   if(r.status===401&&authed){showLogin('login','Sua sessão expirou. Entre novamente.');throw new ApiError('Não autenticado',401)}
-  if(!r.ok)throw new ApiError(j.error||j.message||('HTTP '+r.status),r.status);
+  if(!r.ok){const e=new ApiError(j.error||j.message||('HTTP '+r.status),r.status);e.bodyCode=j.code||null;throw e}
   return j;
 }
 const postJson=(p,body)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
@@ -1090,6 +1090,25 @@ function renderInicio(box,staleAt){
   grid.appendChild(statCard(fmtMB(st.totalMB),'Memória total'));
   grid.appendChild(statCard(fmtUptime(st.uptimeSec),'Tempo ligado'+(st.hostname?' • '+st.hostname:'')));
   box.appendChild(grid);stagger([...grid.children]);
+  /* Tudo salvo: pill de estado (admin) levando para Ajustes. Se o serviço
+     ainda não existe neste backend (404), a pill some — o erro honesto
+     aparece no card em Ajustes. */
+  if(isAdmin){
+    const cloudRow=el('div','toolbar');
+    const cloudPill=el('a','btn btn-sm');cloudPill.href='#ajustes';
+    cloudPill.style.textDecoration='none';cloudPill.style.color='inherit';
+    cloudPill.appendChild(el('span','dot'));
+    cloudPill.appendChild(el('span',null,'Tudo salvo: conferindo…'));
+    cloudRow.appendChild(cloudPill);box.appendChild(cloudRow);
+    api('/api/cloudsync/status').then(d=>{
+      if(!cloudPill.isConnected)return;
+      const dot=cloudPill.firstChild,txt=cloudPill.lastChild;
+      if(!d.configured){dot.className='dot warn';txt.textContent='Tudo salvo: Supabase não conectado — toque para ligar'}
+      else if(d.tudoSalvo){dot.className='dot on';txt.textContent='Tudo salvo'+(d.lastSync&&d.lastSync.at?' • última cópia '+fmtDate(d.lastSync.at):'')}
+      else if(d.lastSync&&d.lastSync.ok===false){dot.className='dot warn';txt.textContent='Tudo salvo: erro na última cópia — toque para ver'}
+      else{dot.className='dot warn';txt.textContent='Tudo salvo: cópia pendente — toque para ver'}
+    }).catch(()=>{cloudRow.remove()});
+  }
   if(st.totalMB){
     const c=card('Memória do aparelho');const used=st.totalMB-(st.freeMB||0);
     const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,Math.round(used/st.totalMB*100))+'%';bar.appendChild(i);c.appendChild(bar);
@@ -2740,6 +2759,10 @@ LOADERS.ajustes=async()=>{
   const syncBox=el('div');syncBox.style.marginTop='12px';syncCard.appendChild(syncBox);sec.appendChild(syncCard);
   loadAccountSync(syncBox);
 
+  const cloudCard=card('Tudo salvo — não perder nada','O Supabase guarda uma cópia criptografada de contas, bots, quadros e estado deste aparelho. Trocou de aparelho? Conecte o mesmo Supabase, importe o código de recuperação e toque em Restaurar.');
+  const cloudBox=el('div');cloudBox.style.marginTop='12px';cloudCard.appendChild(cloudBox);sec.appendChild(cloudCard);
+  loadCloudSync(cloudBox);
+
   const clusterCard=card('Dispositivos trabalhando juntos','Outros aparelhos entram com código e executam tarefas da fila com a própria CPU, RAM e disco. Mais aparelhos = mais tarefas ao mesmo tempo.');
   const clusterBox=el('div');clusterBox.style.marginTop='12px';clusterCard.appendChild(clusterBox);sec.appendChild(clusterCard);
   loadCluster(clusterBox);
@@ -2958,6 +2981,212 @@ async function loadAccountSync(box){
     clear(devList);
     devList.appendChild(el('p','mu','Aparelhos indisponíveis: '+errText(e)));
   }
+}
+/* ---------- Tudo salvo — cópia criptografada no Supabase ---------- */
+async function loadCloudSync(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador pode ver e restaurar a cópia de segurança.'));return}
+  loadingBox(box,'Carregando…');
+  let d;
+  try{d=await api('/api/cloudsync/status')}
+  catch(e){errorBox(box,e,()=>loadCloudSync(box));return}
+  clear(box);
+  const auto=d.auto||{};
+  let autoEnabled=!!auto.enabled;
+  let interval=Number(auto.intervalMinutes)||60;
+  const ls=d.lastSync||null;
+  const pendN=typeof d.pendingChanges==='number'?d.pendingChanges:(d.pendingChanges?1:0);
+
+  /* linha de estado honesta: salvo / pendente / erro / não conectado */
+  let pillCls,pillTxt,statusTxt;
+  if(!d.configured){
+    pillCls='pill-warn';pillTxt='Não conectado';
+    statusTxt='Conecte o Supabase no card acima (com a service_role) para a cópia criptografada começar.';
+  }else if(ls&&ls.ok===false){
+    pillCls='pill-err';pillTxt='Erro ao salvar';
+    statusTxt='Última tentativa '+(ls.at?fmtDate(ls.at)+' ':'')+'falhou: '+(ls.error||'erro desconhecido')+'. Toque em Sincronizar agora para tentar de novo.';
+  }else if(d.tudoSalvo){
+    pillCls='pill-ok';pillTxt='Tudo salvo';
+    statusTxt='Última sincronização: '+fmtDate(ls&&ls.at)
+      +(ls&&ls.sizeBytes?' • '+fmtBytes(ls.sizeBytes):'')
+      +(ls&&ls.files!=null?' • '+ls.files+' arquivo(s)':'')+'.';
+  }else if(pendN>0){
+    pillCls='pill-warn';pillTxt='Pendente';
+    statusTxt=(typeof d.pendingChanges==='number'?pendN+' alteração(ões) aguardando salvar.':'Há alterações aguardando salvar.')
+      +(ls&&ls.at?' Última cópia: '+fmtDate(ls.at)+'.':'');
+  }else if(ls&&ls.ok){
+    pillCls='pill-warn';pillTxt='Pendente';
+    statusTxt='Última cópia: '+fmtDate(ls.at)+'. Toque em Sincronizar agora para atualizar.';
+  }else{
+    pillCls='pill-warn';pillTxt='Ainda não salvou';
+    statusTxt='Nenhuma cópia ainda. Toque em Sincronizar agora para fazer a primeira.';
+  }
+  const stRow=el('div','toolbar');stRow.style.marginBottom='8px';
+  stRow.appendChild(pill(pillCls,pillTxt));
+  const stTxt=el('span','mu',statusTxt);stTxt.style.minWidth='0';stTxt.style.overflowWrap='anywhere';
+  stRow.appendChild(stTxt);
+  box.appendChild(stRow);
+  if(d.deviceLabel)box.appendChild(el('p','mu small','Este aparelho: '+d.deviceLabel));
+  if(d.configured&&!d.hasServiceKey)
+    box.appendChild(el('div','notice notice-warn','Falta a chave service_role no card acima — sem ela a cópia criptografada não é gravada no Supabase.'));
+  box.appendChild(el('p','mu small',d.recoveryKeySet
+    ?'Código de recuperação: já criado ou importado neste aparelho. Guarde o código fora daqui — é ele que abre a cópia num aparelho novo.'
+    :'Código de recuperação: ainda não criado. Crie e guarde fora deste aparelho — sem ele, a cópia não abre num aparelho novo.'));
+  if(d.limites)box.appendChild(el('p','mu small','Limites honestos: '+d.limites));
+  if(d.lastRestore){
+    const lr=d.lastRestore;
+    box.appendChild(el('p','mu small','Última restauração: '
+      +(typeof lr==='object'?fmtDate(lr.at)+(lr.ok===false?' — falhou: '+(lr.error||''):' — ok'):String(lr))));
+  }
+
+  const result=el('div');result.style.marginTop='12px';
+
+  async function doRestore(snap,force){
+    const quando=snap&&snap.createdAt?fmtDate(snap.createdAt):'a cópia escolhida';
+    if(!await confirmDlg(force?'Restaurar mesmo assim':'Restaurar neste aparelho',
+      (force?'Mesmo com o conflito avisado, a cópia de ':'A cópia de ')+quando+' vai substituir contas, bots, quadros e estado deste aparelho. O servidor reinicia no fim. Continuar?',
+      force?'Restaurar mesmo assim':'Restaurar'))return;
+    workStart('Restaurando cópia…');
+    try{
+      const body={};if(snap&&snap.id)body.snapshotId=snap.id;if(force)body.force=true;
+      const r=await postJson('/api/cloudsync/restore',body);
+      workEnd(true,'Cópia restaurada');
+      aviso('Cópia restaurada.'+(r&&r.restarting?' Servidor reiniciando — aguarde e recarregue a página.':''));
+      loadCloudSync(box);
+    }catch(e){
+      workEnd(false,'Restauração não feita');
+      if(e.code===409||e.bodyCode==='CONFLITO'){
+        const old=result.querySelector('.cloud-conflict');if(old)old.remove();
+        const n=el('div','notice notice-err cloud-conflict');
+        n.appendChild(el('p',null,'Conflito: '+(e.message||'este aparelho tem alterações mais novas que a cópia.')));
+        n.appendChild(el('p','small','Restaurar mesmo assim apaga essas alterações deste aparelho e volta para a cópia escolhida.'));
+        const fb=btn('Restaurar mesmo assim','btn-danger',()=>doRestore(snap,true));
+        fb.style.marginTop='10px';n.appendChild(fb);
+        result.insertBefore(n,result.firstChild);
+        n.scrollIntoView({block:'nearest'});
+      }else aviso(errText(e));
+    }
+  }
+  async function loadSnapshots(){
+    clear(result);loadingBox(result,'Buscando cópias no Supabase…');
+    let r;
+    try{r=await api('/api/cloudsync/snapshots')}
+    catch(e){errorBox(result,e,loadSnapshots);return}
+    clear(result);
+    result.appendChild(el('h3',null,'Cópias guardadas'));
+    const snaps=(r&&r.snapshots)||[];
+    if(!snaps.length){result.appendChild(el('p','mu','Nenhuma cópia ainda. Toque em Sincronizar agora para fazer a primeira.'));return}
+    for(const snap of snaps){
+      const row=el('div','row');
+      const info=el('div','grow');info.style.minWidth='0';
+      info.appendChild(el('h3',null,fmtDate(snap.createdAt)));
+      const meta=el('span','mu',(snap.deviceLabel||'Aparelho sem nome')
+        +(snap.sizeBytes?' • '+fmtBytes(snap.sizeBytes):'')
+        +(snap.files!=null?' • '+snap.files+' arquivo(s)':''));
+      meta.style.overflowWrap='anywhere';info.appendChild(meta);
+      row.appendChild(info);
+      row.appendChild(btn('Restaurar','btn-sm',()=>doRestore(snap,false)));
+      result.appendChild(row);
+    }
+  }
+
+  const actions=el('div','toolbar');actions.style.marginTop='12px';
+  const syncBtn=btn('Sincronizar agora','btn-p',async()=>{
+    syncBtn.disabled=true;workStart('Salvando cópia criptografada no Supabase…');
+    try{
+      await postJson('/api/cloudsync/sync-now',{});
+      workEnd(true,'Tudo salvo');aviso('Cópia salva no Supabase.');
+    }catch(e){workEnd(false,'Não salvou');aviso(errText(e))}
+    loadCloudSync(box);
+  });
+  syncBtn.disabled=!d.configured;
+  actions.appendChild(syncBtn);
+  const copiesBtn=btn('Ver cópias / Restaurar neste aparelho','',loadSnapshots);
+  copiesBtn.disabled=!d.configured;
+  actions.appendChild(copiesBtn);
+  actions.appendChild(btn('Código de recuperação','',async()=>{
+    if(d.recoveryKeySet&&!await confirmDlg('Gerar código de recuperação',
+      'Um código novo será mostrado na tela. Guarde ele fora deste aparelho (foto, papel ou gerenciador de senhas) — quem tem o código e o Supabase restaura tudo. Gerar?','Gerar código'))return;
+    try{
+      const r=await postJson('/api/cloudsync/recovery-code',{});
+      clear(result);
+      result.appendChild(el('div','notice notice-warn',
+        'Guarde este código fora deste aparelho agora. Sem ele, a cópia criptografada não abre num aparelho novo — e quem tiver o código restaura suas contas e bots. Não mande o código no chat.'));
+      const codeRow=el('div','toolbar');
+      const codeI=document.createElement('textarea');
+      codeI.className='grow mono';codeI.readOnly=true;codeI.rows=2;codeI.value=r.recoveryCode||'';
+      codeI.setAttribute('aria-label','Código de recuperação');
+      codeI.style.overflowWrap='anywhere';codeI.style.minWidth='0';
+      codeRow.appendChild(codeI);
+      codeRow.appendChild(btn('Copiar código','btn-sm',async()=>{
+        try{await navigator.clipboard.writeText(r.recoveryCode||'');aviso('Código copiado. Guarde fora deste aparelho.')}
+        catch(e){codeI.select();aviso('Não consegui copiar — selecione o código e copie manualmente.')}
+      }));
+      result.appendChild(codeRow);
+      if(r.qrSvg){
+        const qrRow=el('div','row qr-row');
+        qrRow.appendChild(qrImg(r.qrSvg,180));
+        const cap=el('div','grow');
+        cap.appendChild(el('h3',null,'Guardar pelo QR'));
+        cap.appendChild(el('p','mu','Aponte a câmera de outro aparelho ou tire uma foto desta tela e guarde num lugar seguro.'));
+        qrRow.appendChild(cap);
+        result.appendChild(qrRow);
+      }
+      result.scrollIntoView({block:'nearest'});
+    }catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(actions);
+  box.appendChild(result);
+
+  /* salvar sozinho: liga/desliga + de quanto em quanto tempo */
+  box.appendChild(remoteSwitch('Salvar automaticamente',autoEnabled,async next=>{
+    await postJson('/api/cloudsync/config',{autoEnabled:next,intervalMinutes:interval});
+    autoEnabled=next;
+    aviso(next?'Salvar automaticamente ligado.':'Salvar automaticamente desligado.');
+  }));
+  const intRow=el('div','row');
+  intRow.appendChild(el('span','grow','Salvar a cada'));
+  const intS=document.createElement('select');intS.setAttribute('aria-label','Intervalo do salvamento automático');
+  const opts=[[5,'5 minutos'],[15,'15 minutos'],[30,'30 minutos'],[60,'1 hora'],[180,'3 horas'],[360,'6 horas'],[720,'12 horas'],[1440,'1 dia']];
+  if(!opts.some(o=>o[0]===interval))opts.push([interval,interval+' minutos']);
+  opts.sort((a,b)=>a[0]-b[0]).forEach(([v,label])=>{
+    const o=el('option',null,label);o.value=String(v);if(v===interval)o.selected=true;intS.appendChild(o);
+  });
+  intS.addEventListener('change',async()=>{
+    const next=Number(intS.value);setPending(intS,true);
+    try{
+      await postJson('/api/cloudsync/config',{autoEnabled:autoEnabled,intervalMinutes:next});
+      interval=next;aviso('Salvamento automático a cada '+intS.options[intS.selectedIndex].textContent+'.');
+    }catch(e){intS.value=String(interval);aviso('Não foi aplicado — revertido. '+errText(e))}
+    setPending(intS,false);
+  });
+  intRow.appendChild(intS);
+  box.appendChild(intRow);
+
+  /* aparelho novo: importar o código guardado, depois Restaurar */
+  const impBox=el('div');impBox.style.marginTop='16px';
+  impBox.appendChild(el('h3',null,'Importar código de recuperação'));
+  impBox.appendChild(el('p','mu small','Aparelho novo: conecte o mesmo Supabase no card acima, cole aqui o código que você guardou e depois toque em Ver cópias / Restaurar.'));
+  const impRow=el('div','toolbar');impRow.style.marginTop='8px';
+  const impI=document.createElement('input');
+  impI.type='password';impI.className='grow mono';impI.placeholder='Cole o código de recuperação';
+  impI.setAttribute('aria-label','Código de recuperação para importar');
+  impI.setAttribute('autocomplete','off');impI.style.minWidth='0';
+  impRow.appendChild(impI);
+  impRow.appendChild(btn('Importar código','',async()=>{
+    const code=impI.value.trim();
+    if(!code){aviso('Cole o código de recuperação.');impI.focus();return}
+    if(!await confirmDlg('Importar código',
+      'Este aparelho passa a usar o código colado para abrir a cópia do Supabase. Importar?','Importar'))return;
+    try{
+      await postJson('/api/cloudsync/recovery-code/import',{recoveryCode:code});
+      impI.value='';
+      aviso('Código importado. Agora toque em Ver cópias / Restaurar neste aparelho.');
+      loadCloudSync(box);
+    }catch(e){aviso(errText(e))}
+  }));
+  impBox.appendChild(impRow);
+  box.appendChild(impBox);
 }
 /* ---------- Acesso remoto ---------- */
 function qrImg(svg,size){

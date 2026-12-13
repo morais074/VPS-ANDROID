@@ -24,6 +24,15 @@ const adsSvcModule = require('./services/ads');
 const productUsersSvcModule = require('./services/productusers');
 const updatesSvcModule = require('./services/updates');
 const accountSyncSvcModule = require('./services/accountsync');
+// Tudo salvo (cópia criptografada no Supabase): serviço em frente separada.
+// Se o arquivo ainda não chegou (dev) ou falhar ao carregar, o painel NÃO
+// cai — log honesto e as rotas /api/cloudsync/* respondem 404 até ele existir.
+let cloudSyncSvcModule = null;
+try {
+  cloudSyncSvcModule = require('./services/cloudsync');
+} catch (e) {
+  console.error('[vps] services/cloudsync.js indisponível — "Tudo salvo" desligado por enquanto:', e && e.message || e);
+}
 const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
 const projectRunnerSvc = require('./services/projectrunner');
@@ -517,7 +526,20 @@ const accountSync = accountSyncSvcModule.createAccountSync({
 const billing = billingSvc.createBilling(routeCtx);
 const updatesSvc = updatesSvcModule.createUpdates(routeCtx);
 const productUsers = productUsersSvcModule.createProductUsers(routeCtx);
+// Tudo salvo: recebe o ctx padrão (send/readBody/requireAdmin/audit/
+// DATA_DIR/ROOT/PROJECTS_DIR) + requestRestart (restaurar religa o painel).
+// Falha ao criar também não derruba o painel — só desliga o recurso.
+let cloudSync = null;
+if (cloudSyncSvcModule && typeof cloudSyncSvcModule.createCloudSync === 'function') {
+  try {
+    cloudSync = cloudSyncSvcModule.createCloudSync({ ...routeCtx, requestRestart });
+  } catch (e) {
+    console.error('[vps] cloudsync falhou ao iniciar — "Tudo salvo" desligado:', e && e.stack || e);
+    cloudSync = null;
+  }
+}
 const extraRoutes = [
+  ...(cloudSync && cloudSync.handler ? [cloudSync.handler] : []),
   accountSync.handler,
   productUsers.handler,
   ownTunnelSvc.handler,
@@ -1445,4 +1467,8 @@ server.listen(PORT, () => {
   updatesSvc.startPolling();
   // Supabase (se conectado): ping anti-pausa + sync do registro a cada 12h.
   accountSync.start();
+  // Tudo salvo: sync automático da cópia criptografada (se o serviço existe).
+  if (cloudSync && typeof cloudSync.start === 'function') {
+    try { cloudSync.start(); } catch (e) { console.error('[vps] cloudsync.start falhou:', e && e.message || e); }
+  }
 });
