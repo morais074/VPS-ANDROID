@@ -12,6 +12,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
+const terminalSvc = require('./terminal');
 
 const MB = 1024 * 1024;
 
@@ -718,7 +719,8 @@ function createRoutes(ctx) {
     // Teto de 2h por execução: job travado em loop não roda a noite toda
     // comendo CPU/bateria do aparelho (ajustável: VPS_CRON_TIMEOUT_MIN).
     const cronTimeoutMs = Math.max(1, Number(process.env.VPS_CRON_TIMEOUT_MIN) || 120) * 60 * 1000;
-    const child = spawn(s.command, { shell: true, cwd: ROOT, env: process.env });
+    const child = spawn(terminalSvc.automateCommand(s.command),
+      { shell: terminalSvc.resolveShell(), cwd: ROOT, env: terminalSvc.termuxEnv() });
     const killTimer = setTimeout(() => {
       try { fs.appendFileSync(logFile, '[tempo esgotado: execução encerrada após ' + Math.round(cronTimeoutMs / 60000) + ' min]\n'); } catch (e) {}
       try { child.kill('SIGTERM'); } catch (e) {}

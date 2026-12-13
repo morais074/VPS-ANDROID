@@ -1109,6 +1109,30 @@ function renderInicio(box,staleAt){
       else{dot.className='dot warn';txt.textContent='Tudo salvo: cópia pendente — toque para ver'}
     }).catch(()=>{cloudRow.remove()});
   }
+  /* Git + projeto direto do Início: se o Git não estiver conectado,
+     conecta aqui mesmo (token só neste campo, nunca no chat); projeto
+     novo abre o mesmo diálogo de Projetos. */
+  if(isAdmin){
+    const gc=card('Git e projetos','Conecte o Git e adicione projeto sem sair do Início.');
+    const grow=el('div','toolbar');
+    const gtxt=el('span','mu','Git: conferindo…');grow.appendChild(gtxt);
+    const ginput=el('input');ginput.placeholder='Token do GitHub (ghp_...)';ginput.setAttribute('aria-label','Token do GitHub');ginput.style.display='none';ginput.style.flex='1';ginput.style.minWidth='180px';
+    const gbtn=btn('Conectar Git','btn-sm btn-p',async()=>{
+      const v=ginput.value.trim();if(!v){aviso('Cole o token do GitHub');ginput.focus();return}
+      gbtn.disabled=true;
+      try{const d=await postJson('/api/github/connect',{token:v});ginput.value='';aviso('Git conectado como '+(d.login||''));LOADERS.inicio()}
+      catch(e){aviso(errText(e))}finally{gbtn.disabled=false}
+    });gbtn.style.display='none';
+    grow.appendChild(ginput);grow.appendChild(gbtn);
+    grow.appendChild(btn('Adicionar projeto','btn-sm',()=>{const f=$('folha');if(f&&!f.open)f.showModal()}));
+    grow.appendChild(btn('Terminal (Termux)','btn-sm',()=>{location.hash='terminal'}));
+    gc.appendChild(grow);box.appendChild(gc);
+    api('/api/github/status').then(d=>{
+      if(!gtxt.isConnected)return;
+      if(d.connected){gtxt.textContent='Git conectado como '+(d.login||'')}
+      else{gtxt.textContent='Git não conectado'+(d.error?' — '+d.error:'');ginput.style.display='';gbtn.style.display=''}
+    }).catch(()=>{if(gtxt.isConnected){gtxt.textContent='Git: não consegui conferir';ginput.style.display='';gbtn.style.display=''}});
+  }
   if(st.totalMB){
     const c=card('Memória do aparelho');const used=st.totalMB-(st.freeMB||0);
     const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,Math.round(used/st.totalMB*100))+'%';bar.appendChild(i);c.appendChild(bar);

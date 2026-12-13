@@ -36,6 +36,7 @@ try {
 const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
 const projectRunnerSvc = require('./services/projectrunner');
+const terminalSvc = require('./services/terminal');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -1298,12 +1299,12 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { output: text });
       }
       if (command === 'ajuda') {
-        return send(res, 200, { output: 'comandos: ajuda, pm2 list, limpar, ou qualquer comando do shell (ex: ls, pwd, node -v)' });
+        return send(res, 200, { output: 'Termux dentro do app: qualquer comando funciona (ls, pwd, git, node -v, python3).\nBaixar sozinho: pkg install <pacote> (o -y entra automático), pkg upgrade, npm install -g <pacote>.\nOutros: pm2 list, limpar.' });
       }
-      exec(command, { timeout: 10000, maxBuffer: 1024 * 1024, cwd: ROOT }, (err, stdout, stderr) => {
-        const out = (stdout || '') + (stderr || '');
-        send(res, 200, { output: out, code: err ? (err.code || 1) : 0 });
-      });
+      // Shell do ambiente interno (bash do prefixo), nunca /bin/sh do
+      // Android — era isso que dava EACCES em qualquer comando.
+      const r = await terminalSvc.run(command, { cwd: ROOT });
+      send(res, 200, { output: r.output, code: r.code });
       return;
     }
 

@@ -216,18 +216,30 @@ public final class UpdateChecker {
     }
 
     private static HttpURLConnection open(String url, String token) throws Exception {
+        return open(url, token, "Bearer ");
+    }
+
+    private static HttpURLConnection open(String url, String token, String scheme) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(120000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
         conn.setRequestProperty("User-Agent", "VPS-MORAIS-Android");
-        if (token != null) conn.setRequestProperty("Authorization", "Bearer " + token);
+        if (token != null) conn.setRequestProperty("Authorization", scheme + token);
         return conn;
     }
 
     private static JSONObject getJson(String url, String token) throws Exception {
         HttpURLConnection conn = open(url, token);
         int code = conn.getResponseCode();
+        // Token clássico às vezes volta 403 com Bearer: tenta o esquema
+        // "token" antes de desistir (era o 403 visto no aparelho).
+        if ((code == 401 || code == 403) && token != null) {
+            conn.disconnect();
+            conn = open(url, token, "token ");
+            code = conn.getResponseCode();
+        }
         if (code != 200) { conn.disconnect(); throw new Exception("HTTP " + code); }
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(

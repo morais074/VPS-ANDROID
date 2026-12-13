@@ -145,9 +145,16 @@ function ghHeaders(token) {
 }
 async function ghJson(ctx, token, urlPath) {
   const fetchImpl = ctx.fetchImpl || fetch;
-  const r = await fetchImpl('https://api.github.com' + urlPath, {
+  let r = await fetchImpl('https://api.github.com' + urlPath, {
     headers: ghHeaders(token), signal: AbortSignal.timeout(30000),
   });
+  // Token clássico às vezes volta 401/403 com Bearer: tenta "token".
+  if ((r.status === 401 || r.status === 403) && token) {
+    const h = ghHeaders(null); h.Authorization = 'token ' + token;
+    r = await fetchImpl('https://api.github.com' + urlPath, {
+      headers: h, signal: AbortSignal.timeout(30000),
+    });
+  }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     const e = new Error('servidor de atualizações indisponível no momento');
