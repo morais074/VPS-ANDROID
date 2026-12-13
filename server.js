@@ -785,10 +785,16 @@ const server = http.createServer(async (req, res) => {
       if (next === current) return send(res, 400, { error: 'a nova senha precisa ser diferente da atual' });
       db.updateUserPassword(authUser.id, sec.hashPassword(next));
       db.deleteSessionsForUser(authUser.id, null); // todas as sessões caem
+      // Conta única: a senha nova desce para a Fábrica (comando reset só
+      // com salt+hash, expira em 15 min) e as sessões de lá caem no poll —
+      // a senha antiga não continua valendo lá. Falha aqui não desfaz a
+      // troca já feita na VPS; o login vinculado confere na VPS mesmo assim.
+      let syncedToFabrica = 0;
+      try { syncedToFabrica = productUsers.queuePasswordSync(authUser.username, next); } catch (e) {}
       const token = sec.randomToken();
       db.createSession(sec.sha256hex(token), authUser.id, Date.now() + 24 * 3600 * 1000);
       audit(authUser, 'password_change', authUser.username, 'ok', 'todas as sessões encerradas, token novo emitido; ' + remoteSvc.describeRequest(req));
-      return send(res, 200, { ok: true, token, note: 'Senha trocada. Todas as outras sessões foram encerradas.' },
+      return send(res, 200, { ok: true, token, syncedToFabrica, note: 'Senha trocada. Todas as outras sessões foram encerradas.' + (syncedToFabrica ? ' A mesma senha passa a valer na Fábrica.' : '') },
         { 'Set-Cookie': sessionCookie(req, token) });
     }
 

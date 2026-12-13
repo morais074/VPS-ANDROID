@@ -20,9 +20,17 @@
 //  - Arquivos de segredo (keys.json, github.json, stripe.json,
 //    accountsync.json, cloudsync.json, .env, credentials/secrets/tokens,
 //    *.pem/*.key, chave de assinatura etc.) NÃO entram no snapshot, nem
-//    dentro dos projetos (ex.: bots/*/secrets.json). Limite honesto: segredo
-//    de bot/chave de API precisa ser reconectado no aparelho novo — o
-//    manifesto e o status listam o que ficou de fora.
+//    dentro dos projetos (ex.: bots/*/secrets.json). E chave dentro do
+//    estado JSON (server-data.json da Fábrica, saas.json do Quadro:
+//    stripeConfig.secretKey, commerceConfig.accessToken/apiKey/
+//    webhookSecret, aiProviders[].apiKey, tokens OAuth, discordWebhookUrl)
+//    é APAGADA da cópia que sobe — o manifesto lista os campos limpos
+//    (sem valores) em cleanedSecretFields. Hash/salt de senha, chave
+//    pública e publishable ficam (login continua). Limite honesto: chave
+//    de API/token precisa ser reconectado no aparelho novo; no mesmo
+//    aparelho o restore preserva a chave local. Trocar só uma chave não
+//    gera pendência, porque a cópia limpa não muda. JSON de estado
+//    inválido cancela o sync nomeando o arquivo (nunca sobe cru).
 //  - As chaves do Supabase são lidas de data/accountsync.json (nunca
 //    duplicadas, nunca devolvidas na API). Sync/restore exigem a
 //    service_role (RLS default-deny barra a anon); sem ela, erro honesto.
@@ -140,6 +148,133 @@ function allowedStateRel(rel) {
   if (/^projects\/[^/]+\/public\/uploads\//.test(rel)) return true;
   if (/^projects\/[^/]+\/local-servers\//.test(rel)) return true;
   return false;
+}
+
+// ---------- limpeza de chaves dentro do estado JSON ----------
+// Todo .json coletado é sanitizado (inclusive config em local-servers).
+// JSON de ESTADO inválido (data/*.json, .vps/**.json, server-data.json,
+// (data|.data)/**.json dos projetos) cancela o sync; .json de código/
+// mídia inválido (ex.: tsconfig com comentários) vai cru, como código.
+function isStateJsonRel(rel) {
+  if (!/\.json$/i.test(rel)) return false;
+  if (/^data\/[^/]+\.json$/i.test(rel)) return true;
+  if (rel.startsWith('.vps/')) return true;
+  if (/^projects\/[^/]+\/server-data\.json$/i.test(rel)) return true;
+  if (/^projects\/[^/]+\/(data|\.data)\//.test(rel)) return true;
+  return false;
+}
+// Fica: hash/salt de senha (login), chave pública e publishable.
+function isKeepFieldKey(key) {
+  const k = String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return k.endsWith('hash') || k.endsWith('salt')
+    || k === 'publickey' || k.includes('publishable');
+}
+// Campo de segredo pelo nome (apiKey, secretKey, accessToken,
+// refreshToken, idToken, clientSecret, webhookSecret, privateKey,
+// discordWebhookUrl, authorization, cookie, sessionToken, password em
+// texto puro, qualquer campo *token*/*secret* etc.).
+function isSecretFieldKey(key) {
+  if (isKeepFieldKey(key)) return false;
+  const k = String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return k.includes('apikey') || k.includes('secret') || k.includes('token')
+    || k.includes('privatekey') || k.includes('webhookurl')
+    || k.includes('authorization') || k.endsWith('cookie') || k === 'cookies'
+    || k.endsWith('password') || k.endsWith('passwd')
+    || k.endsWith('credential') || k.endsWith('credentials')
+    || k.includes('sessionid')
+    || k.includes('sessionkey') || k === 'bearer'
+    || k === 'jwt' || k.endsWith('servicekey') || k.includes('signingkey')
+    || k.includes('encryptionkey') || k.includes('accesskey');
+}
+// Valor com cara de segredo conhecido, em qualquer campo.
+const SECRET_VALUE_RE = new RegExp([
+  '(sk|rk)_(live|test)_[A-Za-z0-9]', 'whsec_[A-Za-z0-9]',
+  'ghp_[A-Za-z0-9]', 'github_pat_[A-Za-z0-9]',
+  'sb_secret_[A-Za-z0-9]', 'xox[baprs]-[A-Za-z0-9]',
+  'AKIA[0-9A-Z]{16}', '-----BEGIN [A-Z ]*PRIVATE KEY-----',
+  'https://discord(?:app)?\\.com/api/webhooks/',
+].join('|'));
+// Apaga (vira '') toda string em campo de segredo ou com prefixo de
+// segredo, recursivo; registra os caminhos limpos (sem valores).
+// forceBlank propaga de um campo-pai de segredo (ex.: tokens:{access:…}).
+function sanitizeJsonValue(value, fieldPath, cleaned, forceBlank) {
+  if (typeof value === 'string') {
+    if (value !== '' && (forceBlank || SECRET_VALUE_RE.test(value))) {
+      cleaned.push(fieldPath || '$');
+      return '';
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((v, i) => sanitizeJsonValue(v, fieldPath + '[' + i + ']', cleaned, forceBlank));
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, v] of Object.entries(value)) {
+      const keep = isKeepFieldKey(key);
+      const childForce = !keep && (forceBlank || isSecretFieldKey(key));
+      out[key] = sanitizeJsonValue(v, fieldPath ? fieldPath + '.' + key : key, cleaned, childForce);
+    }
+    return out;
+  }
+  return value;
+}
+// Buffer do JSON de estado -> {buffer, cleanedSecretFields}.
+// Sem nada para limpar, devolve os bytes originais intactos.
+// JSON inválido: erro nomeando o arquivo — nunca sobe cru (pode ter chave).
+function sanitizeStateJsonBuffer(buf, rel, opts) {
+  let parsed;
+  try {
+    parsed = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''));
+  } catch (e) {
+    if (opts && opts.allowInvalid) return { buffer: buf, cleanedSecretFields: [] };
+    const err = new Error('Arquivo de estado JSON inválido: ' + rel
+      + ' — sincronização cancelada e nada foi enviado (arquivo inválido não sobe cru, pode conter chaves). '
+      + 'Corrija ou apague esse arquivo e sincronize de novo.');
+    err.code = 'STATE_JSON_INVALID'; err.status = 400;
+    throw err;
+  }
+  const cleaned = [];
+  const sanitized = sanitizeJsonValue(parsed, '', cleaned, false);
+  if (!cleaned.length) return { buffer: buf, cleanedSecretFields: [] };
+  const text = buf.toString('utf8');
+  const indent = /\n[ \t]+"/.test(text) ? 2 : 0;
+  const out = JSON.stringify(sanitized, null, indent) + (text.endsWith('\n') ? '\n' : '');
+  return {
+    buffer: Buffer.from(out, 'utf8'),
+    cleanedSecretFields: cleaned.map((f) => rel + ':' + f),
+  };
+}
+// Restore: onde o snapshot vem apagado ('') e o destino já tem segredo
+// local no mesmo caminho, o segredo local fica (mesmo aparelho não perde
+// a chave). Aparelho novo não tem local: fica '' = reconectar, honesto.
+function mergeLocalSecrets(snapshotValue, localValue, forceBlank, merged, fieldPath) {
+  if (typeof snapshotValue === 'string') {
+    if (snapshotValue === '' && typeof localValue === 'string' && localValue !== ''
+      && (forceBlank || SECRET_VALUE_RE.test(localValue))) {
+      merged.push(fieldPath || '$');
+      return localValue;
+    }
+    return snapshotValue;
+  }
+  if (Array.isArray(snapshotValue)) {
+    return snapshotValue.map((v, i) => mergeLocalSecrets(
+      v, Array.isArray(localValue) ? localValue[i] : undefined,
+      forceBlank, merged, fieldPath + '[' + i + ']'));
+  }
+  if (snapshotValue && typeof snapshotValue === 'object') {
+    const out = {};
+    for (const [key, v] of Object.entries(snapshotValue)) {
+      const keep = isKeepFieldKey(key);
+      const childForce = !keep && (forceBlank || isSecretFieldKey(key));
+      const localChild = (localValue && typeof localValue === 'object' && !Array.isArray(localValue))
+        ? localValue[key] : undefined;
+      out[key] = mergeLocalSecrets(v, localChild, childForce, merged,
+        fieldPath ? fieldPath + '.' + key : key);
+    }
+    return out;
+  }
+  return snapshotValue;
 }
 
 // ---------- código de recuperação (chave de 32 bytes em base32) ----------
@@ -374,11 +509,19 @@ function createCloudSync(ctx, opts) {
       } finally { fs.closeSync(fd); }
     } catch (e) { return false; }
   }
-  // Snapshot consistente do SQLite (VACUUM INTO). Banco de verdade que
-  // falha no snapshot aborta (nunca sobe cópia torta); arquivo que não é
-  // SQLite (ou sem node:sqlite) vai como cópia comum.
-  function copyStateFile(entry, destAbs) {
+  // Copia para o snapshot já sanitizando JSON de estado (chaves apagadas
+  // da cópia; o arquivo local não é tocado). opts.raw = cópia completa,
+  // só para o backup pré-restore local, que nunca sai do aparelho.
+  // Devolve {cleanedSecretFields}.
+  function copyStateFile(entry, destAbs, opts) {
     ensureDir(path.dirname(destAbs));
+    if (!(opts && opts.raw) && /\.json$/i.test(entry.rel)) {
+      const { buffer, cleanedSecretFields } = sanitizeStateJsonBuffer(
+        fs.readFileSync(entry.abs), entry.rel,
+        { allowInvalid: !isStateJsonRel(entry.rel) });
+      fs.writeFileSync(destAbs, buffer);
+      return { cleanedSecretFields };
+    }
     if (entry.isDb && isSqliteFile(entry.abs)) {
       let DatabaseSync = null;
       try { ({ DatabaseSync } = require('node:sqlite')); } catch (e) {}
@@ -387,18 +530,28 @@ function createCloudSync(ctx, opts) {
         try { db.exec("VACUUM INTO '" + destAbs.replace(/'/g, "''") + "'"); }
         catch (e) { throw new Error('Snapshot consistente do banco ' + entry.rel + ' falhou: ' + e.message); }
         finally { try { db.close(); } catch (err) {} }
-        return;
+        return { cleanedSecretFields: [] };
       }
     }
     fs.copyFileSync(entry.abs, destAbs);
+    return { cleanedSecretFields: [] };
   }
-  // Hash de cada arquivo coletado (banco: hash do snapshot VACUUM, igual
-  // ao que sobe — sem mudança, o hash repete e nada é enviado).
+  // Hash de cada arquivo coletado, sempre dos bytes que sobem: banco =
+  // snapshot VACUUM, JSON de estado = cópia já sanitizada. Por isso
+  // trocar só uma chave de API não muda o hash nem gera pendência (a
+  // cópia limpa é idêntica) — aceito e declarado no status.
   async function hashCollected(collected) {
     const manifestFiles = [];
+    const cleanedSecretFields = [];
     for (const f of collected.files) {
       let sha; let size = f.size;
-      if (f.isDb && isSqliteFile(f.abs)) {
+      if (/\.json$/i.test(f.rel)) {
+        const sanitized = sanitizeStateJsonBuffer(fs.readFileSync(f.abs), f.rel,
+          { allowInvalid: !isStateJsonRel(f.rel) });
+        sha = sha256Buf(sanitized.buffer);
+        size = sanitized.buffer.length;
+        cleanedSecretFields.push(...sanitized.cleanedSecretFields);
+      } else if (f.isDb && isSqliteFile(f.abs)) {
         const tmp = path.join(os.tmpdir(), 'morais-cloudsync-db-' + crypto.randomBytes(6).toString('hex') + '.db');
         try {
           copyStateFile(f, tmp);
@@ -410,7 +563,7 @@ function createCloudSync(ctx, opts) {
       }
       manifestFiles.push({ path: f.rel, size, sha256: sha, mode: f.mode });
     }
-    return manifestFiles;
+    return { manifestFiles, cleanedSecretFields };
   }
   function manifestHashOf(manifestFiles) {
     return sha256Buf(Buffer.from(JSON.stringify(
@@ -418,8 +571,8 @@ function createCloudSync(ctx, opts) {
   }
   async function currentManifestHash() {
     const collected = collect();
-    const manifestFiles = await hashCollected(collected);
-    return { collected, manifestFiles, hash: manifestHashOf(manifestFiles) };
+    const { manifestFiles, cleanedSecretFields } = await hashCollected(collected);
+    return { collected, manifestFiles, cleanedSecretFields, hash: manifestHashOf(manifestFiles) };
   }
 
   // ---------- Supabase REST ----------
@@ -493,13 +646,25 @@ function createCloudSync(ctx, opts) {
     const dev = deviceInfo(state);
     let pendingChanges = true;
     let collected = { files: [], skipped: [], excludedSecrets: [] };
+    let cleanedSecretFields = [];
+    let snapshotBytes = null;
+    let stateError = null;
     try {
       const cur = await currentManifestHash();
       collected = cur.collected;
+      cleanedSecretFields = cur.cleanedSecretFields;
+      snapshotBytes = cur.manifestFiles.reduce((sum, f) => sum + f.size, 0);
       pendingChanges = state.baselineHash
         ? cur.hash !== state.baselineHash
         : cur.manifestFiles.length > 0;
-    } catch (e) { pendingChanges = true; }
+    } catch (e) {
+      pendingChanges = true;
+      stateError = scrub(e.message);
+      try { collected = collect(); } catch (err) {}
+    }
+    if (snapshotBytes === null) {
+      snapshotBytes = collected.files.reduce((sum, f) => sum + f.size, 0);
+    }
     const tudoSalvo = Boolean(sb && sb.url && sb.serviceKey && !pendingChanges
       && ((state.lastSync && state.lastSync.ok) || (state.lastRestore && state.lastRestore.ok)));
     return {
@@ -515,10 +680,16 @@ function createCloudSync(ctx, opts) {
       auto: { enabled: state.auto.enabled, intervalMinutes: state.auto.intervalMinutes },
       recoveryKeySet: Boolean(currentKey(state)),
       excludedSecrets: collected.excludedSecrets,
+      cleanedSecretFields,
+      stateError,
       skipped: collected.skipped,
-      snapshotBytes: collected.files.reduce((sum, f) => sum + f.size, 0),
-      snapshotOverLimit: collected.files.reduce((sum, f) => sum + f.size, 0) > MAX_SNAPSHOT_BYTES,
-      limites: 'Segredos (chaves de API, tokens de bot, .env) não sobem — reconecte no aparelho novo. '
+      snapshotBytes,
+      snapshotOverLimit: snapshotBytes > MAX_SNAPSHOT_BYTES,
+      limites: 'Arquivos de segredo não sobem e chaves dentro do estado JSON (apiKey, secretKey, '
+        + 'tokens, webhook etc.) são apagadas da cópia antes de subir (campos em cleanedSecretFields, '
+        + 'sem valores) — reconecte no aparelho novo; no mesmo aparelho o restore preserva a chave local. '
+        + 'Trocar só uma chave não gera pendência, porque a cópia limpa não muda. '
+        + 'JSON de estado inválido cancela o sync nomeando o arquivo. '
         + 'Estado .json/.db até 64 MB e mídia/outros até 25 MB por arquivo; acima disso fica fora '
         + '(listado em skipped). Snapshot inteiro até 400 MB — acima, o sync falha nomeando os maiores '
         + 'arquivos, sem upload parcial. Caches regeneráveis dos projetos (data/clips, tmp, argos, tts, '
@@ -562,10 +733,12 @@ function createCloudSync(ctx, opts) {
       try {
         const payloadDir = path.join(staging, 'payload');
         const manifestFiles = [];
+        const cleanedSecretFields = [];
         let totalBytes = 0;
         for (const f of collected.files) {
           const dest = path.join(payloadDir, f.rel);
-          copyStateFile(f, dest);
+          // JSON inválido lança aqui, antes de qualquer upload.
+          cleanedSecretFields.push(...copyStateFile(f, dest).cleanedSecretFields);
           const st = fs.statSync(dest);
           manifestFiles.push({ path: f.rel, size: st.size, sha256: await sha256File(dest), mode: f.mode });
           totalBytes += st.size;
@@ -577,6 +750,7 @@ function createCloudSync(ctx, opts) {
           return {
             ok: true, skipped: true, reason: 'sem alterações desde o último sync — nada foi enviado',
             at: now(), snapshotId: (state.lastSync && state.lastSync.snapshotId) || null,
+            cleanedSecretFields,
           };
         }
         manifest = {
@@ -587,8 +761,11 @@ function createCloudSync(ctx, opts) {
           files: manifestFiles,
           skipped: collected.skipped,
           excludedSecrets: collected.excludedSecrets,
-          note: 'Segredos não incluídos (chaves/tokens de bot reconectam no aparelho novo). '
-            + 'Senhas só como hash scrypt dentro do banco, e o pacote inteiro vai criptografado.',
+          cleanedSecretFields,
+          note: 'Arquivos de segredo fora e chaves dentro do estado JSON apagadas da cópia '
+            + '(campos em cleanedSecretFields, sem valores) — reconecte no aparelho novo; '
+            + 'no mesmo aparelho o restore preserva a chave local. Senhas só como hash, '
+            + 'e o pacote inteiro vai criptografado.',
         };
         fs.writeFileSync(path.join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2));
         const tarFile = path.join(staging, 'snapshot.tar.gz');
@@ -643,10 +820,15 @@ function createCloudSync(ctx, opts) {
       fresh.lastSync = {
         at: now(), ok: true, error: null, snapshotId,
         sizeBytes: blob.length, files: manifest.counts.files,
+        cleanedSecretFields: manifest.cleanedSecretFields.length,
       };
       fresh.baselineHash = manifestHash;
       saveState(fresh);
-      return { ok: true, skipped: false, at: fresh.lastSync.at, snapshotId, sizeBytes: blob.length, files: manifest.counts.files };
+      return {
+        ok: true, skipped: false, at: fresh.lastSync.at, snapshotId,
+        sizeBytes: blob.length, files: manifest.counts.files,
+        cleanedSecretFields: manifest.cleanedSecretFields,
+      };
     } catch (e) {
       const fresh = loadState();
       fresh.lastSync = {
@@ -688,10 +870,17 @@ function createCloudSync(ctx, opts) {
       }
       // Conflito: mudou aqui desde o último sync/restauração e o snapshot
       // é de outro aparelho -> não sobrescreve sem force explícito.
-      const cur = await currentManifestHash();
-      const pendingChanges = state.baselineHash
+      // JSON local inválido não trava o restore (restaurar pode ser o
+      // conserto): conta como pendência e o backup prévio guarda o cru.
+      let cur;
+      try { cur = await currentManifestHash(); }
+      catch (e) {
+        if (e.code !== 'STATE_JSON_INVALID') throw e;
+        cur = { collected: collect(), manifestFiles: [], cleanedSecretFields: [], hash: null };
+      }
+      const pendingChanges = !cur.hash ? true : (state.baselineHash
         ? cur.hash !== state.baselineHash
-        : cur.manifestFiles.length > 0;
+        : cur.manifestFiles.length > 0);
       const hasBaseline = Boolean(state.baselineHash);
       if (pendingChanges && hasBaseline && snapshot.deviceId !== dev.deviceId && !body.force) {
         const e = new Error('Este aparelho tem alterações que ainda não foram sincronizadas e o snapshot é de outro aparelho ('
@@ -795,13 +984,57 @@ function createCloudSync(ctx, opts) {
             e.code = 'SNAPSHOT_CORRUPT'; e.status = 400; throw e;
           }
         }
+        const rootFor = (rel) => {
+          if (rel.startsWith('data/')) return path.join(DATA_DIR, rel.slice('data/'.length));
+          if (rel.startsWith('projects/')) return path.join(PROJECTS_DIR, rel.slice('projects/'.length));
+          return path.join(ROOT, rel); // .vps/**
+        };
+        // JSON de estado: limpa de novo na volta (snapshot antigo pode
+        // ter chave dentro) e preserva a chave local onde o snapshot vem
+        // apagado. Tudo calculado ANTES de escrever; JSON do snapshot
+        // inválido recusa sem tocar em nada.
+        const transformed = new Map(); // rel -> Buffer a escrever
+        const cleanedSecretFields = [];
+        const preservedLocalSecretFields = [];
+        for (const f of manifest.files) {
+          if (!/\.json$/i.test(f.path)) continue;
+          const snapBuf = fs.readFileSync(path.join(payloadDir, f.path));
+          let snapParsed;
+          try { snapParsed = JSON.parse(snapBuf.toString('utf8').replace(/^\uFEFF/, '')); }
+          catch (e) {
+            if (!isStateJsonRel(f.path)) continue; // código/mídia: cru, como veio
+            const err = new Error('Snapshot com JSON de estado inválido: ' + f.path
+              + '. Recusado — nada foi alterado (não escrevo arquivo que pode conter chaves).');
+            err.code = 'SNAPSHOT_CORRUPT'; err.status = 400; throw err;
+          }
+          const cleaned = [];
+          const sanitized = sanitizeJsonValue(snapParsed, '', cleaned, false);
+          cleanedSecretFields.push(...cleaned.map((x) => f.path + ':' + x));
+          let localParsed;
+          try { localParsed = JSON.parse(fs.readFileSync(rootFor(f.path), 'utf8')); }
+          catch (e) { localParsed = undefined; }
+          const merged = [];
+          const finalValue = mergeLocalSecrets(sanitized, localParsed, false, merged, '');
+          preservedLocalSecretFields.push(...merged.map((x) => f.path + ':' + x));
+          if (cleaned.length || merged.length) {
+            const text = snapBuf.toString('utf8');
+            const indent = /\n[ \t]+"/.test(text) ? 2 : 0;
+            transformed.set(f.path, Buffer.from(
+              JSON.stringify(finalValue, null, indent) + (text.endsWith('\n') ? '\n' : ''), 'utf8'));
+          }
+        }
         // Backup do estado atual antes de sobrescrever qualquer coisa.
+        // Backup é local e nunca sai do aparelho: cópia CRUA/completa
+        // (com as chaves locais), para o backup ser de verdade.
         const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
         const backupDir = path.join(DATA_DIR, 'backups', 'pre-cloud-restore-' + stamp);
         ensureDir(backupDir);
         for (const f of cur.collected.files) {
-          try { copyStateFile(f, path.join(backupDir, f.rel)); } catch (e) {
-            try { fs.copyFileSync(f.abs, path.join(backupDir, f.rel)); } catch (err) {}
+          try { copyStateFile(f, path.join(backupDir, f.rel), { raw: true }); } catch (e) {
+            try {
+              ensureDir(path.dirname(path.join(backupDir, f.rel)));
+              fs.copyFileSync(f.abs, path.join(backupDir, f.rel));
+            } catch (err) {}
           }
         }
         fs.writeFileSync(path.join(backupDir, 'backup.json'), JSON.stringify({
@@ -810,16 +1043,12 @@ function createCloudSync(ctx, opts) {
         }, null, 2));
         // Escreve por cima (atômico por arquivo). Arquivo local fora do
         // snapshot fica — inclusive segredos do destino.
-        const rootFor = (rel) => {
-          if (rel.startsWith('data/')) return path.join(DATA_DIR, rel.slice('data/'.length));
-          if (rel.startsWith('projects/')) return path.join(PROJECTS_DIR, rel.slice('projects/'.length));
-          return path.join(ROOT, rel); // .vps/**
-        };
         for (const f of manifest.files) {
           const dest = rootFor(f.path);
           ensureDir(path.dirname(dest));
           const tmp = dest + '.tmp-' + crypto.randomBytes(4).toString('hex');
-          fs.copyFileSync(path.join(payloadDir, f.path), tmp);
+          if (transformed.has(f.path)) fs.writeFileSync(tmp, transformed.get(f.path));
+          else fs.copyFileSync(path.join(payloadDir, f.path), tmp);
           try { fs.chmodSync(tmp, f.mode || 0o600); } catch (e) {}
           fs.renameSync(tmp, dest);
           if (/\.db$/i.test(f.path)) {
@@ -833,10 +1062,19 @@ function createCloudSync(ctx, opts) {
         const after = await currentManifestHash().catch(() => null);
         const fresh = loadState();
         if (keyFromCode) fresh.syncKeyB64 = key.toString('base64');
+        const allCleaned = [...new Set([
+          ...(Array.isArray(manifest.cleanedSecretFields) ? manifest.cleanedSecretFields : []),
+          ...cleanedSecretFields,
+        ])];
+        const needReconnect = allCleaned.filter(
+          (x) => !preservedLocalSecretFields.includes(x));
         fresh.lastRestore = {
           at: now(), ok: true, error: null, snapshotId: snapshot.id,
           fromDeviceId: snapshot.deviceId, fromDeviceLabel: snapshot.deviceLabel,
           files: manifest.files.length, preBackup: 'data/backups/' + path.basename(backupDir),
+          cleanedSecretFields: allCleaned.length,
+          preservedLocalSecretFields: preservedLocalSecretFields.length,
+          needReconnect: needReconnect.length,
         };
         if (after) fresh.baselineHash = after.hash;
         saveState(fresh);
@@ -848,9 +1086,15 @@ function createCloudSync(ctx, opts) {
         return {
           ok: true, snapshotId: snapshot.id, fromDeviceLabel: snapshot.deviceLabel,
           files: manifest.files.length, preBackup: fresh.lastRestore.preBackup, restarting,
-          note: restarting
+          cleanedSecretFields: allCleaned,
+          preservedLocalSecretFields,
+          needReconnect,
+          note: (restarting
             ? 'Restaurado e verificado. O servidor está reiniciando para reler banco e configurações — aguarde e recarregue.'
-            : 'Restaurado e verificado. Reinicie a VPS para reler banco e configurações.',
+            : 'Restaurado e verificado. Reinicie a VPS para reler banco e configurações.')
+            + (needReconnect.length
+              ? ' ' + needReconnect.length + ' chave(s)/token(s) não viajam no snapshot: reconecte neste aparelho.'
+              : ''),
         };
       } finally {
         try { fs.rmSync(staging, { recursive: true, force: true }); } catch (e) {}
@@ -995,7 +1239,7 @@ function createCloudSync(ctx, opts) {
 
 module.exports = {
   createCloudSync, keyToRecoveryCode, recoveryCodeToKey, isSecretRel, allowedStateRel,
-  excludedDirReason, capForRel,
+  excludedDirReason, capForRel, isStateJsonRel, sanitizeStateJsonBuffer,
   MAX_FILE_BYTES, MAX_STATE_FILE_BYTES, MAX_MEDIA_FILE_BYTES, MAX_SNAPSHOT_BYTES,
   CHUNK_BYTES, KEEP_SNAPSHOTS,
 };

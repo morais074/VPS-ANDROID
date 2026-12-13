@@ -1,18 +1,34 @@
 'use strict';
 // Cloud sync da VPS: aparelho A sincroniza estado criptografado para um
 // Supabase fake (PostgREST em memória), aparelho B novo importa o código
-// de recuperação e restaura byte a byte. Garante: segredo nunca sobe,
+// de recuperação e restaura. Garante: segredo nunca sobe (nem arquivo de
+// segredo, nem chave dentro do estado JSON — limpa da cópia, hash/salt/
+// publishable ficam), restore no mesmo aparelho preserva a chave local,
+// aparelho novo recebe '' e reconecta, JSON inválido cancela o sync,
 // código errado não toca em nada, conflito 409 + force, hash igual não
 // reenvia, retenção de 5 snapshots, persistência ao fechar/reabrir.
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const assert = require('assert');
-const { createCloudSync, keyToRecoveryCode } = require('../services/cloudsync');
+const { createCloudSync, keyToRecoveryCode, recoveryCodeToKey } = require('../services/cloudsync');
 
 let n = 0; const ok = (c, m) => { assert(c, m); n++; console.log('PASS', m); };
 const ANON = 'anon-key-fake-1234567890';
 const SERVICE = 'service-role-key-fake-0987654321';
-const SECRET_VALUES = ['SEGREDO-CHAVE-IA-XYZ', 'SEGREDO-TOKEN-BOT-XYZ', 'SEGREDO-ENV-XYZ', SERVICE];
+// Chaves falsas DENTRO do estado JSON (Fábrica server-data, Quadro saas):
+// nenhuma pode aparecer no snapshot/manifesto/status nem no aparelho novo.
+const STATE_SECRETS = [
+  'sk_live_fabrica_falsa_123', 'SEGREDO-ACCESS-XYZ', 'SEGREDO-API-XYZ',
+  'whsec_falso_123', 'SEGREDO-AI-XYZ', 'SEGREDO-OAUTH-ACCESS',
+  'SEGREDO-OAUTH-REFRESH', 'SEGREDO-OAUTH-ID', 'SEGREDO-WEBHOOK-XYZ',
+  'sk_test_solto_falso', 'ghp_solto_falso123', 'senha-pura-xyz',
+  'xoxb-falso-123', 'sb_secret_falso123', 'github_pat_falso123',
+  'AKIA1234567890ABCDEF', 'SEGREDO-PEM-XYZ', 'sk_live_quadro_falsa_456',
+  'SEGREDO-LOCAL-SERVER',
+];
+const SECRET_VALUES = ['SEGREDO-CHAVE-IA-XYZ', 'SEGREDO-TOKEN-BOT-XYZ', 'SEGREDO-ENV-XYZ', SERVICE,
+  ...STATE_SECRETS];
 
 // ---------- Supabase fake (PostgREST das 2 tabelas) ----------
 function makeFakeSupabase() {
@@ -129,8 +145,24 @@ function makeDevice(fake, deviceId, label, supabase) {
   A.write('data/keys.json', JSON.stringify({ openai: 'SEGREDO-CHAVE-IA-XYZ' }));
   A.write('data/updates-signing-key.json', JSON.stringify({ k: 'SEGREDO-CHAVE-IA-XYZ' }));
   A.write('.vps/config.json', JSON.stringify({ tunnel: 'fixo' }));
-  A.write('projects/fabrica/server-data.json',
-    JSON.stringify({ cor: 'roxo', bot: { nome: 'BotPromo', ativo: true }, contas: ['@conta1'] }));
+  A.write('projects/fabrica/server-data.json', JSON.stringify({
+    cor: 'roxo', bot: { nome: 'BotPromo', ativo: true }, contas: ['@conta1'],
+    stripeConfig: { secretKey: 'sk_live_fabrica_falsa_123', publishableKey: 'pk_live_publica_ok' },
+    commerceConfig: { accessToken: 'SEGREDO-ACCESS-XYZ', apiKey: 'SEGREDO-API-XYZ', webhookSecret: 'whsec_falso_123' },
+    aiProviders: [{ nome: 'provedor', apiKey: 'SEGREDO-AI-XYZ' }],
+    oauth: { accessToken: 'SEGREDO-OAUTH-ACCESS', refreshToken: 'SEGREDO-OAUTH-REFRESH', idToken: 'SEGREDO-OAUTH-ID' },
+    discordWebhookUrl: 'https://discord.com/api/webhooks/123/SEGREDO-WEBHOOK-XYZ',
+    nota: 'chave solta sk_test_solto_falso e ghp_solto_falso123',
+    soltos: {
+      a: 'xoxb-falso-123', b: 'sb_secret_falso123', c: 'github_pat_falso123',
+      d: 'AKIA1234567890ABCDEF',
+      privateKey: '-----BEGIN PRIVATE KEY-----\nSEGREDO-PEM-XYZ\n-----END PRIVATE KEY-----',
+    },
+    usuario: {
+      password: 'senha-pura-xyz', passwordHash: 'scrypt$hash-preservar',
+      salt: 'salt-preservar', publicKey: 'publica-preservar',
+    },
+  }));
   A.write('projects/fabrica/data/bots/bot1/config.json', JSON.stringify({ nicho: 'calças' }));
   A.write('projects/fabrica/data/bots/bot1/secrets.json', JSON.stringify({ token: 'SEGREDO-TOKEN-BOT-XYZ' }));
   A.write('projects/fabrica/data/node_modules/x/index.js', 'module.exports = "NAO-VIAJA";');
@@ -140,6 +172,10 @@ function makeDevice(fake, deviceId, label, supabase) {
   A.write('projects/fabrica/public/uploads/backgrounds/fundo.png', Buffer.from('FUNDO-XYZ'));
   A.write('projects/fabrica/public/uploads/browser/print.png', Buffer.from('PRINT-SESSAO-XYZ'));
   A.write('projects/fabrica/local-servers/meu-servidor/index.js', 'console.log("servidor local");');
+  // código, não estado: tsconfig com comentários não é parseado nem trava o sync
+  A.write('projects/fabrica/local-servers/meu-servidor/tsconfig.json', '{ // comentario\n  "compilerOptions": {}\n}');
+  A.write('projects/fabrica/local-servers/meu-servidor/config.json',
+    JSON.stringify({ nome: 'meu-servidor', apiKey: 'SEGREDO-LOCAL-SERVER' }));
   A.write('projects/fabrica/local-servers/meu-servidor/node_modules/x/index.js', 'module.exports = "NAO-VIAJA";');
   // caches regeneráveis: nunca sobem
   A.write('projects/fabrica/data/clips/raw.mp4', Buffer.from('CLIP-CRU-880MB'));
@@ -154,8 +190,11 @@ function makeDevice(fake, deviceId, label, supabase) {
   A.write('projects/fabrica/data/sfx/beds/trilha.mp3', Buffer.from('SFX-BED'));
   A.write('projects/quadro/server-data.json', JSON.stringify({ plano: 'master' }));
   // saas.json ~10 MB: passava do teto antigo de 8 MB e era pulado inteiro
-  A.write('projects/quadro/.data/saas.json',
-    JSON.stringify({ boards: [{ titulo: 'Estratégia £50/dia', cards: [1, 2, 3] }], pad: 'x'.repeat(10 * 1024 * 1024) }));
+  A.write('projects/quadro/.data/saas.json', JSON.stringify({
+    boards: [{ titulo: 'Estratégia £50/dia', cards: [1, 2, 3] }],
+    pagamentos: { secretKey: 'sk_live_quadro_falsa_456', publishableKey: 'pk_live_quadro_ok' },
+    pad: 'x'.repeat(10 * 1024 * 1024),
+  }));
   A.write('projects/quadro/.data/.env', 'TOKEN=SEGREDO-ENV-XYZ');
   A.write('projects/quadro/.data/backups/backup-ontem.json', JSON.stringify({ copia: 'redundante' }));
   const bvOld = A.write('projects/quadro/.data/board-versions/default/2026-12-11T10-00-00-000Z.json',
@@ -213,8 +252,25 @@ function makeDevice(fake, deviceId, label, supabase) {
   ok(skippedPaths.includes('projects/quadro/.data/board-versions/default/2026-12-11T10-00-00-000Z.json')
     && !skippedPaths.includes('projects/quadro/.data/board-versions/default/2026-12-12T10-00-00-000Z.json'),
     'board-versions: só a versão mais recente de cada quadro sobe');
-  ok(!JSON.stringify(r.obj).includes(SERVICE) && !JSON.stringify(r.obj).includes(ANON),
-    'status nunca devolve as chaves do Supabase');
+  ok(r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:stripeConfig.secretKey')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:commerceConfig.accessToken')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:commerceConfig.apiKey')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:commerceConfig.webhookSecret')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:aiProviders[0].apiKey')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:oauth.refreshToken')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:discordWebhookUrl')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:nota')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:soltos.privateKey')
+    && r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:usuario.password')
+    && r.obj.cleanedSecretFields.includes('projects/quadro/.data/saas.json:pagamentos.secretKey')
+    && !r.obj.cleanedSecretFields.some((f) => /passwordHash|salt|publicKey|publishableKey/.test(f)),
+    'status lista campos de chave limpos da cópia (sem hash/salt/pública/publishable)');
+  ok(/apagadas da cópia/.test(r.obj.limites) && /reconecte no aparelho novo/.test(r.obj.limites)
+    && /Trocar só uma chave não gera pendência/.test(r.obj.limites),
+    'limites honestos: chave no estado é limpa, reconecta no novo, trocar só chave não gera pendência');
+  ok(!JSON.stringify(r.obj).includes(SERVICE) && !JSON.stringify(r.obj).includes(ANON)
+    && STATE_SECRETS.every((s) => !JSON.stringify(r.obj).includes(s)),
+    'status nunca devolve chave nenhuma (Supabase nem do estado)');
 
   // código de recuperação
   r = await A.call('POST', '/api/cloudsync/recovery-code', {});
@@ -229,6 +285,9 @@ function makeDevice(fake, deviceId, label, supabase) {
   r = await A.call('POST', '/api/cloudsync/sync-now', {});
   ok(r.code === 200 && r.obj.ok && r.obj.skipped === false && r.obj.files >= 7,
     'sync-now sobe snapshot (' + r.obj.files + ' arquivos)');
+  ok(r.obj.cleanedSecretFields.includes('projects/fabrica/server-data.json:stripeConfig.secretKey')
+    && STATE_SECRETS.every((s) => !JSON.stringify(r.obj).includes(s)),
+    'resposta do sync lista campos limpos sem vazar valor');
   ok(r.obj.status.tudoSalvo === true && r.obj.status.pendingChanges === false,
     'depois do sync: tudo salvo, sem pendência');
   r = await A.call('GET', '/api/cloudsync/snapshots');
@@ -242,6 +301,41 @@ function makeDevice(fake, deviceId, label, supabase) {
   ok(SECRET_VALUES.every((s) => !blob.includes(s)), 'nenhum segredo no blob enviado (decodificado)');
   ok(!blob.includes('BotPromo') && !blob.includes('Estratégia') && !blob.includes('scrypt$hash'),
     'blob é criptografado: nem estado nem hash de senha em texto puro');
+  // Abre o snapshot de verdade (decripta + tar): manifesto e conteúdo
+  // sem nenhum valor de chave; campos limpos listados sem valores.
+  {
+    const key = recoveryCodeToKey(recoveryCode);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, blob.subarray(0, 12));
+    decipher.setAuthTag(blob.subarray(12, 28));
+    const plain = Buffer.concat([decipher.update(blob.subarray(28)), decipher.final()]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vps-cloudsync-open-'));
+    fs.writeFileSync(path.join(dir, 'snap.tar.gz'), plain);
+    execFileSync('tar', ['-xzf', path.join(dir, 'snap.tar.gz'), '-C', dir]);
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    ok(manifest.cleanedSecretFields.includes('projects/fabrica/server-data.json:stripeConfig.secretKey')
+      && manifest.cleanedSecretFields.includes('projects/quadro/.data/saas.json:pagamentos.secretKey'),
+      'manifesto registra cleanedSecretFields (caminhos, sem valores)');
+    const walkFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(d, e.name);
+      return e.isDirectory() ? walkFiles(p) : [p];
+    });
+    const allBytes = Buffer.concat(walkFiles(path.join(dir, 'payload'))
+      .concat([path.join(dir, 'manifest.json')]).map((p) => fs.readFileSync(p)));
+    ok(SECRET_VALUES.every((s) => !allBytes.includes(s)),
+      'conteúdo + manifesto do snapshot sem nenhum valor de segredo');
+    const sd = JSON.parse(fs.readFileSync(
+      path.join(dir, 'payload', 'projects', 'fabrica', 'server-data.json'), 'utf8'));
+    ok(sd.stripeConfig.secretKey === '' && sd.stripeConfig.publishableKey === 'pk_live_publica_ok'
+      && sd.usuario.password === '' && sd.usuario.passwordHash === 'scrypt$hash-preservar'
+      && sd.usuario.salt === 'salt-preservar' && sd.usuario.publicKey === 'publica-preservar'
+      && sd.cor === 'roxo',
+      'cópia no snapshot: chave apagada, publishable/hash/salt/pública e estado preservados');
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  // arquivo local de A não foi tocado pela limpeza da cópia
+  ok(JSON.parse(A.read('projects/fabrica/server-data.json').toString('utf8'))
+    .stripeConfig.secretKey === 'sk_live_fabrica_falsa_123',
+    'limpeza é só na cópia: chave local de A continua lá');
 
   // hash igual: segundo sync não envia nada
   const postsBefore = fake.calls.filter((c) => c.method === 'POST').length;
@@ -280,9 +374,7 @@ function makeDevice(fake, deviceId, label, supabase) {
   r = await B.call('POST', '/api/cloudsync/restore', {});
   ok(r.code === 200 && r.obj.ok && r.obj.fromDeviceLabel === 'Emulador (antigo)',
     'restore do snapshot mais recente no aparelho novo');
-  ok(B.read('projects/fabrica/server-data.json').equals(A.read('projects/fabrica/server-data.json'))
-    && B.read('projects/quadro/.data/saas.json').equals(A.read('projects/quadro/.data/saas.json'))
-    && B.read('data/settings.json').equals(A.read('data/settings.json'))
+  ok(B.read('data/settings.json').equals(A.read('data/settings.json'))
     && B.read('.vps/config.json').equals(A.read('.vps/config.json'))
     && B.read('projects/fabrica/data/bots/bot1/config.json')
       .equals(A.read('projects/fabrica/data/bots/bot1/config.json'))
@@ -292,12 +384,38 @@ function makeDevice(fake, deviceId, label, supabase) {
       .equals(A.read('projects/fabrica/public/uploads/backgrounds/fundo.png'))
     && B.read('projects/fabrica/local-servers/meu-servidor/index.js')
       .equals(A.read('projects/fabrica/local-servers/meu-servidor/index.js'))
+    && B.read('projects/fabrica/local-servers/meu-servidor/tsconfig.json')
+      .equals(A.read('projects/fabrica/local-servers/meu-servidor/tsconfig.json'))
     && B.read('projects/fabrica/data/clips.json').equals(A.read('projects/fabrica/data/clips.json'))
     && B.read('projects/fabrica/data/sfx/beds/trilha.mp3')
       .equals(A.read('projects/fabrica/data/sfx/beds/trilha.mp3'))
     && B.read('projects/quadro/.data/board-versions/default/2026-12-12T10-00-00-000Z.json')
       .equals(A.read('projects/quadro/.data/board-versions/default/2026-12-12T10-00-00-000Z.json')),
-    'estado restaurado byte a byte (Fábrica, Quadro ~10MB, uploads, local-servers, versão recente)');
+    'estado sem chave restaurado byte a byte (uploads, local-servers, versão recente)');
+  // Aparelho novo: estado vem, chave vem vazia (reconecta), login fica.
+  const sdB = JSON.parse(B.read('projects/fabrica/server-data.json').toString('utf8'));
+  const saasB = JSON.parse(B.read('projects/quadro/.data/saas.json').toString('utf8'));
+  ok(sdB.cor === 'roxo' && sdB.bot.nome === 'BotPromo'
+    && sdB.stripeConfig.secretKey === '' && sdB.stripeConfig.publishableKey === 'pk_live_publica_ok'
+    && sdB.commerceConfig.accessToken === '' && sdB.commerceConfig.apiKey === ''
+    && sdB.commerceConfig.webhookSecret === '' && sdB.aiProviders[0].apiKey === ''
+    && sdB.oauth.accessToken === '' && sdB.oauth.refreshToken === '' && sdB.oauth.idToken === ''
+    && sdB.discordWebhookUrl === '' && sdB.nota === ''
+    && Object.values(sdB.soltos).every((v) => v === '')
+    && sdB.usuario.password === '' && sdB.usuario.passwordHash === 'scrypt$hash-preservar'
+    && sdB.usuario.salt === 'salt-preservar' && sdB.usuario.publicKey === 'publica-preservar',
+    'aparelho novo: chaves vazias, hash/salt/pública/publishable e estado preservados');
+  ok(saasB.boards[0].titulo === 'Estratégia £50/dia' && saasB.pad.length === 10 * 1024 * 1024
+    && saasB.pagamentos.secretKey === '' && saasB.pagamentos.publishableKey === 'pk_live_quadro_ok',
+    'Quadro ~10MB restaurado com secretKey vazia e publishable preservada');
+  const cfgLocalB = JSON.parse(B.read('projects/fabrica/local-servers/meu-servidor/config.json').toString('utf8'));
+  ok(cfgLocalB.nome === 'meu-servidor' && cfgLocalB.apiKey === '',
+    'config.json de local-servers também vai limpo (tsconfig com comentário vai cru)');
+  ok(STATE_SECRETS.every((s) => !B.read('projects/fabrica/server-data.json').includes(s)
+    && !B.read('projects/quadro/.data/saas.json').includes(s))
+    && r.obj.preservedLocalSecretFields.length === 0 && r.obj.needReconnect.length >= 15
+    && /reconecte neste aparelho/.test(r.obj.note),
+    'restore avisa quantas chaves reconectar; nenhuma chave veio junto');
   const dbB = new DatabaseSync(path.join(B.root, 'data', 'vps.db'), { readOnly: true });
   const userB = dbB.prepare('SELECT username, password_hash FROM users WHERE id = 1').get();
   dbB.close();
@@ -333,6 +451,35 @@ function makeDevice(fake, deviceId, label, supabase) {
   r = await B.call('GET', '/api/cloudsync/status');
   ok(r.obj.pendingChanges === false && r.obj.tudoSalvo === true && r.obj.lastRestore.ok,
     'após restore: sem pendência e tudo salvo');
+
+  // ---------- mesmo aparelho: reconecta a chave, restore preserva ----------
+  const sdReconectado = JSON.parse(B.read('projects/fabrica/server-data.json').toString('utf8'));
+  sdReconectado.stripeConfig.secretKey = 'sk_live_tablet_reconectada';
+  sdReconectado.commerceConfig.apiKey = 'SEGREDO-TABLET-XYZ';
+  B.write('projects/fabrica/server-data.json', JSON.stringify(sdReconectado));
+  r = await B.call('GET', '/api/cloudsync/status');
+  ok(r.obj.pendingChanges === false,
+    'trocar só a chave não gera pendência (cópia limpa idêntica — aceito e declarado)');
+  r = await B.call('POST', '/api/cloudsync/sync-now', {});
+  ok(r.obj.ok && r.obj.skipped === true, 'sync após só trocar chave: nada reenviado');
+  nowMs += 1000;
+  r = await B.call('POST', '/api/cloudsync/restore', {});
+  const sdPreservado = JSON.parse(B.read('projects/fabrica/server-data.json').toString('utf8'));
+  ok(r.code === 200 && sdPreservado.stripeConfig.secretKey === 'sk_live_tablet_reconectada'
+    && sdPreservado.commerceConfig.apiKey === 'SEGREDO-TABLET-XYZ'
+    && sdPreservado.cor === 'roxo' && sdPreservado.discordWebhookUrl === ''
+    && r.obj.preservedLocalSecretFields.includes('projects/fabrica/server-data.json:stripeConfig.secretKey')
+    && !r.obj.needReconnect.includes('projects/fabrica/server-data.json:stripeConfig.secretKey'),
+    'restore no mesmo aparelho preserva a chave local onde o snapshot vem vazio');
+  const backupsRaw = fs.readdirSync(path.join(B.root, 'data', 'backups'))
+    .filter((d) => d.startsWith('pre-cloud-restore-')).sort();
+  const sdBackup = JSON.parse(fs.readFileSync(path.join(B.root, 'data', 'backups',
+    backupsRaw[backupsRaw.length - 1], 'projects', 'fabrica', 'server-data.json'), 'utf8'));
+  ok(sdBackup.stripeConfig.secretKey === 'sk_live_tablet_reconectada',
+    'backup pré-restore é local e cru: guarda a chave local completa');
+  r = await B.call('GET', '/api/cloudsync/status');
+  ok(r.obj.pendingChanges === false && r.obj.tudoSalvo === true,
+    'após restore com chave preservada: baseline bate, sem pendência falsa');
 
   // ---------- código errado: nada é tocado ----------
   const C = makeDevice(fake, 'vps_aparelho_c', 'Aparelho C');
@@ -425,6 +572,24 @@ function makeDevice(fake, deviceId, label, supabase) {
   ok([...fake.chunks.keys()].every((k) => keptIds.has(k.split('|')[0])),
     'pedaços dos snapshots podados foram apagados');
 
+  // ---------- JSON de estado inválido: sync cancela, nada sobe cru ----------
+  const G = makeDevice(fake, 'vps_aparelho_g', 'JSON quebrado');
+  G.write('data/settings.json', '{}');
+  G.write('projects/fabrica/server-data.json', '{"stripeConfig":{"secretKey":"sk_live_quebrada",}}');
+  r = await G.call('GET', '/api/cloudsync/status');
+  ok(r.obj.pendingChanges === true && /projects\/fabrica\/server-data\.json/.test(r.obj.stateError || ''),
+    'status nomeia o JSON de estado inválido');
+  const snapshotsBeforeBad = fake.snapshots.size;
+  const postsBeforeBad = fake.calls.filter((c) => c.method === 'POST').length;
+  r = await G.call('POST', '/api/cloudsync/sync-now', {});
+  ok(r.code === 400 && r.obj.ok === false && r.obj.code === 'STATE_JSON_INVALID'
+    && /projects\/fabrica\/server-data\.json/.test(r.obj.error)
+    && !r.obj.error.includes('sk_live_quebrada'),
+    'sync com JSON inválido falha nomeando o arquivo, sem vazar a chave');
+  ok(fake.snapshots.size === snapshotsBeforeBad
+    && fake.calls.filter((c) => c.method === 'POST').length === postsBeforeBad,
+    'JSON inválido: nenhum pedaço/snapshot enviado (nunca sobe cru)');
+
   // auditoria sem segredo
   ok(A.audits.some((a) => a.action === 'cloudsync_sync' && a.result === 'ok')
     && B.audits.some((a) => a.action === 'cloudsync_restore' && a.result === 'ok')
@@ -440,6 +605,6 @@ function makeDevice(fake, deviceId, label, supabase) {
     && !/^create policy/im.test(schema),
     'schema com tabelas do cloud sync, RLS ligado e sem policy para anon');
 
-  for (const dev of [A, B, C, D, E]) fs.rmSync(dev.root, { recursive: true, force: true });
+  for (const dev of [A, B, C, D, E, G]) fs.rmSync(dev.root, { recursive: true, force: true });
   console.log('\ncloudsync: ' + n + ' PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

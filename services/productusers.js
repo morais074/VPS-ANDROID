@@ -51,6 +51,53 @@ function createProductUsers(ctx) {
     return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
   }
   const clean = (v, max) => String(v == null ? '' : v).trim().slice(0, max || 200);
+  // Casamento registro x conta única: login do registro pode ser e-mail ou
+  // @handle e o usuário da VPS é o nome curto. Casa (sem diferenciar
+  // maiúsculas) login == usuário ou parte local do login == usuário.
+  // Acerto exato tem prioridade; parte local ambígua (várias contas) não
+  // casa ninguém — bloquear/resetar a conta errada é pior que não casar.
+  function matchingRegistryAccounts(d, username, product) {
+    const user = clean(username, 64).replace(/^@/, '').toLowerCase();
+    if (!user) return [];
+    const pool = d.accounts.filter((a) => !product || a.product === product);
+    const loginOf = (a) => clean(a.login, 200).replace(/^@/, '').toLowerCase();
+    const exact = pool.filter((a) => loginOf(a) === user);
+    if (exact.length) return exact;
+    const local = pool.filter((a) => loginOf(a).split('@')[0] === user);
+    return local.length === 1 ? local : [];
+  }
+  function registryBlocked(username, product) {
+    const prod = PRODUCTS.includes(product) ? product : null;
+    return matchingRegistryAccounts(load(), username, prod)
+      .some((a) => a.deletedAt || a.status === 'bloqueado' || a.status === 'excluido');
+  }
+  // Senha trocada na VPS (painel ou conta única) desce para a Fábrica como
+  // comando reset: só salt+hash scrypt no formato que ela já aplica
+  // (scryptSync(senha, salt, 64) hex), expira em 15 min e derruba as
+  // sessões dela (revokeSessions + sessionVersion++ no poll). A senha em
+  // texto puro nunca é guardada.
+  function queuePasswordSync(username, newPassword) {
+    const password = String(newPassword || '');
+    if (!username || !password) return 0;
+    const d = load();
+    const targets = matchingRegistryAccounts(d, username, 'fabrica')
+      .filter((a) => !a.deletedAt && a.status !== 'excluido');
+    if (!targets.length) return 0;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = crypto.scryptSync(password, salt, 64).toString('hex');
+    for (const acc of targets) {
+      d.commands.push({
+        id: 'cmd_' + crypto.randomBytes(6).toString('hex'),
+        product: 'fabrica', appAccountId: acc.appAccountId, action: 'reset',
+        at: Date.now(), ackedAt: null, revokeSessions: true,
+        salt, passwordHash, expiresAt: Date.now() + 15 * 60 * 1000,
+        source: 'password-sync',
+      });
+    }
+    save(d);
+    audit(null, 'product_users_password_sync', 'fabrica:' + clean(username, 64), 'ok', targets.length + ' conta(s)');
+    return targets.length;
+  }
   function publicAccount(a) {
     return {
       id: a.id, product: a.product, productLabel: PRODUCT_LABELS[a.product] || a.product,
@@ -84,8 +131,18 @@ function createProductUsers(ctx) {
       if (pathname.endsWith('/verify-login')) {
         const user = usernameRaw ? findUser(usernameRaw) : null;
         const ok = user ? sec.verifyPassword(password, user.password_hash) : sec.verifyDummyPassword(password || 'x');
-        audit(null, 'unified_login_verify', usernameRaw || null, ok && user ? 'ok' : 'fail');
-        if (!user || !ok) return send(res, 401, { ok: false, error: 'usuário ou senha inválidos' }), true;
+        if (!user || !ok) {
+          audit(null, 'unified_login_verify', usernameRaw || null, 'fail');
+          return send(res, 401, { ok: false, code: 'invalid_credentials', error: 'usuário ou senha inválidos' }), true;
+        }
+        // Bloqueio/exclusão no registro vale já aqui, sem esperar o poll de
+        // comandos do app: conta bloqueada não entra nem com a senha certa
+        // (e nunca se reativa sozinha ao logar).
+        if (registryBlocked(user.username, clean(body.product, 40).toLowerCase())) {
+          audit(null, 'unified_login_verify', user.username, 'blocked');
+          return send(res, 403, { ok: false, code: 'blocked', blocked: true, error: 'Esta conta foi bloqueada pelo administrador.' }), true;
+        }
+        audit(null, 'unified_login_verify', user.username, 'ok');
         return send(res, 200, { ok: true, user: { id: user.id, username: user.username, role: user.role } }), true;
       }
       if (pathname.endsWith('/create-account')) {
@@ -94,6 +151,9 @@ function createProductUsers(ctx) {
         if (existing) {
           const ok = sec.verifyPassword(password, existing.password_hash);
           if (!ok) return send(res, 409, { ok: false, error: 'Essa conta já existe na VPS com outra senha. Entre com a senha dela.' }), true;
+          if (registryBlocked(existing.username, clean(body.product, 40).toLowerCase())) {
+            return send(res, 403, { ok: false, code: 'blocked', blocked: true, error: 'Esta conta foi bloqueada pelo administrador.' }), true;
+          }
           return send(res, 200, { ok: true, existed: true, user: { id: existing.id, username: existing.username, role: existing.role } }), true;
         }
         const pwErr = sec.validatePassword(password);
@@ -102,19 +162,32 @@ function createProductUsers(ctx) {
         audit(null, 'unified_account_create', usernameRaw, 'ok', 'criada pelo app ' + clean(body.product, 40));
         return send(res, 201, { ok: true, existed: false, user: { id: u.id, username: usernameRaw, role: 'user' } }), true;
       }
-      // change-password: exige senha atual, troca nos dois lados
+      // change-password: exige senha atual, troca nos dois lados. Os códigos
+      // separam "conta ainda não existe na VPS" (app cria e unifica) de
+      // "senha atual errada" (app aborta — trocar só local divergiria).
       const user = usernameRaw ? findUser(usernameRaw) : null;
       const current = String(body.currentPassword || '');
       const next = String(body.newPassword || '');
-      if (!user || !sec.verifyPassword(current, user.password_hash)) {
-        return send(res, 401, { ok: false, error: 'senha atual incorreta' }), true;
+      if (!user) {
+        return send(res, 404, { ok: false, code: 'user_not_found', error: 'conta ainda não existe na VPS' }), true;
+      }
+      if (!sec.verifyPassword(current, user.password_hash)) {
+        return send(res, 401, { ok: false, code: 'wrong_current', error: 'senha atual incorreta na VPS' }), true;
       }
       const pwErr = sec.validatePassword(next);
-      if (pwErr) return send(res, 400, { ok: false, error: pwErr }), true;
+      if (pwErr) return send(res, 400, { ok: false, code: 'weak_password', error: pwErr }), true;
       db.updateUserPassword(user.id, sec.hashPassword(next));
       db.deleteSessionsForUser(user.id, null);
+      // Propaga para a Fábrica (hash + derruba sessões de lá), exceto
+      // quando a troca nasceu na própria Fábrica: ela já trocou o hash
+      // local e emitiu token novo — enfileirar de volta derrubaria essa
+      // sessão nova no próximo poll.
+      let synced = 0;
+      if (clean(body.product, 40).toLowerCase() !== 'fabrica') {
+        try { synced = queuePasswordSync(user.username, next); } catch (e) {}
+      }
       audit(null, 'unified_password_change', user.username, 'ok');
-      return send(res, 200, { ok: true }), true;
+      return send(res, 200, { ok: true, syncedToFabrica: synced }), true;
     }
 
     // --- ingestão dos apps (token de serviço) ---
@@ -149,9 +222,11 @@ function createProductUsers(ctx) {
       const plan = clean(body.plan, 40).toLowerCase();
       if (plan && PLANS.includes(plan)) acc.plan = plan;
       const status = clean(body.status, 40).toLowerCase();
-      if (status && ['ativo', 'bloqueado', 'inativo'].includes(status) && acc.status !== 'bloqueado') acc.status = status;
-      if (body.event === 'login' || body.event === 'register') acc.lastLoginAt = now;
-      if (acc.deletedAt && body.event === 'register') { acc.deletedAt = null; acc.deletedBy = null; acc.status = 'ativo'; }
+      // Evento do app nunca desfaz bloqueio nem exclusão: bloqueado só sai
+      // por unblock do admin e excluída só volta por restore do admin.
+      // Register/login de conta excluída não a reativa.
+      if (status && ['ativo', 'bloqueado', 'inativo'].includes(status) && acc.status !== 'bloqueado' && !acc.deletedAt) acc.status = status;
+      if ((body.event === 'login' || body.event === 'register') && !acc.deletedAt) acc.lastLoginAt = now;
       if (body.createdAt && !acc.createdAt) acc.createdAt = body.createdAt;
       acc.updatedAt = now;
       save(d);
@@ -261,7 +336,7 @@ function createProductUsers(ctx) {
     return false;
   }
 
-  return { handler, PRODUCTS, PRODUCT_LABELS, _load: load, _save: save, _serviceToken: serviceToken };
+  return { handler, PRODUCTS, PRODUCT_LABELS, queuePasswordSync, _load: load, _save: save, _serviceToken: serviceToken };
 }
 
 module.exports = { createProductUsers, PRODUCTS, PRODUCT_LABELS };
