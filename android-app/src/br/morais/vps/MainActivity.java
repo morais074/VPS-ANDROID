@@ -152,6 +152,7 @@ public class MainActivity extends Activity {
                 "Parar servidor",
                 "Trocar endereço do painel",
                 "Checar atualização agora",
+                "Liberar bateria (rodar 24h sem o Android matar)",
                 "Sair da conta do painel (limpar cookies)",
         };
         new AlertDialog.Builder(this)
@@ -187,7 +188,8 @@ public class MainActivity extends Activity {
                             break;
                         }
                         case 4: checkUpdates(true); break;
-                        case 5:
+                        case 5: requestBatteryExemption(); break;
+                        case 6:
                             CookieManager.getInstance().removeAllCookies(ok -> {
                                 CookieManager.getInstance().flush();
                                 Toast.makeText(this, "Sessão limpa. Faça login de novo.", Toast.LENGTH_LONG).show();
@@ -197,6 +199,26 @@ public class MainActivity extends Activity {
                     }
                 })
                 .show();
+    }
+
+    /** Sem isto, fabricante agressivo mata a VPS com a tela apagada. */
+    private void requestBatteryExemption() {
+        try {
+            android.os.PowerManager pm =
+                    (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                Toast.makeText(this, "Bateria já liberada: a VPS roda 24h.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Intent i = new Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Abra Configurações > Bateria > VPS MORAIS > Sem restrições.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private EditText urlInput(String value) {

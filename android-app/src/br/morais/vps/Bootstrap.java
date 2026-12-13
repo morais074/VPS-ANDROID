@@ -79,9 +79,12 @@ public final class Bootstrap {
                         + "). Instale o morais-vps-" + arch + ".apk");
             }
             fixTextConfigs(tmp, usr.getAbsolutePath());
+            // Marcador DENTRO do tmp, antes do rename: se o app morrer
+            // entre rename e marcador, o proximo boot reextraia tudo e
+            // apagava os pacotes que o pkg tinha instalado.
+            writeSmall(new File(tmp, ".bootstrap-version"), BOOTSTRAP_VERSION);
             deleteTree(usr);
             if (!tmp.renameTo(usr)) throw new IOException("Nao consegui mover o ambiente extraido");
-            writeSmall(marker, BOOTSTRAP_VERSION);
             File node = new File(usr, "bin/node");
             if (!node.exists()) throw new IOException(
                     "Ambiente extraido mas bin/node nao existe (arquitetura " + arch + ")");
@@ -94,7 +97,7 @@ public final class Bootstrap {
         }
         home(ctx).mkdirs();
         new File(ctx.getFilesDir(), "tmp").mkdirs();
-        ensureRuntimeFiles(usr);
+        ensureRuntimeFiles(ctx, usr);
 
         // Codigo do servidor: sempre sincroniza com o APK, preservando dados.
         File vps = serverDir(ctx);
@@ -166,12 +169,108 @@ public final class Bootstrap {
     }
 
     /**
+     * pkg/apt/dpkg do bootstrap NAO funcionam relocados (apt/dpkg nem
+     * vem no bootstrap; o pkg original chama apt no caminho do Termux).
+     * Shims apontam para services/termuxpkg.js, que baixa do repo oficial
+     * do Termux e instala relocando para o nosso prefixo. Escritos em
+     * todo boot (sem reextrair o bootstrap): pkg/apt/apt-get/dpkg sempre;
+     * pip/pip3/wget so enquanto o pacote real nao estiver instalado.
+     * Mesmo conteudo/marcador do ensureShims em termuxpkg.js.
+     */
+    private static void ensureShims(Context ctx, File usr) {
+        try {
+            File bin = new File(usr, "bin");
+            if (!new File(bin, "node").exists()) return;
+            bin.mkdirs();
+            String prefix = usr.getAbsolutePath();
+            String server = serverDir(ctx).getAbsolutePath();
+            for (String tool : new String[]{"pkg", "apt", "apt-get", "dpkg"}) {
+                writeShim(new File(bin, tool),
+                        "#!" + prefix + "/bin/bash\n# morais-shim v1\n"
+                        + "exec \"" + prefix + "/bin/node\" \"" + server
+                        + "/services/termuxpkg.js\" " + tool + " \"$@\"\n");
+            }
+            for (String name : new String[]{"pip", "pip3"}) {
+                File f = new File(bin, name);
+                if (!f.exists() || isShim(f)) {
+                    writeShim(f, "#!" + prefix + "/bin/bash\n# morais-shim v1\n"
+                            + "if ! \"" + prefix + "/bin/python3\" -m pip --version >/dev/null 2>&1; then\n"
+                            + "  echo \"Instalando pip (primeira vez)...\" >&2\n"
+                            + "  \"" + prefix + "/bin/pkg\" install -y python-pip || exit 1\n"
+                            + "fi\n"
+                            + "exec \"" + prefix + "/bin/python3\" -m pip \"$@\"\n");
+                }
+            }
+            File wget = new File(bin, "wget");
+            if (!wget.exists() || isShim(wget)) {
+                writeShim(wget, "#!" + prefix + "/bin/bash\n"
+                        + "# morais-shim v1 (via curl; pkg install wget traz o real)\n"
+                        + "out=\"\"; dir=\"\"; quiet=\"\"; resume=\"\"; insecure=\"\"; urls=()\n"
+                        + "while [ $# -gt 0 ]; do case \"$1\" in\n"
+                        + "  -O) out=\"$2\"; shift 2;; -O*) out=\"${1#-O}\"; shift;;\n"
+                        + "  -P) dir=\"$2\"; shift 2;; -q|--quiet) quiet=\"-sS\"; shift;;\n"
+                        + "  -c|--continue) resume=\"-C -\"; shift;;\n"
+                        + "  --no-check-certificate) insecure=\"-k\"; shift;;\n"
+                        + "  -*) shift;; *) urls+=(\"$1\"); shift;;\n"
+                        + "esac; done\n"
+                        + "for u in \"${urls[@]}\"; do\n"
+                        + "  f=\"$out\"; [ -z \"$f\" ] && f=\"$(basename \"${u%%\\?*}\")\"\n"
+                        + "  [ -n \"$dir\" ] && f=\"$dir/$f\"\n"
+                        + "  if [ \"$f\" = \"-\" ]; then curl -L --fail $insecure $quiet \"$u\" || exit 1\n"
+                        + "  else curl -L --fail $insecure $quiet $resume -o \"$f\" \"$u\" || exit 1; fi\n"
+                        + "done\n");
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureShims: " + e);
+        }
+    }
+
+    private static boolean isShim(File f) {
+        try {
+            return new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    StandardCharsets.UTF_8).contains("# morais-shim");
+        } catch (Exception e) { return false; }
+    }
+
+    private static void writeShim(File f, String content) throws IOException {
+        if (isSymlink(f)) deleteQuiet(f);
+        java.nio.file.Files.write(f.toPath(), content.getBytes(StandardCharsets.UTF_8));
+        f.setExecutable(true, false);
+    }
+
+    /** .bashrc/.profile do home (so cria se nao existir; nao sobrescreve). */
+    private static void ensureShellRc(Context ctx, File usr) {
+        try {
+            File home = home(ctx);
+            home.mkdirs();
+            String prefix = usr.getAbsolutePath();
+            String rc = "# VPS MORAIS — Termux dentro do app\n"
+                    + "export PREFIX=\"" + prefix + "\"\n"
+                    + "export PATH=\"$PREFIX/bin:$PATH\"\n"
+                    + "export LD_LIBRARY_PATH=\"$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
+                    + "export TMPDIR=\"" + new File(ctx.getFilesDir(), "tmp").getAbsolutePath() + "\"\n"
+                    + "alias ll='ls -la'\n"
+                    + "alias projetos='cd " + serverDir(ctx).getAbsolutePath() + "/projects'\n";
+            for (String name : new String[]{".bashrc", ".profile"}) {
+                File f = new File(home, name);
+                if (!f.exists()) {
+                    java.nio.file.Files.write(f.toPath(), rc.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ensureShellRc: " + e);
+        }
+    }
+
+    /**
      * Arquivos que as variaveis de ambiente do ServerService apontam:
      * garante que existam mesmo se um bootstrap futuro vier sem eles.
      * openssl.cnf/cert.pem ja vem no bootstrap; isto e rede de seguranca.
      */
-    private static void ensureRuntimeFiles(File usr) {
+    private static void ensureRuntimeFiles(Context ctx, File usr) {
         try {
+            ensureShims(ctx, usr);
+            ensureShellRc(ctx, usr);
             File tls = new File(usr, "etc/tls");
             new File(tls, "certs").mkdirs(); // SSL_CERT_DIR
             File cnf = new File(tls, "openssl.cnf");

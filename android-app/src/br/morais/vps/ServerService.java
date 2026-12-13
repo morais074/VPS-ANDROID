@@ -196,6 +196,9 @@ public class ServerService extends Service {
         env.put("XDG_CONFIG_HOME", home.getAbsolutePath() + "/.config");
         env.put("XDG_CACHE_HOME", home.getAbsolutePath() + "/.cache");
         env.put("XDG_DATA_HOME", home.getAbsolutePath() + "/.local/share");
+        env.put("DEBIAN_FRONTEND", "noninteractive");
+        env.put("TERMUX_APP_PACKAGE_MANAGER", "apt");
+        env.put("PIP_BREAK_SYSTEM_PACKAGES", "1");
         env.put("VPS_APK", "1");
     }
 

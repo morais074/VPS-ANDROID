@@ -17,11 +17,28 @@ Termux, licencas em `assets/LICENSES.txt`) e roda o servidor dentro do app.
   pasta gravavel do app com targetSdk >= 29 (W^X). Com 28 o prefixo
   extraido executa igual ao Termux. Preco: sideload/emulador, fora da
   Play Store. Atualizacao pelo GitHub continua (banner Agora/Depois).
-- **Limites honestos:** sem ffmpeg (closure dele passa de 100 MB com
-  llvm/mesa; instalar depois pelo terminal do painel se precisar), sem
-  compilador C (node-gyp de projeto pode falhar), Android pode matar em
-  background agressivo de fabricante (notificacao fixa + wake lock
-  mitigam; liberar bateria do app ajuda). Instalacao provada so no
+- **Termux completo (2.0.7):** terminal do painel roda qualquer comando
+  (bash, coreutils, git, node, npm, python3, curl, ssh/scp/sftp, tar,
+  zip/unzip, nano...). `pkg install <pacote>` / `apt install` /
+  `dpkg -i arquivo.deb` funcionam de verdade: gerenciador proprio
+  (`services/termuxpkg.js`) baixa do repo oficial do Termux, resolve
+  dependencias, confere SHA256 e instala RELOCANDO para o nosso prefixo
+  (shebang/config/RUNPATH) — o apt/dpkg originais nao servem aqui porque
+  os pacotes trazem `/data/data/com.termux` gravado e nosso prefixo e
+  outro. No primeiro boot instala sozinho, em background: wget,
+  python-pip (pip/pip3) e ffmpeg+ffprobe (closure grande, ~dezenas de
+  MB de download; desligar com arquivo `~/.morais-no-auto-pkg`).
+  `pip install`, `npm install -g` e `wget <url>` tambem funcionam
+  (wget via curl ate o real chegar). Aparelho reiniciou: volta sozinho
+  (BOOT_COMPLETED). Config > Liberar bateria evita o Android matar.
+  Matriz ao vivo: `GET /api/termux/status` (admin).
+- **Limites honestos:** ffmpeg nao vem no APK (closure >100 MB
+  instalado), chega no primeiro boot pela internet; sem compilador C
+  pre-instalado (`pkg install clang` traz, node-gyp pode precisar);
+  alguns pacotes procuram config/locale no caminho antigo do Termux
+  (fallback inofensivo; env cobre TLS/git/python); Android pode matar
+  em background agressivo de fabricante (notificacao fixa + wake lock
+  + liberar bateria mitigam). Instalacao provada so no
   aparelho/emulador dele — na VM nao ha Android.
 - **Caminhos avaliados:** nodejs-mobile = Node 18.20.4, sem `node:sqlite`
   que o servidor usa, descartado. proot+Alpine = camada extra, licenca
@@ -29,8 +46,8 @@ Termux, licencas em `assets/LICENSES.txt`) e roda o servidor dentro do app.
   app inteiro. Prefixo proprio com pacotes Termux = Node atual, git e
   python de verdade, sem copiar codigo GPL nosso.
 
-Build: `ARCH=aarch64 ./build-apk.sh` ou `ARCH=x86_64 ./build-apk.sh`
-(assets em `assets/bootstrap-<arch>.tar.gz` + `vps-server.tar.gz`).
+Build: `ARCH=all ./build-apk.sh` (ou `aarch64`/`x86_64`). O script
+regenera `assets/vps-server.tar.gz` do fonte atual antes de empacotar.
 
 ---
 

@@ -461,6 +461,28 @@ body{overscroll-behavior-y:auto}
   .qr-row img{width:min(220px,100%);height:auto}
   .qr-row .grow{min-width:0;width:100%}
 }
+
+/* ===== Tablet/toque (Multilaser M10 1280x800, auditoria 2026-12-13) =====
+   O polish mobile era so <=900px: em 1280x800 o painel caia no layout de
+   mouse (btn-sm 40px, seg/cor 30-36px, campos 13,5px). Ponteiro grosso
+   ganha alvo de 44px e campo de 16px; desktop com mouse nao muda.
+   Switch: caixa de 44px com trilho visual de 26px (background-clip). */
+@media(pointer:coarse){
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),select,textarea{font-size:16px}
+  .btn-sm{height:var(--target-min)}
+  .btn-icon.btn-sm{width:44px}
+  .seg button{height:44px}
+  .tree-item{min-height:44px}
+  .ide-bar select{height:44px}
+  .cor{width:44px;height:44px}
+  .ide-tab .x{min-width:44px;min-height:44px}
+  details.upd-cfg summary{min-height:44px;display:flex;align-items:center}
+  #loginPairToggle{height:44px !important}
+  .code-scroll pre,.code-scroll textarea{font-size:16px;line-height:24px}
+  .sw{height:44px;padding:11px 2px;background-clip:content-box}
+  .sw::after{inset:0}
+  dialog{max-height:92dvh;overflow-y:auto}
+}
 </style></head>
 <body>
 
@@ -1579,7 +1601,7 @@ async function runExec(input,out){
   const c=input.value.trim();if(!c)return;input.value='';
   if(c==='limpar'||c==='clear'){out.textContent='$ ';return}
   if(c==='ajuda'||c==='help'){
-    out.textContent+='ajuda\nComandos rodam de verdade no aparelho (admin).\nAtalhos: limpar (limpa a tela), ajuda (esta lista). Setas ↑ ↓ navegam no histórico.\nExemplos: ls, pwd, node -v, pkg list-installed, df -h\n$ ';
+    out.textContent+='ajuda\nTermux dentro do app: comandos reais no aparelho (admin).\nInstalar sozinho: pkg install <pacote> (dependências junto), pkg upgrade, pkg search <termo>, pip install <pacote>, npm install -g <pacote>.\nExemplos: ls, pwd, node -v, python3 --version, ffmpeg -version, git status, df -h\nAtalhos: limpar, ajuda. Setas ↑ ↓ navegam no histórico.\n$ ';
     out.scrollTop=out.scrollHeight;return;
   }
   execHistory.push(c);execBusy=true;input.disabled=true;
@@ -1603,7 +1625,7 @@ function attachExecHistory(input,out){
 let termOut=null,termInput=null;
 LOADERS.terminal=()=>{
   const sec=$('terminal');clear(sec);
-  pageHead(sec,'Shell','Terminal','Comandos reais no aparelho. Digite ajuda para ver os atalhos.',[
+  pageHead(sec,'Shell','Terminal','Termux dentro do app: qualquer comando, pkg install baixa sozinho. Digite ajuda.',[
     btn('Limpar','',()=>{if(termOut)termOut.textContent='$ '})
   ]);
   if(!termOut){termOut=el('pre','term');termOut.textContent='$ '}

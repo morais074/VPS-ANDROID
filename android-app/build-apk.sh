@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
 # Build manual do APK VPS MORAIS — sem Gradle.
 # Requer: JDK 17 + Android SDK com platforms;android-34 e build-tools;34.0.0
-# Uso: JAVA_HOME=... ANDROID_HOME=... ./build-apk.sh
+# Uso: ARCH=aarch64|x86_64|all ./build-apk.sh
 # Sem as variaveis, procura em ../../.toolchains (layout usado na VM do Morais).
 set -euo pipefail
 cd "$(dirname "$0")"
 APP_DIR="$PWD"
+
+if [ "${ARCH:-}" = "all" ]; then
+  ARCH=aarch64 "$0"
+  ARCH=x86_64 "$0"
+  exit 0
+fi
+
+# Codigo do servidor SEMPRE do fonte atual: antes o vps-server.tar.gz era
+# gerado a mao e o APK saia com codigo velho sem ninguem perceber.
+echo "==> vps-server.tar.gz (do fonte atual)"
+tar -czf assets/vps-server.tar.gz -C "$APP_DIR/.." \
+  server.js services panel scripts supabase tests install.sh vps.sh \
+  CUSTOS-LIMITES.md MIGRACAO.md README.md RESEARCH-LINK-FIXO.md \
+  RESTAURACAO.md SUPABASE.md TESTE.md
+case "$(tar -tzf assets/vps-server.tar.gz)" in
+  *'services/termuxpkg.js'*) ;;
+  *) echo "vps-server.tar.gz sem services/termuxpkg.js"; exit 1 ;;
+esac
 
 if [ -z "${JAVA_HOME:-}" ] && [ -x "$APP_DIR/../../.toolchains/jdk17/bin/java" ]; then
   JAVA_HOME="$(cd "$APP_DIR/../../.toolchains/jdk17" && pwd)"

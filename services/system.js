@@ -512,7 +512,7 @@ function createRoutes(ctx) {
       args = action === 'install' ? ['install', '-y', name] : ['remove', '-y', name];
     }
     const r = await run(cmd, args, {
-      timeout: 300000,
+      timeout: 900000, // ffmpeg e cia: closure grande, 15 min
       env: Object.assign({}, process.env, { DEBIAN_FRONTEND: 'noninteractive' }),
     });
     const output = (r.stdout + (r.stderr ? '\n' + r.stderr : '')).trim().slice(-8000);
@@ -526,7 +526,7 @@ function createRoutes(ctx) {
     return send(res, 500, {
       ok: false,
       error: timedOut
-        ? 'Tempo esgotado (5 min) ao ' + (action === 'install' ? 'instalar' : 'remover') + ' ' + name + '.'
+        ? 'Tempo esgotado (15 min) ao ' + (action === 'install' ? 'instalar' : 'remover') + ' ' + name + '.'
         : 'Falha ao ' + (action === 'install' ? 'instalar' : 'remover') + ' ' + name + ' (código ' + r.code + '). Veja a saída.',
       output,
     });

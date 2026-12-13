@@ -37,6 +37,7 @@ const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
 const projectRunnerSvc = require('./services/projectrunner');
 const terminalSvc = require('./services/terminal');
+const termuxPkgSvc = require('./services/termuxpkg');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -1190,7 +1191,10 @@ const server = http.createServer(async (req, res) => {
         const cloneUrl = githubCloneUrl(repo, token);
         // spawn com argumentos (sem shell): o link não pode injetar comandos.
         const errMsg = await new Promise((resolve) => {
-          const child = spawn('git', ['clone', '--depth', '1', cloneUrl, dir], { timeout: 600000 });
+          const child = spawn('git', ['clone', '--depth', '1', cloneUrl, dir], {
+            timeout: 600000,
+            env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
+          });
           let errOut = '';
           child.stderr.on('data', (d) => { errOut += d; });
           child.on('error', (e) => resolve('Falha ao rodar git: ' + e.message));
@@ -1293,6 +1297,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 405, { error: 'Método não permitido' });
     }
 
+    if (pathname === '/api/termux/status' && req.method === 'GET') {
+      if (!requireAdmin(authUser, res, '/api/termux/status')) return;
+      return send(res, 200, {
+        ...termuxPkgSvc.status(process.env),
+        commands: terminalSvc.commandMatrix(process.env),
+      });
+    }
+
     if (pathname === '/api/exec' && req.method === 'POST') {
       if (!requireAdmin(authUser, res, '/api/exec')) return;
       const body = await readBody(req);
@@ -1305,7 +1317,7 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { output: text });
       }
       if (command === 'ajuda') {
-        return send(res, 200, { output: 'Termux dentro do app: qualquer comando funciona (ls, pwd, git, node -v, python3).\nBaixar sozinho: pkg install <pacote> (o -y entra automático), pkg upgrade, npm install -g <pacote>.\nOutros: pm2 list, limpar.' });
+        return send(res, 200, { output: 'Termux dentro do app: qualquer comando funciona (ls, pwd, git, node -v, python3, ffmpeg).\nInstalar sozinho: pkg install <pacote> (dependências junto, -y automático), pkg upgrade, pkg search <termo>, apt install <pacote>.\nTambém: pip install <pacote>, npm install -g <pacote>, wget <url>, curl <url>.\nOutros: pm2 list, limpar.' });
       }
       // Shell do ambiente interno (bash do prefixo), nunca /bin/sh do
       // Android — era isso que dava EACCES em qualquer comando.
@@ -1465,6 +1477,13 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
 server.listen(PORT, () => {
   console.log('VPS server online em http://localhost:' + PORT);
   remoteSvc.autostart(); ownTunnelSvc.autostart(); // túneis religam junto se estavam ligados
+  // Termux dentro do app: shims pkg/apt/pip/wget + essenciais
+  // (wget, python-pip, ffmpeg) instalados sozinhos em background.
+  // Fora do APK (Termux real/PC) nao faz nada.
+  setTimeout(() => {
+    termuxPkgSvc.autoSetup(process.env, (m) => console.log('[termux] ' + m))
+      .catch((e) => console.error('[termux] autoSetup falhou:', e && e.message || e));
+  }, 5000).unref();
   // Sistema de atualização: confere no boot (sem bloquear) e a cada 6h.
   // O painel lê o cache em /api/update/status e mostra o banner se houver update.
   const check = () => { Promise.resolve(updateSvc.checkUpdate(routeCtx)).catch(() => {}); };

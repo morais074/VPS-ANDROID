@@ -19,6 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const terminalSvc = require('./terminal');
 
 function createProjectRunner(ctx) {
   const { PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT } = ctx;
@@ -133,7 +134,7 @@ function createProjectRunner(ctx) {
         const logFd = fs.openSync(logFile(name), 'a');
         child = spawn(step.cmd, step.args, {
           cwd: dir, stdio: ['ignore', logFd, logFd],
-          env: { ...process.env, CI: '1' },
+          env: { ...terminalSvc.termuxEnv(process.env), CI: '1' },
         });
         fs.closeSync(logFd);
       } catch (e) {
@@ -194,7 +195,7 @@ function createProjectRunner(ctx) {
         const logFd = fs.openSync(logFile(name), 'a');
         child = spawn(start.cmd, start.args, {
           cwd: dir, detached: true, stdio: ['ignore', logFd, logFd],
-          env: { ...process.env, ...unifiedAccountEnv(), PORT: String(port), NODE_ENV: 'production' },
+          env: { ...terminalSvc.termuxEnv(process.env), ...unifiedAccountEnv(), PORT: String(port), NODE_ENV: 'production' },
         });
         fs.closeSync(logFd);
       } catch (e) {
