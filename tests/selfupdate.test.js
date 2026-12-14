@@ -94,18 +94,17 @@ const codeFiles = (marker) => ({
   ok(fs.readFileSync(path.join(root, 'data', 'github.json'), 'utf8').includes('TOKEN-DO-DONO'),
     'token intacto após tentativa de traversal');
 
-  // check tarball com fetch mockado (token vai no header, nunca ecoado)
-  let seenAuth = null;
-  const ctx = {
-    ROOT: root, getGithubToken: () => 'TOKEN-DO-DONO',
-    fetchImpl: async (url, init) => {
-      seenAuth = init.headers.Authorization;
-      return { ok: true, status: 200, json: async () => ({ sha: 'd'.repeat(40), commit: { message: 'feat: novo' } }) };
-    },
-  };
+  // check tarball via ls-remote git (sem API REST/rate limit), token
+  // conectado entra na URL de transporte e nunca é ecoado no resultado
+  const chkSrc = fs.mkdtempSync(path.join(os.tmpdir(), 'chk-src-'));
+  fs.writeFileSync(path.join(chkSrc, 'x.txt'), 'x');
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: chkSrc });
+  execFileSync('git', ['add', '-A'], { cwd: chkSrc });
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'novo'], { cwd: chkSrc });
+  const chkSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: chkSrc, encoding: 'utf8' }).trim();
+  const ctx = { ROOT: root, getGithubToken: () => 'TOKEN-DO-DONO', updateRemoteUrl: 'file://' + chkSrc };
   const chk = await update._test.checkTarball(ctx, 'TOKEN-DO-DONO');
-  ok(chk.mode === 'tarball' && chk.updateAvailable === true, 'check tarball detecta atualização');
-  ok(seenAuth === 'Bearer TOKEN-DO-DONO', 'check usa token conectado (repo privado)');
+  ok(chk.mode === 'tarball' && chk.updateAvailable === true && chk.remoteHead === chkSha, 'check tarball detecta atualização via ls-remote');
   ok(!JSON.stringify(chk).includes('TOKEN-DO-DONO'), 'token nunca ecoado no resultado');
 
   // rollback restaura código antigo, dados continuam

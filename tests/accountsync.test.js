@@ -186,7 +186,9 @@ function makeSvc(fetchImpl) {
   const schema = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8');
   ok(/enable row level security/.test(schema) && !/^create policy/im.test(schema),
     'schema com RLS default-deny e sem policy liberando anon');
-  ok(!/password/i.test(schema.replace(/--.*$/gm, '')), 'schema sem coluna de senha');
+  ok(!/password(?!_hash)/i.test(schema.replace(/--.*$/gm, '').replace(/[pv]_password/g, ''))
+    && /password_hash/.test(schema),
+    'schema: senha só como hash bcrypt (password_hash), nunca texto puro');
 
   console.log('\naccountsync: ' + n + ' PASS');
 })().catch((e) => { console.error(e); process.exit(1); });

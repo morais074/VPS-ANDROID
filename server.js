@@ -14,6 +14,7 @@ const systemSvc = require('./services/system');
 const sysinfo = require('./services/sysinfo');
 const workspaceSvc = require('./services/workspace');
 const gitopsSvc = require('./services/gitops');
+const githubPushSvc = require('./services/githubpush');
 const dbviewerSvc = require('./services/dbviewer');
 const updateSvc = require('./services/update');
 const portabilitySvc = require('./services/portability');
@@ -216,10 +217,31 @@ function readPid(name) {
   try { return parseInt(fs.readFileSync(pidFile(name), 'utf8').trim(), 10); } catch (e) { return null; }
 }
 function projectDeviceMap() { return readJsonFile(DEVICES_FILE, {}); }
-function saveProjectDevice(name, device) {
+function saveProjectMeta(name, patch) {
   const m = projectDeviceMap();
-  m[name] = { device: device || 'Este aparelho' };
+  m[name] = { ...(m[name] || {}), ...patch };
   writeJsonFile(DEVICES_FILE, m);
+}
+function saveProjectDevice(name, device) {
+  saveProjectMeta(name, { device: device || 'Este aparelho' });
+}
+// Repositório do projeto (pro botão Reparar baixar de novo): salvo na
+// criação ou lido do .git/config do clone (projetos antigos, ex. FABRICS
+// clonado incompleto). Sempre sem credencial: só https://github.com/dono/repo.
+function normalizeGithubRepo(raw) {
+  const m = String(raw || '').trim()
+    .match(/^(?:https:\/\/(?:[^@\s/]+@)?github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
+  return m ? 'https://github.com/' + m[1] : null;
+}
+function projectRepo(name) {
+  const meta = projectDeviceMap()[name] || {};
+  const saved = normalizeGithubRepo(meta.repo);
+  if (saved) return saved;
+  try {
+    const cfg = fs.readFileSync(path.join(PROJECTS_DIR, name, '.git', 'config'), 'utf8');
+    const m = cfg.match(/\[remote "origin"\][^[]*?url\s*=\s*(\S+)/);
+    return m ? normalizeGithubRepo(m[1]) : null;
+  } catch (e) { return null; }
 }
 // Tamanho do projeto é só exibição: cache de 60s por pasta. Sem cache, cada
 // poll do painel (/api/status + /api/projects a cada 30s) varria a árvore
@@ -287,13 +309,25 @@ function listProjects() {
     const pid = readPid(name);
     const online = isAlive(pid);
     const st = projectRunner.readState(name) || {};
-    const busy = ['instalando', 'compilando', 'ligando'].includes(st.phase);
+    const busy = ['instalando', 'compilando', 'ligando', 'reparando'].includes(st.phase);
+    // Clone incompleto (1 MB, sem nada que ligue) é detectado sozinho:
+    // o painel mostra "Incompleto" + botão Reparar, sem erro técnico.
+    const info = projectRunner.inspect(path.join(PROJECTS_DIR, name));
+    const incomplete = !online && !busy && info.incomplete;
+    const repo = incomplete ? projectRepo(name) : null;
     return {
       name,
       online,
       busy,
-      phase: online ? 'online' : (busy ? st.phase : (st.phase === 'erro' ? 'erro' : 'parado')),
-      error: !online && st.phase === 'erro' ? (st.error || null) : null,
+      phase: online ? 'online'
+        : (busy ? st.phase : (incomplete ? 'incompleto' : (st.phase === 'erro' ? 'erro' : 'parado'))),
+      error: incomplete
+        ? (repo ? 'Projeto incompleto. Toque em Reparar para baixar de novo.'
+          : 'Projeto incompleto. Adicione de novo com o link do repositório.')
+        : (!online && st.phase === 'erro' ? (st.error || null) : null),
+      incomplete,
+      repairAvailable: incomplete && Boolean(repo),
+      nested: info.nested || null,
       port: st.port || null,
       pid: online ? pid : null,
       memoryMB: dirSizeMB(path.join(PROJECTS_DIR, name)),
@@ -501,6 +535,89 @@ async function githubStatus() {
 // shebang, spawn com handler de erro (projeto nunca derruba o painel).
 function startProject(name) { return projectRunner.start(name); }
 
+// Reparar projeto incompleto: baixa o repositório conectado de novo
+// (clone limpo ao lado), confere que liga, preserva .env/data locais,
+// guarda a pasta velha em data/project-backups/ (nada é apagado) e só
+// então troca. Falhou em qualquer ponto: pasta velha fica como estava.
+const repairingProjects = new Set();
+function repairProject(name) {
+  if (repairingProjects.has(name)) {
+    return { ok: true, phase: 'reparando', alreadyRunning: true,
+      message: 'Baixando de novo…' };
+  }
+  const dir = path.join(PROJECTS_DIR, name);
+  const repo = projectRepo(name);
+  if (!repo) {
+    return { error: 'Projeto incompleto. Adicione de novo com o link do repositório.' };
+  }
+  const token = getGithubToken();
+  const cloneUrl = githubCloneUrl(repo, token);
+  repairingProjects.add(name);
+  projectRunner.writeState(name, { phase: 'reparando', error: null });
+  projectRunner.appendLog(name,
+    '\n[' + new Date().toISOString() + '] Reparando: baixando ' + repo + ' de novo…\n');
+  (async () => {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const tmpDir = path.join(PROJECTS_DIR, '.reparando-' + name + '-' + stamp);
+    const backupDir = path.join(DATA_DIR, 'project-backups', name + '-' + stamp);
+    try {
+      const cloneErr = await new Promise((resolve) => {
+        const child = spawn('git', ['clone', '--depth', '1', cloneUrl, tmpDir], {
+          timeout: 1800000,
+          env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
+        });
+        let errOut = '';
+        child.stderr.on('data', (d) => { errOut += d; });
+        child.on('error', (e) => resolve(e.message));
+        child.on('close', (code) => {
+          if (code === 0) return resolve(null);
+          let msg = errOut.split('\n').find((l) => l.includes('fatal') || l.includes('error')) || 'clone falhou';
+          if (token) msg = msg.split(token).join('***');
+          resolve(msg.trim().slice(0, 300));
+        });
+      });
+      if (cloneErr) throw new Error(cloneErr);
+      const info = projectRunner.inspect(tmpDir);
+      if (info.incomplete) throw new Error('o repositório baixado também não tem como ligar');
+      // Config local que não vem do repo: .env* e data/ sobrevivem.
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (/^\.env($|\.)/.test(f) && !fs.existsSync(path.join(tmpDir, f))) {
+            fs.copyFileSync(path.join(dir, f), path.join(tmpDir, f));
+          }
+        }
+        const oldData = path.join(dir, 'data');
+        if (fs.existsSync(oldData) && !fs.existsSync(path.join(tmpDir, 'data'))) {
+          fs.cpSync(oldData, path.join(tmpDir, 'data'), { recursive: true });
+        }
+      } catch (e) {}
+      fs.mkdirSync(path.dirname(backupDir), { recursive: true });
+      fs.renameSync(dir, backupDir);
+      try {
+        fs.renameSync(tmpDir, dir);
+      } catch (e) {
+        fs.renameSync(backupDir, dir); // volta a pasta velha
+        throw e;
+      }
+      saveProjectMeta(name, { repo });
+      dirSizeCache.delete(dir);
+      projectRunner.writeState(name, { phase: 'parado', error: null });
+      projectRunner.appendLog(name,
+        '[' + new Date().toISOString() + '] Reparado. Pasta antiga guardada em backup.\n');
+    } catch (e) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (err) {}
+      const detail = token ? String(e.message || e).split(token).join('***') : String(e.message || e);
+      projectRunner.appendLog(name,
+        '[' + new Date().toISOString() + '] Reparar falhou: ' + detail + '\n');
+      projectRunner.writeState(name, { phase: 'erro',
+        error: 'Não consegui baixar de novo. Confira a conexão e toque em Reparar outra vez.' });
+    } finally {
+      repairingProjects.delete(name);
+    }
+  })().catch(() => {});
+  return { ok: true, phase: 'reparando', message: 'Baixando de novo…' };
+}
+
 // ---------- módulos v5: sistema, workspace, git, banco, atualização ----------
 // Todos recebem o mesmo ctx e só rodam depois da autenticação (dispatch abaixo).
 // Rotas de sistema/update são admin-only dentro dos módulos; rotas de projeto
@@ -598,6 +715,7 @@ const extraRoutes = [
   systemSvc.createRoutes(routeCtx),
   workspaceSvc.createRoutes(routeCtx),
   gitopsSvc.createRoutes(routeCtx),
+  githubPushSvc.createGithubPush(routeCtx).handler,
   dbviewerSvc.createRoutes(routeCtx),
   updateSvc.createRoutes(routeCtx),
   portabilitySvc.createRoutes(routeCtx),
@@ -732,6 +850,7 @@ const server = http.createServer(async (req, res) => {
       }
       const publicApi = pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login'
         || (pathname === '/api/auth/cloud-login' && req.method === 'POST') // conta existente: senha conferida na nuvem (Supabase), sem código
+        || ((pathname === '/api/auth/cloud-config' || pathname === '/api/auth/cloud-schema') && db.countUsers() === 0) // ativação 1 toque só em aparelho zerado
         || (pathname === '/api/stripe/webhook' && req.method === 'POST') // webhook: assinatura Stripe
         || pathname.startsWith('/api/cluster/node/') // nó: token próprio do aparelho
         || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
@@ -919,6 +1038,24 @@ const server = http.createServer(async (req, res) => {
         }, 300);
       }
       return;
+    }
+
+    // Ativação da nuvem em um toque (aparelho zerado, sem tablet): cola URL +
+    // chave publishable uma vez; schema p/ copiar e link do SQL Editor.
+    // Só com setup pendente — aparelho já configurado exige admin no painel.
+    if (pathname === '/api/auth/cloud-schema' && req.method === 'GET') {
+      if (db.countUsers() > 0) return send(res, 403, { error: 'aparelho já configurado' });
+      const sql = cloudAccount && cloudAccount.schemaSql ? cloudAccount.schemaSql() : null;
+      const info = cloudAccount && cloudAccount.activationInfo ? cloudAccount.activationInfo() : {};
+      return send(res, 200, { ok: Boolean(sql), sql, ...info });
+    }
+    if (pathname === '/api/auth/cloud-config' && req.method === 'POST') {
+      if (db.countUsers() > 0) return send(res, 403, { error: 'aparelho já configurado — conecte pelo painel (Ajustes)' });
+      const body = await readBody(req);
+      if (!cloudAccount || !cloudAccount.savePublicConfig) return send(res, 400, { error: 'serviço da nuvem indisponível neste aparelho' });
+      const r = cloudAccount.savePublicConfig(body.url, body.anonKey);
+      audit(null, 'cloud_config', r.url || null, r.ok ? 'ok' : 'fail', r.ok ? 'ativação em um toque' : (r.code || 'inválido'));
+      return send(res, r.ok ? 200 : 400, r);
     }
 
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -1376,14 +1513,18 @@ const server = http.createServer(async (req, res) => {
         fs.mkdirSync(dir, { recursive: true });
       }
       dirSizeCache.delete(dir);
-      if (body.device) saveProjectDevice(name, body.device);
+      // Repo salvo (sem credencial) pro Reparar baixar de novo um dia.
+      saveProjectMeta(name, {
+        device: body.device || 'Este aparelho',
+        repo: repo ? normalizeGithubRepo(repo) : null,
+      });
       db.upsertProject(name, authUser.id, body.device || 'Este aparelho');
       audit(authUser, 'project_create', name, 'ok', body.repo ? 'git clone' : 'pasta vazia');
       const created = listProjects().find((p) => p.name === name);
       return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' } });
     }
 
-    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log)$/);
+    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair)$/);
     if (m) {
       const name = decodeURIComponent(m[1]);
       const action = m[2];
@@ -1405,6 +1546,18 @@ const server = http.createServer(async (req, res) => {
         }
         audit(authUser, 'project_start', name, 'ok', r.phase || ('pid ' + r.pid));
         return send(res, 200, r);
+      }
+      if (action === 'repair' && req.method === 'POST') {
+        if (isAlive(readPid(name))) {
+          return send(res, 409, { error: 'Pare o projeto antes de reparar.' });
+        }
+        const r = repairProject(name);
+        if (r.error) {
+          audit(authUser, 'project_repair', name, 'error', r.error);
+          return send(res, 400, { error: r.error });
+        }
+        audit(authUser, 'project_repair', name, 'ok', 'baixando de novo');
+        return send(res, 202, r);
       }
       if (action === 'stop' && req.method === 'POST') {
         projectRunner.cancel(name);

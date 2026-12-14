@@ -37,7 +37,7 @@ const SHIM_MARK = '# morais-shim v1';
 // nem deixa desinstalar: derrubaria a VPS) e list-installed mostra.
 const BOOTSTRAP_PACKAGES = [
   'libc++', 'ca-certificates', 'zlib', 'openssl', 'resolv-conf', 'c-ares',
-  'libicu', 'libsqlite', 'libffi', 'nodejs', 'libnghttp2', 'libnghttp3',
+  'libicu', 'libsqlite', 'libffi', 'nodejs', 'npm', 'libnghttp2', 'libnghttp3',
   'libngtcp2', 'libssh2', 'libcurl', 'libexpat', 'libiconv', 'ncurses',
   'pcre2', 'less', 'git', 'libandroid-support', 'readline', 'gdbm',
   'libandroid-posix-semaphore', 'libbz2', 'libcrypt', 'liblzma',
@@ -560,6 +560,25 @@ function ensureShims(env, serverDir) {
   };
   for (const tool of ['pkg', 'apt', 'apt-get', 'dpkg']) {
     write(tool, shimContent(tool, prefix, serverDir));
+  }
+  // npm/npx: bootstrap arm32/i686 veio sem npm e spawn('npm') dava
+  // EACCES (shim/symlink sem permissão, shebang do Termux). Com o
+  // npm-cli.js no prefixo, shim executável chama node + cli direto e
+  // o shebang do cli é reparado pro nosso prefixo com chmod 755.
+  for (const [name, rel] of [['npm', 'lib/node_modules/npm/bin/npm-cli.js'],
+                             ['npx', 'lib/node_modules/npm/bin/npx-cli.js']]) {
+    const cli = path.join(prefix, rel);
+    try {
+      if (!fs.statSync(cli).isFile()) continue;
+      try {
+        const text = fs.readFileSync(cli, 'utf8');
+        const fixed = text.split(TERMUX_PREFIX).join(prefix);
+        if (fixed !== text) fs.writeFileSync(cli, fixed);
+      } catch (e) {}
+      try { fs.chmodSync(cli, 0o755); } catch (e) {}
+      write(name, '#!' + path.join(bin, 'bash') + '\n' + SHIM_MARK + '\n'
+        + 'exec "' + path.join(bin, 'node') + '" "' + cli + '" "$@"\n');
+    } catch (e) {}
   }
   // pip: baixa o python-pip sozinho na primeira vez que for chamado.
   for (const name of ['pip', 'pip3']) {

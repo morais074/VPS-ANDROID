@@ -525,6 +525,20 @@ body{overscroll-behavior-y:auto}
   .grid4 .big,.grid3 .big{font-size:21px}
   #tabbar a,#tabbar button{font-size:10.5px;padding:8px 2px}
 }
+
+/* Dynamic Island (Android): pílula central no topo, estados reais.
+   Só aparece em Android (classe no body) ou ?island=teste. iOS/desktop: nada. */
+#dynIsland{display:none;position:fixed;top:max(10px,env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:120;background:#171512;color:#f5f3ef;border-radius:999px;padding:9px 16px;align-items:center;gap:9px;max-width:min(92vw,430px);box-shadow:0 10px 30px rgba(23,21,18,.28);cursor:pointer;transition:max-width .32s cubic-bezier(.22,1,.36,1),padding .32s cubic-bezier(.22,1,.36,1);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden}
+body.android-island #dynIsland.show{display:flex}
+#dynIsland .di-dot{width:8px;height:8px;border-radius:50%;background:#7a8b6f;flex:none}
+#dynIsland[data-state="atualizando"] .di-dot{background:#c9a86a}
+#dynIsland[data-state="offline"] .di-dot,#dynIsland[data-state="erro"] .di-dot{background:#c2410c}
+#dynIsland[data-state="sync"] .di-dot{background:#2b5ea7}
+#dynIsland .di-label{overflow:hidden;text-overflow:ellipsis}
+#dynIsland .di-pct{font-variant-numeric:tabular-nums;color:#c9a86a}
+#dynIsland .di-track{width:64px;height:4px;border-radius:99px;background:rgba(245,243,239,.22);overflow:hidden;flex:none}
+#dynIsland .di-fill{height:100%;background:#c9a86a;border-radius:99px;transition:width .3s}
+@media (prefers-reduced-motion:reduce){#dynIsland{transition:none}}
 </style></head>
 <body>
 
@@ -547,10 +561,23 @@ body{overscroll-behavior-y:auto}
       <button class="btn btn-p full" type="submit" id="loginBtn" style="height:44px">Entrar</button>
       <button class="btn full" type="button" id="loginModeToggle" style="height:44px;margin-top:8px;display:none">Criar conta nova neste aparelho</button>
       <button class="btn full" type="button" id="loginPairToggle" style="height:44px;margin-top:8px">Tenho um código de pareamento</button>
+      <div id="cloudActivate" style="display:none;margin-top:14px;text-align:left">
+        <p class="hint" style="margin-bottom:10px">Primeira vez neste aparelho: cole a URL do projeto Supabase e a chave <b>publishable/anon</b> (uma vez só, depois nunca mais). A chave secreta nunca entra aqui.</p>
+        <div class="field"><label for="cloudUrl">URL do projeto</label><input id="cloudUrl" class="mono" placeholder="https://SEU-PROJETO.supabase.co" autocapitalize="off" spellcheck="false"></div>
+        <div class="field"><label for="cloudKey">Chave publishable/anon</label><input id="cloudKey" type="password" placeholder="sb_publishable_… ou anon" autocapitalize="off" spellcheck="false"></div>
+        <button class="btn btn-p full" type="button" id="cloudSave" style="height:44px">Ativar nuvem neste aparelho</button>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button class="btn full" type="button" id="cloudCopySchema" style="height:44px">Copiar schema</button>
+          <button class="btn full" type="button" id="cloudOpenSql" style="height:44px">Abrir SQL Editor</button>
+        </div>
+        <p class="hint" id="cloudHint" style="margin-top:8px">Se a conta ainda não existe na nuvem: copie o schema, cole no SQL Editor do projeto e rode uma vez. Depois entre com usuário e senha.</p>
+      </div>
+      <button class="btn full" type="button" id="cloudActivateToggle" style="height:44px;margin-top:8px;display:none">Ativar nuvem neste aparelho</button>
     </form>
   </div>
 </div>
 
+<div id="dynIsland" role="status" aria-live="polite" data-state="projeto"><span class="di-dot"></span><span class="di-label" id="diLabel">VPS online</span><span class="di-track" id="diTrack" hidden><span class="di-fill" id="diFill" style="display:block;width:0%"></span></span><span class="di-pct" id="diPct"></span></div>
 <!-- ============ APP ============ -->
 <div id="app" style="display:none">
   <aside id="sidebar" aria-label="Navegação principal">
@@ -960,6 +987,8 @@ function showLogin(mode,msg){
   $('loginPairWrap').style.display='none';
   if(loginMode!=='login')$('loginPairCode').value='';
   $('loginPairToggle').style.display=loginMode==='login'?'':'none';
+  $('cloudActivateToggle').style.display=cloud?'':'none';
+  if(!cloud)$('cloudActivate').style.display='none';
   const modeToggle=$('loginModeToggle');
   if(cloud){modeToggle.style.display='';modeToggle.textContent='Criar conta nova neste aparelho'}
   else if(setup){modeToggle.style.display='';modeToggle.textContent='Já tenho conta — entrar'}
@@ -977,6 +1006,7 @@ function showLogin(mode,msg){
     }
   }
   $('loginUser').focus();
+  if(typeof islandSet==='function')islandSet('projeto','VPS online');
 }
 $('loginPairToggle').addEventListener('click',()=>{
   const wrap=$('loginPairWrap');
@@ -1045,7 +1075,7 @@ function offline(){
   backendOnline=false;
   if(Date.now()-lastOfflineToast>8000){lastOfflineToast=Date.now();aviso('Servidor da VPS religando — aguarde alguns segundos')}
   const dot=$('footDot');dot.classList.remove('on');dot.classList.add('warn');
-  $('footStatus').textContent='Backend offline';$('offlineBar').classList.add('show');
+  $('footStatus').textContent='Backend offline';$('offlineBar').classList.add('show');islandSet('offline','VPS offline — religando',null,true);
 }
 function online(hostname,version){
   backendOnline=true;
@@ -1053,6 +1083,67 @@ function online(hostname,version){
   $('footStatus').textContent='VPS online'+(version?' • v'+version:'');
   $('offlineBar').classList.remove('show');
 }
+
+/* ---------- Dynamic Island Android ---------- */
+const IS_ANDROID=/Android/i.test(navigator.userAgent)||new URLSearchParams(location.search).get('island')==='teste';
+if(IS_ANDROID)document.body.classList.add('android-island');
+let diTimer=null;
+function islandSet(state,label,percent,sticky){
+  if(!IS_ANDROID)return;
+  // Dentro do app Android a island é NATIVA (em volta da câmera): o painel
+  // só manda o estado real, não desenha uma segunda pílula embaixo da barra.
+  if(window.MoraisIsland&&MoraisIsland.set){try{MoraisIsland.set(state,String(label||''),typeof percent==='number'&&isFinite(percent)?percent:-1,!!sticky)}catch(e){}return}
+  const el=$('dynIsland');el.dataset.state=state;$('diLabel').textContent=label;
+  const hasPct=typeof percent==='number'&&isFinite(percent);
+  $('diTrack').hidden=!hasPct;$('diPct').textContent=hasPct?Math.round(percent)+'%':'';
+  if(hasPct)$('diFill').style.width=Math.max(0,Math.min(100,percent))+'%';
+  el.classList.add('show');
+  clearTimeout(diTimer);
+  if(!sticky)diTimer=setTimeout(()=>el.classList.remove('show'),4200);
+}
+$('dynIsland').addEventListener('click',()=>{
+  const st=$('dynIsland').dataset.state;
+  location.hash=st==='projeto'?'#projetos':'#ajustes';
+});
+window.addEventListener('offline',()=>islandSet('offline','Sem internet',null,true));
+window.addEventListener('online',()=>islandSet('sync','Internet voltou — sincronizando'));
+
+/* ---------- ativação da nuvem em um toque ---------- */
+let cloudSchemaCache=null;
+$('cloudActivateToggle').addEventListener('click',()=>{
+  const box=$('cloudActivate');const show=box.style.display==='none';
+  box.style.display=show?'':'none';if(show)$('cloudUrl').focus();
+});
+async function cloudSchema(){
+  if(cloudSchemaCache)return cloudSchemaCache;
+  cloudSchemaCache=await api('/api/auth/cloud-schema');return cloudSchemaCache;
+}
+$('cloudCopySchema').addEventListener('click',async()=>{
+  try{const d=await cloudSchema();await navigator.clipboard.writeText(d.sql||'');aviso('Schema copiado. Cole no SQL Editor e rode uma vez.')}
+  catch(e){aviso('Não consegui copiar — abra o SQL Editor e rode o schema do projeto.')}
+});
+$('cloudOpenSql').addEventListener('click',async()=>{
+  let url='https://supabase.com/dashboard';
+  try{const d=await cloudSchema();if(d.sqlEditorUrl)url=d.sqlEditorUrl}catch(e){}
+  const ref=($('cloudUrl').value.match(/([a-z0-9]{10,})\.supabase\.co/i)||[])[1];
+  if(ref)url='https://supabase.com/dashboard/project/'+ref.toLowerCase()+'/sql/new';
+  window.open(url,'_blank');
+});
+$('cloudSave').addEventListener('click',async()=>{
+  const url=$('cloudUrl').value.trim(),key=$('cloudKey').value.trim();
+  const err=$('loginErr');
+  if(!url||!key){err.textContent='Cole a URL do projeto e a chave publishable.';err.classList.add('show');return}
+  const b=$('cloudSave');b.disabled=true;b.textContent='Ativando…';
+  try{
+    const r=await postJson('/api/auth/cloud-config',{url:url,anonKey:key});
+    $('cloudKey').value='';cloudSchemaCache=null;
+    err.textContent='';err.classList.remove('show');
+    $('cloudHint').textContent='Nuvem ativada neste aparelho. Agora entre com o mesmo usuário e senha do tablet.';
+    aviso('Nuvem ativada. Entre com usuário e senha.');
+    $('loginUser').focus();
+  }catch(e){err.textContent=e.message||'Não consegui ativar.';err.classList.add('show')}
+  b.disabled=false;b.textContent='Ativar nuvem neste aparelho';
+});
 
 /* ---------- atualização ----------
    Progresso REAL do servidor (GET /api/update/progress, admin):
@@ -1071,7 +1162,9 @@ function updRender(p){
   const stage=p&&p.stage;
   $('updateStage').textContent=(p&&p.stageLabel)||UPD_STAGE[stage]||'Preparando atualização…';
   const track=$('updateTrack'),fill=$('updateFill'),pctEl=$('updatePct');
-  const percent=p&&typeof p.percent==='number'?Math.max(0,Math.min(100,Math.round(p.percent))):null;
+  let percent=p&&typeof p.percent==='number'?Math.max(0,Math.min(100,Math.round(p.percent))):null;
+  if(percent===0&&p&&p.bytesDownloaded>0)percent=1; /* nunca 0% depois de baixar bytes */
+  islandSet('atualizando',(p&&p.stageLabel)||UPD_STAGE[p&&p.stage]||'Atualizando…',percent,true);
   if(percent!=null){
     track.classList.remove('indet');fill.style.width=percent+'%';
     pctEl.textContent=percent+'%';track.setAttribute('aria-valuenow',String(percent));
@@ -1089,6 +1182,7 @@ function updFail(msg){
   const bar=$('updateBar');bar.classList.remove('updating');bar.classList.add('show');
   $('updateProgress').hidden=true;
   $('updateText').textContent='Atualização falhou: '+msg;
+  islandSet('erro','Atualização falhou — toque em Tentar de novo',null,true);
   const b=$('updateNow');b.disabled=false;b.textContent='Tentar de novo';
   $('updateLater').style.display='';
   aviso('Atualização falhou. '+msg);
@@ -1170,8 +1264,9 @@ async function loadProjectsCache(){
     // status e projects são independentes: em paralelo, não um atrás do outro
     const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
     statusCache=st;
-    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho'}));
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,nested:p.nested||null}));
     online(statusCache.hostname,statusCache.version);
+    const on=projects.filter(x=>x.online).length;islandSet('projeto',on?on+' projeto(s) online':'VPS online');
     cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,freeMB:st.freeMB,availableMB:st.availableMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
     return true;
   }catch(e){if(e.code!==401)offline();return false}
@@ -1206,11 +1301,29 @@ function projectRow(p,full){
   const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
   const nameBtn=el('button',null,p.name);nameBtn.style.cssText='background:none;border:0;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0;text-align:left';nameBtn.setAttribute('aria-expanded','false');
   title.appendChild(nameBtn);
-  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',erro:'Erro'};
-  title.appendChild(pill(p.online?'pill-ok':(p.phase==='erro'?'pill-err':(p.busy?'pill-info':'pill-mut')),p.online?'Online':(phaseLabel[p.phase]||'Parado')));
+  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',reparando:'Baixando de novo…',incompleto:'Incompleto',erro:'Erro'};
+  title.appendChild(pill(p.online?'pill-ok':((p.phase==='erro'||p.phase==='incompleto')?'pill-err':(p.busy?'pill-info':'pill-mut')),p.online?'Online':(phaseLabel[p.phase]||'Parado')));
   info.appendChild(title);
   info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device+(p.online&&p.port?' • porta '+p.port:'')));
   if(p.error)info.appendChild(el('div','mu',p.error));
+  if(p.incomplete&&p.repairAvailable){
+    const rb=btn('Reparar','btn-p btn-sm',async()=>{
+      rb.disabled=true;rb.textContent='Baixando de novo…';
+      try{const r=await api('/api/projects/'+encodeURIComponent(p.name)+'/repair',{method:'POST'});
+        aviso(r.message||'Baixando de novo…');p.phase='reparando';p.busy=true;p.incomplete=false;p.error=null;
+        /* acompanha até sair de "reparando" sem esperar o poll de 30s */
+        const iv=setInterval(async()=>{await loadProjectsCache();
+          const cur=projects.find(x=>x.name===p.name);
+          if(!cur||cur.phase!=='reparando'){clearInterval(iv);
+            aviso(cur&&cur.incomplete?'Não consegui baixar de novo. Toque em Reparar outra vez.':p.name+' reparado. Pode ligar.');
+            if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()}
+          else if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()},4000);
+        if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+      }catch(e){rb.disabled=false;rb.textContent='Reparar';if(e.code!==401)aviso(errText(e))}
+    });
+    rb.style.cssText='margin-top:8px;min-height:44px';
+    info.appendChild(rb);
+  }
   row.appendChild(info);
   if(full){
     const sel=document.createElement('select');sel.setAttribute('aria-label','Aparelho de '+p.name);
@@ -1232,6 +1345,7 @@ function projectRow(p,full){
   }
   const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!(p.online||p.busy)));
   sw.setAttribute('aria-label','Ligar '+p.name);
+  if(p.incomplete||p.phase==='reparando'){sw.disabled=true;sw.style.opacity='.4'}
   sw.addEventListener('click',()=>toggleProject(p,sw));
   row.appendChild(sw);
   /* 2) expandir o próprio cartão em vez de trocar de tela. */
@@ -1283,7 +1397,7 @@ function renderInicio(box,staleAt){
       if(!cloudPill.isConnected)return;
       const dot=cloudPill.firstChild,txt=cloudPill.lastChild;
       if(!d.configured){dot.className='dot warn';txt.textContent='Tudo salvo: Supabase não conectado — toque para ligar'}
-      else if(d.tudoSalvo){dot.className='dot on';txt.textContent='Tudo salvo'+(d.lastSync&&d.lastSync.at?' • última cópia '+fmtDate(d.lastSync.at):'')}
+      else if(d.tudoSalvo){dot.className='dot on';txt.textContent='Tudo salvo'+(d.lastSync&&d.lastSync.at?' • última cópia '+fmtDate(d.lastSync.at):'');islandSet('sync','Tudo salvo na nuvem')}
       else if(d.lastSync&&d.lastSync.ok===false){dot.className='dot warn';txt.textContent='Tudo salvo: erro na última cópia — toque para ver'}
       else{dot.className='dot warn';txt.textContent='Tudo salvo: cópia pendente — toque para ver'}
     }).catch(()=>{cloudRow.remove()});
@@ -2967,6 +3081,10 @@ LOADERS.ajustes=async()=>{
   const connBox=el('div');connBox.style.marginTop='12px';connCard.appendChild(connBox);sec.appendChild(connCard);
   loadConnections(connBox);
 
+  const pushCard=card('Subir tudo pro GitHub','Sem PC? Um toque sobe código e binários de todos os projetos deste aparelho. Projeto sem repo ganha repo privado, só com a sua confirmação. Segredo nunca sobe: a VPS confere antes e bloqueia.');
+  const pushBox=el('div');pushBox.style.marginTop='12px';pushCard.appendChild(pushBox);sec.appendChild(pushCard);
+  loadGithubPush(pushBox);
+
   const remoteCard=card('Acesso remoto','Abra esta VPS de qualquer lugar do mundo: link HTTPS público (Cloudflare) ou rede privada (Tailscale), sempre com login.');
   const remoteBox=el('div');remoteBox.style.marginTop='12px';remoteCard.appendChild(remoteBox);sec.appendChild(remoteCard);
   loadRemote(remoteBox);
@@ -3023,6 +3141,98 @@ async function renderKeys(box){
     }));
     box.appendChild(row);
   });
+}
+/* ---------- Subir tudo pro GitHub (sem PC) ---------- */
+let pushPoll=null;
+async function loadGithubPush(box){
+  if(pushPoll){clearInterval(pushPoll);pushPoll=null}
+  if(!isAdmin){clear(box);box.appendChild(el('p','mu','Só o administrador pode subir os projetos pro GitHub.'));return}
+  clear(box);
+  const statusBox=el('div');box.appendChild(statusBox);
+  const planBox=el('div');planBox.style.marginTop='12px';box.appendChild(planBox);
+  const renderJob=(job)=>{
+    clear(statusBox);
+    if(!job)return;
+    const bar=el('div','bar');bar.setAttribute('role','progressbar');bar.setAttribute('aria-label','Progresso do envio pro GitHub');
+    bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(job.percent||0));
+    const fill=document.createElement('i');fill.style.width=(job.percent||0)+'%';bar.appendChild(fill);statusBox.appendChild(bar);
+    statusBox.appendChild(el('p','mu',(job.running?'Enviando… ':'Último envio: ')+(job.percent||0)+'%'
+      +(job.interrupted?' (interrompido: o painel reiniciou no meio — toque em subir de novo)':'')));
+    for(const p of (job.projects||[])){
+      const row=el('div','row');
+      const info=el('div','grow');
+      info.appendChild(el('h3',null,p.name));
+      const st=el('span','mu');
+      st.appendChild(el('span','dot'+(p.state==='pronto'?' on':'')));
+      st.appendChild(document.createTextNode(' '+(p.message||p.state)+(p.head?' • '+p.head:'')));
+      info.appendChild(st);row.appendChild(info);
+      row.appendChild(el('b',null,(p.percent||0)+'%'));
+      statusBox.appendChild(row);
+    }
+  };
+  const poll=async()=>{
+    try{
+      const d=await api('/api/github/push-all/status');
+      renderJob(d.job);
+      if(!d.job||!d.job.running){if(pushPoll){clearInterval(pushPoll);pushPoll=null}}
+    }catch(e){if(pushPoll){clearInterval(pushPoll);pushPoll=null}}
+  };
+  try{
+    const d=await api('/api/github/push-all/status');
+    if(!d.connected){
+      statusBox.appendChild(el('div','notice notice-warn','GitHub não conectado. Conecte em Conexões, logo acima (token clássico, escopo repo), e volte aqui.'));
+      return;
+    }
+    renderJob(d.job);
+    if(d.job&&d.job.running){pushPoll=setInterval(poll,1000)}
+  }catch(e){errorBox(statusBox,e,()=>loadGithubPush(box));return}
+  const verBtn=btn('Ver o que vai subir','btn-p',async()=>{
+    verBtn.disabled=true;clear(planBox);loadingBox(planBox,'Conferindo projetos e segredos…');
+    try{
+      const plan=await api('/api/github/push-all/plan');clear(planBox);
+      const checks=[];
+      for(const p of plan.projects){
+        const row=el('div','row');
+        const cb=document.createElement('input');cb.type='checkbox';cb.checked=true;
+        cb.setAttribute('aria-label','Subir '+p.name);cb.style.width='22px';cb.style.height='22px';cb.style.flex='none';
+        row.appendChild(cb);
+        const info=el('div','grow');
+        info.appendChild(el('h3',null,p.name));
+        info.appendChild(el('span','mu',
+          (p.needsCreate?'Sem repo ainda — cria o privado "'+p.repo+'"':'Repo: '+(p.remote||p.repo))
+          +' • '+p.pendingFiles+' arquivo(s) novo(s)/alterado(s) • '+p.sizeMB+' MB'));
+        if(p.secretHits&&p.secretHits.length){
+          const w=el('span','mu','Segredo em '+p.secretHits.map(h=>h.file).join(', ')+' — esse projeto NÃO sobe até tirar.');
+          w.style.color='var(--md-danger-text)';w.style.display='block';info.appendChild(w);
+        }
+        row.appendChild(info);planBox.appendChild(row);
+        checks.push({cb,p});
+      }
+      const go=btn('Subir tudo agora','btn-p',async()=>{
+        const selected=checks.filter(c=>c.cb.checked).map(c=>c.p);
+        if(!selected.length){aviso('Selecione pelo menos um projeto.');return}
+        const criar=selected.filter(p=>p.needsCreate);
+        const texto='Subir '+selected.length+' projeto(s) pro GitHub agora, com código e binários?'
+          +(criar.length?'\n\nVai CRIAR repo privado para: '+criar.map(p=>p.repo).join(', ')+'.':'');
+        if(!confirm(texto))return;
+        go.disabled=true;
+        try{
+          await postJson('/api/github/push-all/start',{
+            projects:selected.map(p=>p.id),
+            confirmCreate:criar.map(p=>p.id)
+          });
+          aviso('Enviando… acompanhe o % aqui.');
+          if(pushPoll)clearInterval(pushPoll);
+          pushPoll=setInterval(poll,1000);poll();
+        }catch(e){aviso(errText(e));go.disabled=false}
+      });
+      go.style.marginTop='12px';go.style.width='100%';go.style.minHeight='52px';
+      planBox.appendChild(go);
+    }catch(e){errorBox(planBox,e,null)}
+    verBtn.disabled=false;
+  });
+  verBtn.style.width='100%';verBtn.style.minHeight='52px';
+  box.appendChild(verBtn);
 }
 async function loadConnections(box){
   try{conns=await api('/api/connections')}

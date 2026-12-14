@@ -347,6 +347,44 @@ function createCloudAccount(ctx, opts) {
     }
   }
 
+  // Ativação em um toque (aparelho novo, sem tablet): aceita URL do projeto
+  // OU link do dashboard (extrai o ref), só chave anon/publishable — service
+  // role é recusada aqui também. Grava em accountsync.json (600) preservando
+  // o resto; a partir daí o login com conta existente funciona neste aparelho.
+  function normalizeProjectUrl(raw) {
+    const v = clean(raw, 300);
+    const dash = v.match(/supabase\.com\/dashboard\/project\/([a-z0-9]{10,})/i);
+    if (dash) return 'https://' + dash[1].toLowerCase() + '.supabase.co';
+    const bare = v.match(/^([a-z0-9]{10,})$/i);
+    if (bare) return 'https://' + bare[1].toLowerCase() + '.supabase.co';
+    return v;
+  }
+  function savePublicConfig(urlRaw, anonKeyRaw) {
+    const url = normalizeProjectUrl(urlRaw);
+    if (keyRole(clean(anonKeyRaw, 500)) === 'service_role') {
+      return { ok: false, code: 'SERVICE_KEY_REFUSED', error: 'Essa é a chave secreta (service_role) — ela nunca entra aqui. Cole a chave publishable/anon.' };
+    }
+    const cfg = validPublicConfig(url, anonKeyRaw);
+    if (!cfg) return { ok: false, code: 'INVALID_CONFIG', error: 'URL ou chave publishable inválida. Cole a URL do projeto (https://SEU-PROJETO.supabase.co) e a chave publishable/anon.' };
+    mergePublicConfigIntoAccountSync(cfg);
+    try { audit(null, 'cloudaccount_config', cfg.url, 'ok', 'config pública ativada neste aparelho'); } catch (e) {}
+    return { ok: true, url: cfg.url, source: 'accountsync' };
+  }
+  function schemaSql() {
+    try { return fs.readFileSync(path.join(rootDir, 'supabase', 'schema.sql'), 'utf8'); }
+    catch (e) { return null; }
+  }
+  function activationInfo() {
+    const cfg = resolvePublicConfig();
+    const ref = cfg ? (cfg.url.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co/) || [])[1] : null;
+    return {
+      configured: Boolean(cfg), source: cfg ? cfg.source : null,
+      supabaseUrl: cfg ? cfg.url : null,
+      sqlEditorUrl: ref ? 'https://supabase.com/dashboard/project/' + ref + '/sql/new' : 'https://supabase.com/dashboard',
+      apiKeysUrl: ref ? 'https://supabase.com/dashboard/project/' + ref + '/settings/api' : 'https://supabase.com/dashboard',
+    };
+  }
+
   function status() {
     const cfg = resolvePublicConfig();
     const cloud = loadCloudAccount();
@@ -375,7 +413,7 @@ function createCloudAccount(ctx, opts) {
     };
   }
 
-  return { resolvePublicConfig, cloudLogin, registerAccount, status, getAccountToken };
+  return { resolvePublicConfig, cloudLogin, registerAccount, status, getAccountToken, savePublicConfig, schemaSql, activationInfo, normalizeProjectUrl };
 }
 
 module.exports = { createCloudAccount, _wrapSyncKey: wrapSyncKey, _unwrapSyncKey: unwrapSyncKey };

@@ -20,7 +20,7 @@
 // arquivos anda — nunca sobe sozinho. Modo git não tem sub-progresso
 // mensurável: percent/bytes ficam null até reiniciando/concluido (100).
 // Falha honesta nunca derruba o servidor. Token nunca é ecoado.
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -58,7 +58,7 @@ function idleProgress() {
   return {
     active: false, stage: null, stageLabel: null, percent: null,
     bytesDownloaded: null, bytesTotal: null, filesDone: null, filesTotal: null,
-    mode: null, startedAt: null, updatedAt: null, error: null,
+    mode: null, startedAt: null, updatedAt: null, error: null, errorDetail: null, cachedBytes: 0,
   };
 }
 let progress = idleProgress();
@@ -74,7 +74,7 @@ function setStage(stage, fields) {
     progress.percent = (f.percent != null && progress.percent != null)
       ? Math.max(progress.percent, f.percent) : f.percent;
   }
-  for (const k of ['bytesDownloaded', 'bytesTotal', 'filesDone', 'filesTotal', 'mode', 'error']) {
+  for (const k of ['bytesDownloaded', 'bytesTotal', 'filesDone', 'filesTotal', 'mode', 'error', 'errorDetail', 'cachedBytes']) {
     if (k in f) progress[k] = f[k];
   }
   progress.updatedAt = new Date().toISOString();
@@ -135,9 +135,31 @@ function redact(text, token) {
 function cleanUpdateText(text, token) {
   return redact(String(text == null ? '' : text), token)
     .replace(/https?:\/\/[^\s)'"]+/gi, '')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '')
     .replace(/\bgithub(?:\.com)?\b/gi, 'servidor de atualizações')
     .replace(/\b[\w.-]+\/[\w.-]+@[\w./-]+/g, 'nova versão')
     .replace(/\s{2,}/g, ' ').trim();
+}
+// Erro para a tela: curto, pt-BR, sem IP, sem inglês, sem nome de arquivo.
+function friendlyUpdateError(e, token) {
+  const raw = String((e && e.message) || e || '');
+  if (/^(Conecte sua conta|Sua conta|Servidor de atualizações ocupado|Sem conexão)/.test(raw)) return raw;
+  const status = e && (e.httpStatus || e.status);
+  if (/rate limit|too many requests|secondary rate/i.test(raw) || status === 429) {
+    return 'Servidor de atualizações ocupado. Tente de novo em alguns minutos.';
+  }
+  if (/authentication failed|permission denied|repository not found|bad credentials|403|401/i.test(raw) || status === 401) {
+    return token
+      ? 'Sua conta não tem acesso à atualização. Reconecte a conta e tente de novo.'
+      : 'Conecte sua conta para atualizar.';
+  }
+  if (/could not resolve|failed to connect|connection|network|timed out|timeout|econn|enotfound|unable to access/i.test(raw)) {
+    return 'Sem conexão para baixar a atualização. Tente de novo.';
+  }
+  if (/não parece o código|sem server\.js|pacote inválido|validação/i.test(raw)) {
+    return 'Pacote de atualização inválido. Nada foi aplicado.';
+  }
+  return 'Não consegui atualizar. O servidor continua na versão atual. Tente de novo.';
 }
 function publicCheck(result, token) {
   if (!result) return null;
@@ -251,8 +273,8 @@ async function ghJson(ctx, token, urlPath) {
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const e = new Error('servidor de atualizações indisponível no momento');
-    e.status = 502;
+    const e = new Error((j && (j.message || j.error)) || ('HTTP ' + r.status));
+    e.status = 502; e.httpStatus = r.status;
     throw e;
   }
   return j;
@@ -439,14 +461,8 @@ function swapCode(root, staging, onProgress) {
 // logs/.vps por construção: só CODE_ENTRIES + *.md da raiz são tocados.
 // onProgress(stage, done, total) opcional: verificando (arquivos validados),
 // backup (arquivos copiados), aplicando (arquivos trocados) — contagens reais.
-async function applyFromTarball(root, buffer, commit, opts) {
-  const onProgress = typeof opts === 'function' ? opts : (opts && opts.onProgress) || null;
-  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
-  const staging = path.join(root, 'data', 'update-staging-' + process.pid);
-  fs.rmSync(staging, { recursive: true, force: true });
+async function applyFromStaging(root, staging, commit, files, sha256, onProgress) {
   try {
-    if (onProgress) onProgress('verificando', 0, null); // extração: total ainda desconhecido
-    const { files } = extractCodeTarball(buffer, staging);
     await validateStaging(staging, onProgress);
     const backupDir = backupCode(root, onProgress);
     const from = localCommit(root);
@@ -465,6 +481,20 @@ async function applyFromTarball(root, buffer, commit, opts) {
     return { from, to: commit, sha256, files, backupDir: state.backupDir };
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+async function applyFromTarball(root, buffer, commit, opts) {
+  const onProgress = typeof opts === 'function' ? opts : (opts && opts.onProgress) || null;
+  const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+  const staging = path.join(root, 'data', 'update-staging-' + process.pid);
+  fs.rmSync(staging, { recursive: true, force: true });
+  try {
+    if (onProgress) onProgress('verificando', 0, null);
+    const { files } = extractCodeTarball(buffer, staging);
+    return await applyFromStaging(root, staging, commit, files, sha256, onProgress);
+  } catch (e) {
+    fs.rmSync(staging, { recursive: true, force: true });
+    throw e;
   }
 }
 
@@ -488,6 +518,18 @@ async function rollbackCode(root) {
   return { restoredCommit: meta.commit || null, backup: dirs[0] };
 }
 
+function updateRemoteUrl(ctx, token) {
+  if (ctx && ctx.updateRemoteUrl) return ctx.updateRemoteUrl;
+  if (process.env.VPS_UPDATE_REMOTE) return process.env.VPS_UPDATE_REMOTE;
+  return token
+    ? 'https://' + token + '@github.com/' + UPDATE_REPO + '.git'
+    : 'https://github.com/' + UPDATE_REPO + '.git';
+}
+function cleanRemoteUrl(ctx) {
+  if (ctx && ctx.updateRemoteUrl) return ctx.updateRemoteUrl;
+  if (process.env.VPS_UPDATE_REMOTE) return process.env.VPS_UPDATE_REMOTE;
+  return 'https://github.com/' + UPDATE_REPO + '.git';
+}
 async function checkTarball(ctx, token) {
   const root = ctx.ROOT;
   const result = {
@@ -497,15 +539,24 @@ async function checkTarball(ctx, token) {
     checkedAt: new Date().toISOString(), error: null,
   };
   try {
-    const j = await ghJson(ctx, token,
-      '/repos/' + UPDATE_REPO + '/commits/' + UPDATE_BRANCH);
-    result.remoteHead = j.sha || null;
-    // Sem commit local registrado (código do APK): sincronizar 1x registra.
-    result.updateAvailable = !!result.remoteHead && result.remoteHead !== result.localHead;
+    // ls-remote: uma chamada de transporte git autenticada com o token já
+    // conectado. Sem API REST = sem o rate limit que derrubava o Redmi.
+    const r = await runGit(root, ['ls-remote', updateRemoteUrl(ctx, token),
+      'refs/heads/' + UPDATE_BRANCH], 60000);
+    if (r.code !== 0) {
+      const e = new Error(gitErrorText(r, token));
+      e.httpStatus = /403|429/.test(e.message) ? Number(e.message.match(/\b(403|429)\b/)[1]) : null;
+      throw e;
+    }
+    const sha = (r.stdout.trim().split(/\s+/)[0] || '');
+    result.remoteHead = /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+    if (!result.remoteHead) throw new Error('branch de atualização não encontrada');
+    result.updateAvailable = result.remoteHead !== result.localHead;
     result.behind = result.updateAvailable ? 1 : 0;
-    result.behindKnown = false; // tarball não conta commits; não inventa
+    result.behindKnown = false;
   } catch (e) {
-    result.error = 'falha ao buscar atualizações — tente de novo mais tarde';
+    result.error = friendlyUpdateError(e, token);
+    result.errorDetail = cleanUpdateText(e.message, token);
   }
   lastCheck = result;
   return result;
@@ -527,7 +578,7 @@ function contentLengthOf(r) {
 async function downloadTarball(r) {
   const bytesTotal = contentLengthOf(r);
   const report = (downloaded) => setStage('baixando', {
-    percent: bytesTotal ? Math.floor(70 * Math.min(downloaded / bytesTotal, 1)) : 0,
+    percent: bytesTotal ? Math.max(downloaded > 0 ? 1 : 0, Math.floor(70 * Math.min(downloaded / bytesTotal, 1))) : null,
     bytesDownloaded: downloaded, bytesTotal, filesDone: null, filesTotal: null,
   });
   report(0);
@@ -564,6 +615,238 @@ async function downloadTarball(r) {
   return buffer;
 }
 
+
+// Download ESPARSO (correção do bug dos 21,5 MB): o tarball do repo inteiro
+// inclui os bootstraps do APK (~300 MB) e estourava timeout/limite no Redmi.
+// Aqui baixa SÓ os arquivos de código (poucos MB) pela API, com total real
+// conhecido (árvore), retry por arquivo e cache em disco p/ RETOMAR de onde
+// parou no "Tentar de novo" — arquivo já baixado e conferido não baixa de novo.
+function isCodePath(rel) {
+  const parts = rel.split('/');
+  if (parts.includes('..') || rel === 'panel/index.min.html') return false;
+  return CODE_ENTRIES.includes(parts[0]) || (parts.length === 1 && CODE_MD.test(parts[0]));
+}
+function updateCacheDir(root, commit) {
+  return path.join(root, 'data', 'update-cache', String(commit || 'sem-commit').slice(0, 40));
+}
+function writeUpdateErrorLog(root, info) {
+  try {
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'data', 'update-last-error.json'),
+      JSON.stringify({ at: new Date().toISOString(), ...info }, null, 2), { mode: 0o600 });
+  } catch (e) {}
+}
+async function fetchBlobRaw(ctx, token, sha, destPart, expectedSize) {
+  const fetchImpl = ctx.fetchImpl || fetch;
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      let have = 0;
+      try { have = fs.statSync(destPart).size; } catch (e) {}
+      if (have > expectedSize) { fs.rmSync(destPart, { force: true }); have = 0; }
+      const headers = { ...ghHeaders(token), Accept: 'application/vnd.github.raw+json' };
+      if (have > 0 && have < expectedSize) headers.Range = 'bytes=' + have + '-';
+      let r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO + '/git/blobs/' + sha,
+        { headers, signal: AbortSignal.timeout(60000) });
+      if ((r.status === 401 || r.status === 403) && token && !headers.Range) {
+        const h = { ...headers, Authorization: 'token ' + token };
+        r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO + '/git/blobs/' + sha,
+          { headers: h, signal: AbortSignal.timeout(60000) });
+      }
+      if (!r.ok && r.status !== 206) {
+        const j = await r.json().catch(() => ({}));
+        const e = new Error('HTTP ' + r.status + ((j && j.message) ? ': ' + cleanUpdateText(j.message, token) : ''));
+        e.httpStatus = r.status; throw e;
+      }
+      const append = r.status === 206 && have > 0;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (append) fs.appendFileSync(destPart, buf); else fs.writeFileSync(destPart, buf);
+      const got = fs.statSync(destPart).size;
+      if (got !== expectedSize) throw new Error('tamanho conferido ' + got + ' de ' + expectedSize + ' bytes');
+      return got;
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) await new Promise((res) => setTimeout(res, 800 * attempt));
+    }
+  }
+  throw lastErr || new Error('falha de rede');
+}
+async function downloadCodeSparse(ctx, token, commit) {
+  const root = ctx.ROOT;
+  const tree = await ghJson(ctx, token,
+    '/repos/' + UPDATE_REPO + '/git/trees/' + commit + '?recursive=1');
+  if (tree.truncated) throw new Error('lista de arquivos da atualização veio truncada — tente de novo');
+  const files = (tree.tree || []).filter((t) => t.type === 'blob' && isCodePath(t.path));
+  if (!files.some((f) => f.path === 'server.js')) {
+    throw new Error('atualização sem server.js — pacote inválido, nada foi aplicado');
+  }
+  const totalBytes = files.reduce((n, f) => n + (f.size || 0), 0);
+  const cacheDir = updateCacheDir(root, commit);
+  fs.mkdirSync(cacheDir, { recursive: true });
+  // Limpa caches de commits antigos (mantém o atual p/ retomada).
+  try {
+    const base = path.join(root, 'data', 'update-cache');
+    for (const d of fs.readdirSync(base)) {
+      if (path.join(base, d) !== cacheDir) fs.rmSync(path.join(base, d), { recursive: true, force: true });
+    }
+  } catch (e) {}
+  let doneBytes = 0; let doneFiles = 0; let cachedBytes = 0;
+  const report = () => setStage('baixando', {
+    percent: totalBytes ? Math.max(doneBytes > 0 ? 1 : 0, Math.min(70, Math.floor(70 * doneBytes / totalBytes))) : null,
+    bytesDownloaded: doneBytes, bytesTotal: totalBytes || null,
+    filesDone: doneFiles, filesTotal: files.length, cachedBytes,
+  });
+  report();
+  const queue = [...files];
+  let failure = null;
+  async function worker() {
+    while (queue.length && !failure) {
+      const f = queue.shift();
+      const dest = path.join(cacheDir, ...f.path.split('/'));
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      try {
+        let have = -1;
+        try { have = fs.statSync(dest).size; } catch (e) {}
+        if (have === f.size) {
+          cachedBytes += f.size; // retomada: já estava em disco, conferido pelo tamanho
+        } else {
+          await fetchBlobRaw(ctx, token, f.sha, dest + '.part', f.size);
+          fs.renameSync(dest + '.part', dest);
+        }
+        doneBytes += f.size; doneFiles++; report();
+      } catch (e) {
+        failure = new Error('download falhou em ' + f.path + ' (' + cleanUpdateText(e.message, token) +
+          ') após 3 tentativas. ' + (doneBytes / 1048576).toFixed(1) +
+          ' MB já estão guardados — toque em Tentar de novo para continuar de onde parou.');
+        failure.httpStatus = e.httpStatus || null;
+        failure.file = f.path;
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (failure) {
+    writeUpdateErrorLog(root, {
+      stage: 'baixando', commit, file: failure.file, httpStatus: failure.httpStatus,
+      message: failure.message, bytesDownloaded: doneBytes, bytesTotal: totalBytes,
+      filesDone: doneFiles, filesTotal: files.length, cachedBytes,
+      hint: 'cache mantido em data/update-cache para retomada',
+    });
+    setStage('baixando', { errorDetail: failure.message, cachedBytes });
+    throw failure;
+  }
+  setStage('baixando', { percent: 70, bytesDownloaded: doneBytes, bytesTotal: totalBytes, filesDone: doneFiles, filesTotal: files.length, cachedBytes });
+  return { cacheDir, files: files.length, totalBytes, cachedBytes };
+}
+
+
+// Download em UMA operação de transporte git autenticada (clone/fetch
+// parcial + sparse-checkout): só os blobs de código vêm; bootstraps do APK
+// (~300 MB) nunca baixam. Sem API REST arquivo a arquivo = sem rate limit.
+// Retomada: o clone parcial fica em data/update-cache/<commit>/repo e o
+// "Tentar de novo" faz fetch nele, reaproveitando os objetos já baixados.
+// % real: progresso do próprio git (Receiving objects NN%).
+function runGitProgress(cwd, args, timeoutMs, onGitPercent) {
+  return new Promise((resolve) => {
+    const child = spawn('git', args, {
+      cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    });
+    let out = ''; let err = ''; let timer = null;
+    const kill = () => { try { child.kill('SIGTERM'); } catch (e) {} };
+    if (timeoutMs) timer = setTimeout(kill, timeoutMs);
+    const scan = (buf) => {
+      const text = buf.toString('utf8');
+      for (const m of text.matchAll(/(?:Receiving objects|Resolving deltas|remote: Counting objects):\s*(\d+)%(?:\s*\((\d+)\/(\d+)\))?/g)) {
+        if (onGitPercent) onGitPercent(Number(m[1]), m[2] ? Number(m[2]) : null, m[3] ? Number(m[3]) : null);
+      }
+    };
+    child.stdout.on('data', (d) => { out += d; scan(d); });
+    child.stderr.on('data', (d) => { err += d; scan(d); });
+    child.on('error', (e) => {
+      if (timer) clearTimeout(timer);
+      resolve({ code: -1, stdout: out, stderr: err,
+        spawnError: e.code === 'ENOENT' ? 'git não encontrado no aparelho' : e.message });
+    });
+    child.on('close', (code) => {
+      if (timer) clearTimeout(timer);
+      resolve({ code: typeof code === 'number' ? code : 1, stdout: out, stderr: err, spawnError: null });
+    });
+  });
+}
+async function downloadCodeGit(ctx, token, commit) {
+  const root = ctx.ROOT;
+  const cacheDir = updateCacheDir(root, commit);
+  const repoDir = path.join(cacheDir, 'repo');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  try {
+    const base = path.join(root, 'data', 'update-cache');
+    for (const d of fs.readdirSync(base)) {
+      if (path.join(base, d) !== cacheDir) fs.rmSync(path.join(base, d), { recursive: true, force: true });
+    }
+  } catch (e) {}
+  const resumed = fs.existsSync(path.join(repoDir, '.git'));
+  let cachedBytes = 0;
+  try { cachedBytes = resumed ? countBytes(repoDir) : 0; } catch (e) {}
+  const report = (gitPercent, done, total) => setStage('baixando', {
+    percent: gitPercent == null ? null
+      : Math.max(gitPercent > 0 ? 1 : 0, Math.min(70, Math.floor(70 * gitPercent / 100))),
+    bytesDownloaded: null, bytesTotal: null,
+    filesDone: done, filesTotal: total, cachedBytes,
+  });
+  report(resumed ? 1 : 0, null, null);
+  const url = updateRemoteUrl(ctx, token);
+  const sparsePatterns = [...CODE_ENTRIES.map((e) => '/' + e), '/*.md'];
+  let r;
+  if (!resumed) {
+    fs.rmSync(repoDir, { recursive: true, force: true });
+    r = await runGitProgress(cacheDir, [
+      'clone', '--depth', '1', '--filter=blob:none', '--sparse', '--no-checkout',
+      '--progress', '--branch', UPDATE_BRANCH, url, repoDir,
+    ], 10 * 60 * 1000, report);
+  } else {
+    r = await runGitProgress(repoDir, [
+      'fetch', '--depth', '1', '--filter=blob:none', '--progress', url,
+      '+refs/heads/' + UPDATE_BRANCH + ':refs/remotes/origin/' + UPDATE_BRANCH,
+    ], 10 * 60 * 1000, report);
+  }
+  if (r.code !== 0) {
+    const e = new Error(gitErrorText(r, token));
+    e.cachedBytes = cachedBytes;
+    writeUpdateErrorLog(root, { stage: 'baixando', commit, message: cleanUpdateText(e.message, token), cachedBytes });
+    throw e;
+  }
+  // Token nunca fica gravado no cache.
+  await runGit(repoDir, ['remote', 'set-url', 'origin', cleanRemoteUrl(ctx)]);
+  await runGit(repoDir, ['sparse-checkout', 'set', '--no-cone', ...sparsePatterns]);
+  // Checkout do commit conferido: busca só os blobs do sparse (código).
+  r = await runGitProgress(repoDir, ['checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
+  if (r.code !== 0) {
+    // Branch andou entre o check e o clone: busca o commit exato e tenta 1x.
+    const f = await runGitProgress(repoDir, ['fetch', '--depth', '1', '--filter=blob:none', '--progress', url, commit], 10 * 60 * 1000, report);
+    if (f.code === 0) r = await runGitProgress(repoDir, ['checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
+  }
+  if (r.code !== 0) {
+    const e = new Error(gitErrorText(r, token));
+    writeUpdateErrorLog(root, { stage: 'baixando', commit, message: cleanUpdateText(e.message, token), cachedBytes });
+    throw e;
+  }
+  if (!fs.existsSync(path.join(repoDir, 'server.js')) ||
+      !fs.existsSync(path.join(repoDir, 'services', 'update.js')) ||
+      !fs.existsSync(path.join(repoDir, 'panel', 'index.html'))) {
+    throw new Error('pacote inválido: código da VPS ausente');
+  }
+  if (fs.existsSync(path.join(repoDir, 'panel', 'index.min.html'))) {
+    fs.rmSync(path.join(repoDir, 'panel', 'index.min.html'), { force: true });
+  }
+  const files = countFiles(repoDir) - countFiles(path.join(repoDir, '.git'));
+  setStage('baixando', { percent: 70, filesDone: files, filesTotal: files, cachedBytes });
+  return { cacheDir, repoDir, files, cachedBytes, resumed };
+}
+function countBytes(src) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) return fs.readdirSync(src).reduce((n, f) => n + countBytes(path.join(src, f)), 0);
+  return st.isFile() ? st.size : 0;
+}
+
 // Sucesso deixa progress active em 'aplicando' (99): quem chama (rota)
 // decide reiniciando/concluido. Erro/upToDate já fecham o progress aqui.
 async function applyTarball(ctx, token) {
@@ -575,22 +858,25 @@ async function applyTarball(ctx, token) {
       finishUpToDate();
       return { upToDate: true, from: check.localHead, to: check.remoteHead };
     }
-    const fetchImpl = ctx.fetchImpl || fetch;
-    const r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO +
-      '/tarball/' + check.remoteHead, {
-      headers: ghHeaders(token), signal: AbortSignal.timeout(120000),
-    });
-    if (!r.ok) throw new Error('download da atualização falhou — tente de novo');
-    const buffer = await downloadTarball(r);
-    if (buffer.length < 1024 || buffer.length > 60 * 1024 * 1024) {
-      throw new Error('tarball com tamanho inesperado (' + buffer.length + ' bytes)');
+    const dl = await downloadCodeGit(ctx, token, check.remoteHead);
+    const staging = path.join(ctx.ROOT, 'data', 'update-staging-' + process.pid);
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    for (const e of codeEntriesPresent(dl.repoDir)) {
+      copyTree(path.join(dl.repoDir, e), path.join(staging, e));
     }
-    return await applyFromTarball(ctx.ROOT, buffer, check.remoteHead, {
-      onProgress: (stage, done, total) => setStageCounted(stage, done, total),
-    });
+    const result = await applyFromStaging(ctx.ROOT, staging, check.remoteHead,
+      dl.files, null, (stage, done, total) => setStageCounted(stage, done, total));
+    fs.rmSync(dl.cacheDir, { recursive: true, force: true }); // sucesso: cache não precisa ficar
+    return result;
   } catch (e) {
-    failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
-    throw e;
+    const detail = cleanUpdateText(e.message, token);
+    writeUpdateErrorLog(ctx.ROOT, { stage: progress.stage, message: detail, httpStatus: e.httpStatus || null });
+    const friendly = friendlyUpdateError(e, token);
+    failProgress(friendly);
+    setStage('erro', { error: friendly, errorDetail: friendly });
+    const out = new Error(friendly); out.httpStatus = e.httpStatus || null;
+    throw out;
   }
 }
 
@@ -789,7 +1075,7 @@ function createRoutes(ctx) {
             failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
             ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'fail', redact(e.message, token));
             ctx.send(res, 400, {
-              error: 'falha ao atualizar — o servidor continua na versão atual. Tente de novo.',
+              error: friendlyUpdateError(e, token),
               progress: getProgress(),
             });
           }
@@ -918,6 +1204,6 @@ module.exports = {
   createRoutes, checkUpdate, getProgress,
   _test: {
     applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState,
-    getProgress, resetProgress, beginProgress, setStage,
+    getProgress, resetProgress, beginProgress, setStage, downloadCodeSparse, downloadCodeGit, downloadTarball, friendlyUpdateError, cleanUpdateText,
   },
 };

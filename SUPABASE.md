@@ -1,4 +1,46 @@
-# Entrar na VPS de outro aparelho — Supabase + pareamento
+# Entrar com conta existente em aparelho novo (sem código, sem conectar nada)
+
+Aparelho novo abre direto em **"Entrar com conta existente"**: mesmo
+usuário e senha do tablet, e as coisas vêm da nuvem sozinhas (snapshot
+criptografado restaurado, servidor reinicia uma vez, entra de novo com
+a mesma senha). Criar conta nova é só o botão secundário. Pareamento
+por código virou opção secundária no login local.
+
+Como funciona sem o usuário conectar nada:
+
+- O app carrega só a configuração **pública** do Supabase (URL + chave
+  anon/publishable, em `supabase-public.json`) — chave pública por
+  desenho, protegida por RLS default-deny + RPCs. A `service_role`
+  **nunca** vai no app; continua só no servidor do tablet.
+- A senha é conferida **dentro do Postgres** (RPC
+  `vps_account_login`, bcrypt, trava 5 erros → 15 min). Texto puro
+  nunca é guardado; o hash nunca sai do banco.
+- A chave que abre o snapshot criptografado viaja **embrulhada** com a
+  senha (AES-256-GCM + scrypt): nem o Supabase lê o snapshot.
+- Depois do login, o aparelho recebe um token de conta (30 dias) e
+  sincroniza/restaura pelas RPCs `vps_snapshot_*`, sem service_role.
+
+**Ativação única (uma vez só, no tablet/projeto):**
+
+1. Rodar o `supabase/schema.sql` atualizado inteiro no SQL Editor
+   (cria tabelas/RPCs da conta, sem apagar nada).
+2. Preencher `supabase-public.json` com a URL do projeto + chave
+   anon/publishable (Settings → API) e gerar o APK de novo — ou
+   definir `VPS_SUPABASE_URL`/`VPS_SUPABASE_ANON_KEY` no servidor.
+   Sem isso, o aparelho novo responde honestamente que a conta na
+   nuvem ainda não foi ativada neste app.
+3. No tablet atualizado, entrar uma vez com usuário e senha: a conta
+   é registrada na nuvem sozinha nesse login (migração). Daí em
+   diante, aparelho novo entra direto.
+
+Limites honestos: trocar a senha no tablet atualiza a conta na nuvem
+no ato; token de conta expira em 30 dias (entrar de novo renova);
+sem internet no aparelho novo, o login da nuvem não acontece (conta
+local continua funcionando onde já existe).
+
+---
+
+# Registro de aparelhos e pareamento (caminhos antigos/secundários)
 
 ## O que já funciona sem Supabase
 
@@ -117,3 +159,27 @@ Para ativar num projeto Supabase que já tinha o schema antigo: rode de
 novo o `supabase/schema.sql` inteiro no SQL Editor (ele cria as tabelas
 `vps_state_snapshots`/`vps_state_chunks` sem apagar nada). RLS continua
 default-deny: nenhuma policy para anon.
+
+## App vendável: config pública embutida (slot)
+
+Para vender o app, o cliente entra com conta existente sem conectar nada:
+a configuração **pública** do projeto vai embutida no APK em
+`supabase-public.json` (raiz do projeto, empacotado pelo `build-apk.sh`):
+
+```json
+{ "url": "https://SEU-PROJETO.supabase.co", "anonKey": "sb_publishable_..." }
+```
+
+Regras, sem exceção:
+
+- Só **URL + chave publishable/anon**. É pública por desenho; quem protege
+  é o RLS default-deny + RPCs do `supabase/schema.sql` (rode o schema uma
+  vez no projeto antes de vender).
+- **Nunca** `service_role`/`sb_secret_` no arquivo, no código ou no chat:
+  o app recusa essa chave como config pública. Ela só existe no painel do
+  aparelho principal do dono.
+- Preencher o slot é o passo final antes de gerar o APK de venda. Para
+  teste, pode usar um projeto descartável e **revogar/rotacionar** a chave
+  depois — APK novo com a chave nova, o antigo para de logar na nuvem.
+- Sem preencher (null), o login na nuvem responde o erro honesto de
+  "não ativada" e o app segue local. Nada é inventado.

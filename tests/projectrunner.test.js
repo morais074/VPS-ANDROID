@@ -66,5 +66,42 @@ const keepAlive=setInterval(()=>{},1000);
   ok('npm roda via node+npm-cli (sem shebang)',
     plan.steps[0].cmd === process.execPath && /npm-cli\.js$/.test(plan.steps[0].args[0]));
 
+  // 5) Clone incompleto (1 MB, sem nada que ligue): detectado sozinho,
+  //    mensagem curta com Reparar, sem erro técnico.
+  const inc = path.join(PROJECTS_DIR, 'FABRICS');
+  fs.mkdirSync(path.join(inc, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(inc, 'README.md'), 'clone cortado\n');
+  const infoInc = runner.inspect(inc);
+  ok('incompleto detectado', infoInc.incomplete === true && !infoInc.root);
+  const planInc = runner.plan(inc);
+  ok('plano incompleto pede Reparar', planInc.incomplete === true && /Reparar/.test(planInc.error));
+  const rInc = await runner.start('FABRICS');
+  ok('start incompleto erro curto', /incompleto/i.test(rInc.error) && rInc.error.length < 80);
+
+  // 6) Raiz aninhada (pasta dentro da pasta): acha e liga de lá.
+  const nest = path.join(PROJECTS_DIR, 'aninhado');
+  const nestRoot = path.join(nest, 'Fabrica-de-videos');
+  fs.mkdirSync(nestRoot, { recursive: true });
+  fs.writeFileSync(path.join(nestRoot, 'package.json'),
+    JSON.stringify({ name: 'fab', scripts: { start: 'node server-app.js' } }));
+  fs.writeFileSync(path.join(nestRoot, 'server-app.js'),
+    "require('http').createServer((q,s)=>s.end('nested-ok')).listen(process.env.PORT);\n");
+  const infoNest = runner.inspect(nest);
+  ok('aninhado detectado', infoNest.incomplete === false && infoNest.nested === 'Fabrica-de-videos');
+  const planNest = runner.plan(nest);
+  ok('plano aninhado usa raiz interna', planNest.root === nestRoot && !planNest.error);
+  const rNest = await runner.start('aninhado');
+  ok('aninhado online', rNest.ok && rNest.phase === 'online');
+  const bodyNest = await (await fetch('http://127.0.0.1:' + rNest.port + '/')).text();
+  ok('aninhado responde HTTP', bodyNest === 'nested-ok');
+  runner.cancel('aninhado');
+  try { process.kill(-rNest.pid, 'SIGKILL'); } catch (e) { try { process.kill(rNest.pid, 'SIGKILL'); } catch (e2) {} }
+
+  // 7) npm NUNCA pelado: ou node + npm-cli.js do prefixo, ou erro curto.
+  const npm = runner.npmCmd(['install']);
+  ok('npm via node+npm-cli ou erro curto',
+    npm.error ? /npm/.test(npm.error)
+      : (npm.cmd === process.execPath && /npm-cli\.js$/.test(npm.args[0]) && npm.cmd !== 'npm'));
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

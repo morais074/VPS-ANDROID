@@ -20,7 +20,10 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.graphics.drawable.GradientDrawable;
+import android.view.ViewOutlineProvider;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -49,6 +52,12 @@ public class MainActivity extends Activity {
     private volatile int waitGeneration;
     private volatile boolean panelUp;
     private ValueCallback<Uri[]> fileCallback;
+    private LinearLayout island;
+    private View islandDot;
+    private TextView islandLabel;
+    private TextView islandPct;
+    private final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable islandHide;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,29 +75,48 @@ public class MainActivity extends Activity {
 
     // ---------- UI ----------
     private void buildUi() {
+        // Design System MORAIS: fundo creme, tinta quente, dourado de acento.
+        // Sem barra preta com texto apertado: marca discreta à esquerda,
+        // Dynamic Island preta no centro (em volta da câmera/notch) e só
+        // dois ícones redondos à direita. Log mora dentro do menu.
+        if (Build.VERSION.SDK_INT >= 23) {
+            getWindow().setStatusBarColor(Color.parseColor("#F5F3EF"));
+            getWindow().setNavigationBarColor(Color.parseColor("#F5F3EF"));
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
+        FrameLayout frame = new FrameLayout(this);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#F7F2E9"));
+        root.setBackgroundColor(Color.parseColor("#F5F3EF"));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#111111"));
-        bar.setPadding(dp(16), dp(10), dp(8), dp(10));
+        bar.setBackgroundColor(Color.parseColor("#F5F3EF"));
+        bar.setPadding(dp(16), dp(8), dp(12), dp(8));
 
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
-        title.setText("VPS MORAIS");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(17);
+        title.setText("MORAIS");
+        title.setTextColor(Color.parseColor("#171512"));
+        title.setTextSize(15);
+        title.setLetterSpacing(0.08f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        bar.addView(barButton("Recarregar", v -> {
+        TextView sub = new TextView(this);
+        sub.setText("VPS Android");
+        sub.setTextColor(Color.parseColor("#8A847C"));
+        sub.setTextSize(11);
+        brand.addView(title);
+        brand.addView(sub);
+        bar.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(iconButton("\u21BB", "Recarregar", v -> {
             if (panelUp && web != null) web.reload();
             else loadPanelWhenReady(prefs.getString("panel_url", DEFAULT_URL));
         }));
-        bar.addView(barButton("Log", v -> showLogScreen()));
-        bar.addView(barButton("Config", v -> showSettings()));
+        View spacer = new View(this);
+        bar.addView(spacer, new LinearLayout.LayoutParams(dp(8), dp(1)));
+        bar.addView(iconButton("\u22EF", "Menu", v -> showSettings()));
         root.addView(bar);
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -98,7 +126,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#111111"));
+        statusText.setTextColor(Color.parseColor("#171512"));
         statusText.setTextSize(13);
         statusText.setTypeface(android.graphics.Typeface.MONOSPACE);
         statusText.setPadding(dp(20), dp(20), dp(20), dp(20));
@@ -113,15 +141,112 @@ public class MainActivity extends Activity {
         root.addView(web, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setupWebView();
-        setContentView(root);
+        frame.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Dynamic Island nativa: pílula preta centrada no topo, abraçando a
+        // câmera. Estados reais: ligando, online, offline, atualização (%),
+        // sync/projeto vindos do painel pela ponte MoraisIsland.
+        island = new LinearLayout(this);
+        island.setOrientation(LinearLayout.HORIZONTAL);
+        island.setGravity(Gravity.CENTER_VERTICAL);
+        island.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.parseColor("#171512"));
+        pill.setCornerRadius(dp(999));
+        island.setBackground(pill);
+        island.setElevation(dp(6));
+        islandDot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(Color.parseColor("#C9A86A"));
+        islandDot.setBackground(dotBg);
+        island.addView(islandDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        islandLabel = new TextView(this);
+        islandLabel.setTextColor(Color.parseColor("#F5F3EF"));
+        islandLabel.setTextSize(12.5f);
+        islandLabel.setTypeface(null, android.graphics.Typeface.BOLD);
+        islandLabel.setSingleLine(true);
+        islandLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.leftMargin = dp(8);
+        island.addView(islandLabel, labelLp);
+        islandPct = new TextView(this);
+        islandPct.setTextColor(Color.parseColor("#C9A86A"));
+        islandPct.setTextSize(12.5f);
+        islandPct.setTypeface(null, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams pctLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pctLp.leftMargin = dp(8);
+        island.addView(islandPct, pctLp);
+        island.setOnClickListener(v -> {
+            if (panelUp && web != null) web.evaluateJavascript(
+                    "location.hash='#ajustes'", null);
+        });
+        FrameLayout.LayoutParams islandLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        islandLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        islandLp.topMargin = dp(6);
+        islandLp.leftMargin = dp(72);
+        islandLp.rightMargin = dp(72);
+        frame.addView(island, islandLp);
+        setContentView(frame);
+        islandSet("ligando", "Ligando a VPS\u2026", -1, true);
     }
 
-    private Button barButton(String label, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextColor(Color.WHITE);
-        b.setBackgroundColor(Color.TRANSPARENT);
+    /** Estado da Dynamic Island. percent<0 = sem %. sticky = não some sozinha. */
+    void islandSet(String state, String label, int percent, boolean sticky) {
+        runOnUiThread(() -> {
+            if (island == null) return;
+            int dot = Color.parseColor("#7A8B6F");
+            if ("atualizando".equals(state) || "ligando".equals(state)) dot = Color.parseColor("#C9A86A");
+            else if ("offline".equals(state) || "erro".equals(state)) dot = Color.parseColor("#C2410C");
+            else if ("sync".equals(state)) dot = Color.parseColor("#2B5EA7");
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(dot);
+            islandDot.setBackground(dotBg);
+            islandLabel.setText(label == null ? "" : label);
+            islandPct.setText(percent >= 0 ? Math.max(0, Math.min(100, percent)) + "%" : "");
+            islandPct.setVisibility(percent >= 0 ? View.VISIBLE : View.GONE);
+            if (island.getVisibility() != View.VISIBLE) {
+                island.setVisibility(View.VISIBLE);
+                island.setAlpha(0f);
+                island.setScaleX(0.85f);
+                island.animate().alpha(1f).scaleX(1f).setDuration(240).start();
+            }
+            if (islandHide != null) uiHandler.removeCallbacks(islandHide);
+            if (!sticky) {
+                islandHide = () -> island.animate().alpha(0f).setDuration(240)
+                        .withEndAction(() -> island.setVisibility(View.GONE)).start();
+                uiHandler.postDelayed(islandHide, 4200);
+            }
+        });
+    }
+
+    /** Ponte do painel (WebView) para a island nativa: estados reais. */
+    public class IslandBridge {
+        @android.webkit.JavascriptInterface
+        public void set(String state, String label, double percent, boolean sticky) {
+            islandSet(state, label, percent < 0 ? -1 : (int) Math.round(percent), sticky);
+        }
+    }
+
+    private TextView iconButton(String glyph, String desc, View.OnClickListener click) {
+        TextView b = new TextView(this);
+        b.setText(glyph);
+        b.setContentDescription(desc);
+        b.setTextColor(Color.parseColor("#171512"));
+        b.setTextSize(18);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.WHITE);
+        bg.setStroke(dp(1), Color.parseColor("#E8E6E1"));
+        b.setBackground(bg);
         b.setOnClickListener(click);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
         return b;
     }
 
@@ -275,6 +400,7 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setMediaPlaybackRequiresUserGesture(false);
 
+        web.addJavascriptInterface(new IslandBridge(), "MoraisIsland");
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true);
@@ -311,6 +437,7 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (!req.isForMainFrame()) return;
                 panelUp = false;
+                islandSet("offline", "Painel offline", -1, true);
                 BootLog.append(MainActivity.this, "Painel nao respondeu: "
                         + err.getDescription() + " (" + err.getErrorCode() + ")");
                 showLogScreen();
@@ -358,6 +485,7 @@ public class MainActivity extends Activity {
 
     private void loadPanel(String url) {
         panelUp = true;
+        islandSet("projeto", "VPS online", -1, false);
         statusScroll.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
         web.loadUrl(url);
@@ -388,6 +516,7 @@ public class MainActivity extends Activity {
 
     /** Tela de ligando com log ao vivo; abre o painel quando responder. */
     private void loadPanelWhenReady(String url) {
+        islandSet("ligando", "Ligando a VPS\u2026", -1, true);
         final int gen = ++waitGeneration;
         panelUp = false;
         web.setVisibility(View.GONE);
@@ -468,7 +597,12 @@ public class MainActivity extends Activity {
                                         "Baixando atualização…", Toast.LENGTH_LONG).show();
                                 UpdateChecker.downloadApk(MainActivity.this, apkAssetUrl,
                                         new UpdateChecker.DownloadCallback() {
-                                            public void onProgress(String m) { runOnUiThread(() -> Toast.makeText(MainActivity.this, m, Toast.LENGTH_SHORT).show()); }
+                                            public void onProgress(String m) {
+                                                int pct = -1;
+                                                java.util.regex.Matcher mm = java.util.regex.Pattern.compile("(\\d{1,3})%").matcher(m == null ? "" : m);
+                                                if (mm.find()) pct = Integer.parseInt(mm.group(1));
+                                                islandSet("atualizando", "Baixando atualização", pct, true);
+                                            }
                                             public void onDone(java.io.File apk) {
                                                 runOnUiThread(() -> {
                                                     try {
@@ -486,6 +620,7 @@ public class MainActivity extends Activity {
                                                 });
                                             }
                                             public void onError(String m) {
+                                                islandSet("erro", "Atualização falhou", -1, true);
                                                 runOnUiThread(() -> Toast.makeText(
                                                         MainActivity.this, m, Toast.LENGTH_LONG).show());
                                             }

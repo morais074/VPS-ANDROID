@@ -63,66 +63,174 @@ function createProjectRunner(ctx) {
   }
 
   // Binários do prefixo embutido (APK) ou do PATH (Termux/PC).
+  // O prefixo vem do ambiente OU é derivado do node em execução
+  // (<prefix>/bin/node): no APK o PREFIX nem sempre chega ao processo
+  // do painel, e era aí que o spawn caía no binário pelado (EACCES).
+  function prefixDir() {
+    try { return terminalSvc.prefixOf(terminalSvc.termuxEnv(process.env)); }
+    catch (e) { return process.env.PREFIX || null; }
+  }
   function prefixBin(bin) {
-    const prefix = process.env.PREFIX;
+    const prefix = prefixDir();
     if (prefix) {
       const p = path.join(prefix, 'bin', bin);
       if (fs.existsSync(p)) return p;
     }
     return bin;
   }
-  // npm NUNCA pelo shebang: node + npm-cli.js direto.
-  function npmCmd(args) {
-    const prefix = process.env.PREFIX;
+  // npm NUNCA pelo shebang nem pelo nome pelado: sempre
+  // <prefix>/bin/node + <prefix>/lib/node_modules/npm/bin/npm-cli.js.
+  // O bootstrap arm32/i686 veio SEM npm (só node): spawn('npm') achava
+  // um shim sem permissão/shebang do Termux e morria EACCES (2026-12-14).
+  // Sem npm-cli.js de verdade, erro curto — nunca spawn cego.
+  function npmCliPath() {
+    const candidates = [];
+    const prefix = prefixDir();
     if (prefix) {
-      const cli = path.join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-      if (fs.existsSync(cli)) return { cmd: process.execPath, args: [cli, ...args] };
+      candidates.push(path.join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
     }
-    // Fora do APK (Termux/PC): npm do PATH, mas ainda sem depender de
-    // shebang quebrado quando o npm-cli.js é achável ao lado do node.
-    const beside = path.join(path.dirname(process.execPath),
-      '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    if (fs.existsSync(beside)) return { cmd: process.execPath, args: [beside, ...args] };
-    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    candidates.push(path.join(path.dirname(process.execPath),
+      '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
+    const env = terminalSvc.termuxEnv(process.env);
+    for (const dir of (env.PATH || '').split(path.delimiter)) {
+      if (!dir) continue;
+      candidates.push(path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
       try {
         const real = fs.realpathSync(path.join(dir, 'npm'));
-        if (real.endsWith('npm-cli.js')) return { cmd: process.execPath, args: [real, ...args] };
+        if (real.endsWith('npm-cli.js')) candidates.push(real);
       } catch (e) {}
     }
-    return { cmd: 'npm', args };
+    for (const cli of candidates) {
+      try {
+        if (fs.statSync(cli).isFile()) {
+          // Permissão/shebang reparados na hora: rodando via node o
+          // shebang nem é lido, mas bin/npm direto no terminal também
+          // passa a funcionar.
+          try { fs.chmodSync(cli, 0o755); } catch (e) {}
+          return path.resolve(cli);
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+  function npmCmd(args) {
+    const cli = npmCliPath();
+    if (!cli) {
+      return { error: 'npm não encontrado no ambiente. Atualize o app e tente de novo.',
+        code: 'NPM_AUSENTE' };
+    }
+    return { cmd: process.execPath, args: [cli, ...args] };
+  }
+
+  // Um diretório é "rodável" se tem como ligar: start.sh, package.json
+  // com script start, server-app.js/server.js/index.js ou main.py/app.py.
+  function runnableAt(dir) {
+    const has = (f) => fs.existsSync(path.join(dir, f));
+    if (has('start.sh') || has('server-app.js') || has('server.js') ||
+        has('index.js') || has('main.py') || has('app.py')) return true;
+    if (has('package.json')) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+        if (pkg.scripts && pkg.scripts.start) return true;
+      } catch (e) { return false; }
+    }
+    return false;
+  }
+
+  // Clone que caiu numa pasta dentro da pasta (ex.: FABRICS/Fabrica-de-videos/)
+  // ou zip extraído com raiz aninhada: procura a raiz rodável até 3 níveis
+  // abaixo, ignorando .git/node_modules. A mais rasa ganha; empate, a de
+  // nome mais parecido com a pasta do projeto.
+  function findNestedRoot(dir) {
+    const skip = new Set(['.git', 'node_modules', '.vps', 'data', 'logs']);
+    let frontier = [dir];
+    for (let depth = 1; depth <= 3; depth++) {
+      const next = [];
+      const found = [];
+      for (const parent of frontier) {
+        let entries = [];
+        try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch (e) {}
+        for (const e of entries) {
+          if (!e.isDirectory() || skip.has(e.name) || e.name.startsWith('.')) continue;
+          const child = path.join(parent, e.name);
+          if (runnableAt(child)) found.push(child);
+          else next.push(child);
+        }
+      }
+      if (found.length) {
+        const base = path.basename(dir).toLowerCase();
+        found.sort((a, b) => {
+          const score = (p) => {
+            const n = path.basename(p).toLowerCase();
+            return (n === base ? 0 : (n.includes(base) || base.includes(n) ? 1 : 2));
+          };
+          return score(a) - score(b) || a.length - b.length;
+        });
+        return found[0];
+      }
+      frontier = next;
+      if (!frontier.length) break;
+    }
+    return null;
+  }
+
+  // Estado do projeto pro painel: rodável na raiz, rodável aninhado ou
+  // incompleto (clone cortado: 1 MB, sem nada que ligue). Incompleto é
+  // reparável baixando o repositório de novo — o painel mostra Reparar.
+  function inspect(dir) {
+    if (!fs.existsSync(dir)) return { exists: false, incomplete: true, root: null, nested: null };
+    if (runnableAt(dir)) return { exists: true, incomplete: false, root: dir, nested: null };
+    const nested = findNestedRoot(dir);
+    if (nested) {
+      return { exists: true, incomplete: false, root: nested,
+        nested: path.relative(dir, nested).replace(/\\/g, '/') };
+    }
+    return { exists: true, incomplete: true, root: null, nested: null };
   }
 
   function plan(dir) {
-    const has = (f) => fs.existsSync(path.join(dir, f));
+    const info = inspect(dir);
+    if (info.incomplete) {
+      return { error: 'Projeto incompleto. Toque em Reparar para baixar de novo.',
+        code: 'PROJETO_INCOMPLETO', incomplete: true };
+    }
+    const root = info.root;
+    const has = (f) => fs.existsSync(path.join(root, f));
     let pkg = null;
     if (has('package.json')) {
-      try { pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')); }
-      catch (e) { return { error: 'package.json inválido: ' + e.message }; }
+      try { pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')); }
+      catch (e) { return { error: 'package.json inválido. Toque em Reparar.', code: 'PKG_INVALIDO' }; }
     }
     const steps = [];
     if (pkg) {
       const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
       if (Object.keys(deps).length && !has('node_modules')) {
-        steps.push({ phase: 'instalando', label: 'Instalando dependências (npm install)',
-          ...npmCmd(['install', '--no-audit', '--no-fund']) });
+        const npm = npmCmd(['install', '--no-audit', '--no-fund']);
+        if (npm.error) return npm;
+        steps.push({ phase: 'instalando', label: 'Instalando dependências (npm install)', ...npm });
       }
       if (pkg.scripts && pkg.scripts.build && !has('dist')) {
-        steps.push({ phase: 'compilando', label: 'Compilando (npm run build)',
-          ...npmCmd(['run', 'build']) });
+        const npm = npmCmd(['run', 'build']);
+        if (npm.error) return npm;
+        steps.push({ phase: 'compilando', label: 'Compilando (npm run build)', ...npm });
       }
     }
     let start = null;
     if (has('start.sh')) start = { cmd: prefixBin('bash'), args: ['start.sh'] };
-    else if (pkg && pkg.scripts && pkg.scripts.start) start = npmCmd(['start']);
+    else if (pkg && pkg.scripts && pkg.scripts.start) {
+      start = npmCmd(['start']);
+      if (start.error) return start;
+    }
     else if (has('server-app.js')) start = { cmd: process.execPath, args: ['server-app.js'] };
     else if (has('server.js')) start = { cmd: process.execPath, args: ['server.js'] };
     else if (has('index.js')) start = { cmd: process.execPath, args: ['index.js'] };
     else if (has('main.py')) start = { cmd: prefixBin('python3'), args: ['main.py'] };
     else if (has('app.py')) start = { cmd: prefixBin('python3'), args: ['app.py'] };
     if (!start) {
-      return { error: 'Não sei como iniciar este projeto (sem start.sh, package.json com start, server-app.js ou main.py)' };
+      return { error: 'Projeto incompleto. Toque em Reparar para baixar de novo.',
+        code: 'PROJETO_INCOMPLETO', incomplete: true };
     }
-    return { steps, start };
+    return { steps, start, root, nested: info.nested };
   }
 
   // Roda um passo (install/build) até o fim. Nunca lança.
@@ -283,7 +391,7 @@ function createProjectRunner(ctx) {
       try {
         for (const step of p.steps) {
           writeState(name, { phase: step.phase, error: null, port });
-          const r = await runStep(name, dir, step, token);
+          const r = await runStep(name, p.root || dir, step, token);
           if (r.cancelled || token.cancelled) {
             writeState(name, { phase: 'parado', error: null, port });
             return { cancelled: true };
@@ -294,7 +402,7 @@ function createProjectRunner(ctx) {
           }
         }
         writeState(name, { phase: 'ligando', error: null, port });
-        return await spawnStart(name, dir, p.start, port, token);
+        return await spawnStart(name, p.root || dir, p.start, port, token);
       } catch (e) {
         writeState(name, { phase: 'erro', error: 'Falha inesperada: ' + e.message, port });
         return { error: e.message };
@@ -321,7 +429,7 @@ function createProjectRunner(ctx) {
     writeState(name, { phase: 'parado', error: null });
   }
 
-  return { start, cancel, readState, logTail, plan, npmCmd };
+  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath };
 }
 
 module.exports = { createProjectRunner };

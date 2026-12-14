@@ -29,7 +29,7 @@ import java.util.zip.GZIPInputStream;
  */
 public final class Bootstrap {
     private static final String TAG = "VpsBootstrap";
-    public static final String BOOTSTRAP_VERSION = "2026.12.14-5";
+    public static final String BOOTSTRAP_VERSION = "2026.12.14-6";
     public static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
 
     public interface Progress { void onProgress(String msg); }
@@ -203,6 +203,22 @@ public final class Bootstrap {
                             + "exec \"" + prefix + "/bin/python3\" -m pip \"$@\"\n");
                 }
             }
+            // npm/npx: o bootstrap arm32/i686 veio SEM npm (so node) e o
+            // spawn('npm') morria EACCES. Com o npm-cli.js presente, shim
+            // executavel chama node + cli direto (shebang nunca manda) e
+            // o shebang do cli e apontado pro nosso prefixo com chmod.
+            for (String[] pair : new String[][]{
+                    {"npm", "lib/node_modules/npm/bin/npm-cli.js"},
+                    {"npx", "lib/node_modules/npm/bin/npx-cli.js"}}) {
+                File cli = new File(usr, pair[1]);
+                if (!cli.isFile()) continue;
+                fixShebang(cli, prefix);
+                cli.setExecutable(true, false);
+                writeShim(new File(bin, pair[0]),
+                        "#!" + prefix + "/bin/bash\n# morais-shim v1\n"
+                        + "exec \"" + prefix + "/bin/node\" \"" + cli.getAbsolutePath()
+                        + "\" \"$@\"\n");
+            }
             File wget = new File(bin, "wget");
             if (!wget.exists() || isShim(wget)) {
                 writeShim(wget, "#!" + prefix + "/bin/bash\n"
@@ -225,6 +241,19 @@ public final class Bootstrap {
         } catch (Exception e) {
             Log.w(TAG, "ensureShims: " + e);
         }
+    }
+
+    /** Shebang gravado do Termux -> nosso prefixo, mantendo executavel. */
+    private static void fixShebang(File f, String prefix) {
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    StandardCharsets.UTF_8);
+            String fixed = text.replace(TERMUX_PREFIX, prefix);
+            if (!fixed.equals(text)) {
+                java.nio.file.Files.write(f.toPath(), fixed.getBytes(StandardCharsets.UTF_8));
+            }
+            f.setExecutable(true, false);
+        } catch (Exception ignored) {}
     }
 
     private static boolean isShim(File f) {

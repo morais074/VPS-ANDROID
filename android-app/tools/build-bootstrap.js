@@ -65,7 +65,9 @@ async function main() {
     }
   })(prefix);
   console.log('RUNPATH corrigido em', patched, 'arquivos');
-  for (const bin of ['bin/node', 'bin/bash', 'bin/git', 'bin/python3', 'bin/sh']) {
+  for (const bin of ['bin/node', 'bin/bash', 'bin/git', 'bin/python3', 'bin/sh',
+                     'lib/node_modules/npm/bin/npm-cli.js',
+                     'lib/node_modules/npm/bin/npx-cli.js']) {
     if (!fs.existsSync(path.join(prefix, bin))) throw new Error('faltou ' + bin);
   }
   const out = path.join(appDir, 'assets', 'bootstrap-' + arch + '.tar.gz');
