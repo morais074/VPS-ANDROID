@@ -11,6 +11,7 @@ const { URL } = require('url');
 const dbSvc = require('./services/db');
 const sec = require('./services/security');
 const systemSvc = require('./services/system');
+const sysinfo = require('./services/sysinfo');
 const workspaceSvc = require('./services/workspace');
 const gitopsSvc = require('./services/gitops');
 const dbviewerSvc = require('./services/dbviewer');
@@ -32,6 +33,16 @@ try {
   cloudSyncSvcModule = require('./services/cloudsync');
 } catch (e) {
   console.error('[vps] services/cloudsync.js indisponível — "Tudo salvo" desligado por enquanto:', e && e.message || e);
+}
+// Conta existente na nuvem (Supabase): aparelho novo entra com o mesmo
+// usuário e senha, sem código de pareamento. Mesmo cuidado defensivo:
+// se o serviço não chegou ou falhar ao carregar, o painel NÃO cai —
+// o login local continua e a rota da nuvem responde erro honesto.
+let cloudAccountSvcModule = null;
+try {
+  cloudAccountSvcModule = require('./services/cloudaccount');
+} catch (e) {
+  console.error('[vps] services/cloudaccount.js indisponível — login com conta existente desligado por enquanto:', e && e.message || e);
 }
 const catalogSvc = require('./services/catalog');
 const atomicJson = require('./services/atomicjson');
@@ -338,15 +349,23 @@ function systemInfo() {
     try { hostnameCache = execSync('hostname', { encoding: 'utf8' }).trim() || hostnameCache; } catch (e) {}
   }
   const hostname = hostnameCache;
-  let freeMB = null, totalMB = null;
-  try {
-    const mem = fs.readFileSync('/proc/meminfo', 'utf8');
-    const get = (k) => { const m = mem.match(new RegExp(k + ':\\s+(\\d+)')); return m ? Math.round(Number(m[1]) / 1024) : null; };
-    freeMB = get('MemAvailable'); totalMB = get('MemTotal');
-  } catch (e) {}
+  // RAM e armazenamento SEPARADOS, valores reais (services/sysinfo):
+  // RAM de /proc/meminfo (free=MemFree, available=MemAvailable),
+  // armazenamento via statfs da partição de dados. freeMB/totalMB
+  // antigos = RAM disponível/total (compat painel).
+  const memory = sysinfo.memoryInfo();
+  let storage = null;
+  if (typeof fs.statfsSync === 'function') {
+    for (const cand of [DATA_DIR, ROOT, process.env.HOME, ...sysinfo.ANDROID_DATA_PATHS]) {
+      if (!cand) continue;
+      try { storage = sysinfo.parseStatfs(fs.statfsSync(cand), cand); } catch (e) { storage = null; }
+      if (storage) break;
+    }
+  }
   let sysUptime = null;
   try { sysUptime = Math.floor(Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0])); } catch (e) {}
-  return { hostname, freeMB, totalMB, systemUptimeSec: sysUptime, uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000) };
+  return { hostname, freeMB: Math.round(memory.availableMB), totalMB: Math.round(memory.totalMB),
+    memory, storage, systemUptimeSec: sysUptime, uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000) };
 }
 
 // ---------- auth / RLS / auditoria ----------
@@ -540,6 +559,33 @@ if (cloudSyncSvcModule && typeof cloudSyncSvcModule.createCloudSync === 'functio
     cloudSync = null;
   }
 }
+// Conta existente: criada depois do cloudSync (a chave de sincronização
+// vem dele no registro e volta para ele no login da nuvem). Falha ao
+// criar também não derruba o painel — só desliga esse login.
+let cloudAccount = null;
+if (cloudAccountSvcModule && typeof cloudAccountSvcModule.createCloudAccount === 'function') {
+  try {
+    cloudAccount = cloudAccountSvcModule.createCloudAccount({ ...routeCtx, cloudSync }, {});
+  } catch (e) {
+    console.error('[vps] cloudaccount falhou ao iniciar — login com conta existente desligado:', e && e.stack || e);
+    cloudAccount = null;
+  }
+}
+// Registro/migração da conta na nuvem: fire-and-forget, NUNCA trava nem
+// derruba a autenticação local. É assim que a conta do tablet passa a
+// existir no Supabase: o admin entra uma vez depois da atualização e o
+// registro sobe sozinho (com a chave de sincronização, se houver).
+function registerCloudAccount(username, password, role) {
+  try {
+    if (!cloudAccount || typeof cloudAccount.registerAccount !== 'function') return;
+    let syncKey = null;
+    try {
+      if (cloudSync && typeof cloudSync.getSyncKey === 'function') syncKey = cloudSync.getSyncKey() || null;
+    } catch (e) { syncKey = null; }
+    const p = cloudAccount.registerAccount(username, password, role, syncKey);
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch (e) { /* nuvem fora do ar não pode quebrar o login local */ }
+}
 const extraRoutes = [
   ...(cloudSync && cloudSync.handler ? [cloudSync.handler] : []),
   accountSync.handler,
@@ -685,6 +731,7 @@ const server = http.createServer(async (req, res) => {
         return res.end(JSON.stringify({ error: 'muitas requisições, tente novamente em ' + rl.retryAfter + 's' }));
       }
       const publicApi = pathname === '/api/auth/status' || pathname === '/api/auth/setup' || pathname === '/api/auth/login'
+        || (pathname === '/api/auth/cloud-login' && req.method === 'POST') // conta existente: senha conferida na nuvem (Supabase), sem código
         || (pathname === '/api/stripe/webhook' && req.method === 'POST') // webhook: assinatura Stripe
         || pathname.startsWith('/api/cluster/node/') // nó: token próprio do aparelho
         || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
@@ -711,8 +758,19 @@ const server = http.createServer(async (req, res) => {
     // --- autenticação ---
     if (pathname === '/api/auth/status' && req.method === 'GET') {
       const setupRequired = db.countUsers() === 0;
-      if (authUser) return send(res, 200, { setup_required: setupRequired, authenticated: true, user: authUser });
-      return send(res, 200, { setup_required: setupRequired, authenticated: false });
+      // A tela de login usa isto para saber se "Entrar com conta
+      // existente" tem nuvem configurada atrás. resolvePublicConfig é
+      // síncrono pelo contrato; se um dia voltar Promise, espera igual.
+      let cloudLoginAvailable = false;
+      try {
+        if (cloudAccount && typeof cloudAccount.resolvePublicConfig === 'function') {
+          let cfg = cloudAccount.resolvePublicConfig();
+          if (cfg && typeof cfg.then === 'function') cfg = await cfg.catch(() => null);
+          cloudLoginAvailable = Boolean(cfg);
+        }
+      } catch (e) { cloudLoginAvailable = false; }
+      if (authUser) return send(res, 200, { setup_required: setupRequired, authenticated: true, user: authUser, cloud_login_available: cloudLoginAvailable });
+      return send(res, 200, { setup_required: setupRequired, authenticated: false, cloud_login_available: cloudLoginAvailable });
     }
 
     if (pathname === '/api/auth/setup' && req.method === 'POST') {
@@ -728,6 +786,7 @@ const server = http.createServer(async (req, res) => {
       const token = sec.randomToken();
       db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
       audit(user, 'setup', username, 'ok', 'primeiro admin criado; ' + remoteSvc.describeRequest(req));
+      registerCloudAccount(username, password, 'admin'); // conta já nasce também na nuvem (fire-and-forget)
       return send(res, 201, { ok: true, token, user: { id: user.id, username, role: 'admin' } }, { 'Set-Cookie': sessionCookie(req, token) });
     }
 
@@ -756,7 +815,110 @@ const server = http.createServer(async (req, res) => {
       db.createSession(sec.sha256hex(token), user.id, Date.now() + 24 * 3600 * 1000);
       const pub = { id: user.id, username: user.username, role: user.role };
       audit(pub, 'login', username, 'ok', remoteSvc.describeRequest(req));
+      // Migração de uma vez: quem já tinha conta local (o admin do
+      // tablet) entra uma vez depois da atualização e a conta passa a
+      // existir na nuvem — aparelho novo depois entra só com a senha.
+      registerCloudAccount(user.username, password, user.role);
       return send(res, 200, { ok: true, token, user: pub }, { 'Set-Cookie': sessionCookie(req, token) });
+    }
+
+    // Entrar com conta existente (aparelho novo, sem código nenhum):
+    // a senha é conferida na nuvem (Supabase). Se conferir, o usuário
+    // local é criado/atualizado com essa mesma senha e a sessão abre
+    // igual ao login normal. Aparelho zerado ainda puxa o snapshot
+    // criptografado sozinho depois da resposta (restore reinicia o
+    // servidor uma vez; a pessoa entra de novo com a mesma senha).
+    if (pathname === '/api/auth/cloud-login' && req.method === 'POST') {
+      const ip = getClientIp(req);
+      if (loginTracker.isBlocked(ip)) {
+        const mins = loginTracker.minutesLeft(ip);
+        audit(null, 'cloud_login', null, 'denied', 'IP bloqueado por força bruta; ' + remoteSvc.describeRequest(req));
+        return send(res, 429, { error: 'muitas tentativas, tente em ' + mins + ' minutos' });
+      }
+      const body = await readBody(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '');
+      if (!sec.validateUsername(username)) return send(res, 400, { error: 'Usuário inválido (3 a 32 caracteres: letras, números, . _ -)' });
+      const pwErr = sec.validatePassword(password);
+      if (pwErr) return send(res, 400, { error: pwErr });
+      const wasFresh = db.countUsers() === 0; // antes de criar qualquer usuário local
+      if (!cloudAccount || typeof cloudAccount.cloudLogin !== 'function') {
+        audit(null, 'cloud_login', username, 'fail', 'serviço da conta na nuvem indisponível neste aparelho');
+        return send(res, 400, {
+          code: 'CLOUD_NOT_CONFIGURED',
+          error: 'Entrar com conta existente ainda não está disponível neste aparelho: o serviço da nuvem não carregou. Atualize o servidor e tente de novo.',
+        });
+      }
+      let result = null;
+      try {
+        result = await cloudAccount.cloudLogin(username, password);
+      } catch (e) {
+        result = { ok: false, code: (e && e.code) || null, error: (e && e.message) || null };
+      }
+      if (!result || !result.ok) {
+        const code = (result && result.code) || null;
+        const errText = (result && result.error) || null;
+        audit(null, 'cloud_login', username, 'fail', 'code=' + (code || 'desconhecido') + '; ' + remoteSvc.describeRequest(req));
+        if (code === 'CLOUD_NOT_CONFIGURED') {
+          return send(res, 400, { code, error: errText || 'A nuvem ainda não está configurada neste aparelho.' });
+        }
+        if (code === 'CLOUD_INVALID_CREDENTIALS') {
+          loginTracker.record(ip, username);
+          return send(res, 401, { code, error: 'usuário ou senha inválidos' });
+        }
+        if (code === 'CLOUD_LOCKED') {
+          return send(res, 429, { code, error: errText || 'muitas tentativas, aguarde um pouco e tente de novo' });
+        }
+        return send(res, 502, { code: code || 'CLOUD_UNAVAILABLE', error: errText || 'Não foi possível falar com a nuvem agora. Confira a internet e tente de novo.' });
+      }
+      // A nuvem conferiu a senha: o usuário local passa a existir (ou a
+      // senha local é alinhada com a que acabou de ser conferida).
+      const cloudUsername = (typeof result.username === 'string' && result.username.trim()) ? result.username.trim() : username;
+      const cloudRole = result.role === 'admin' ? 'admin' : 'user';
+      let localUser = db.getUserByUsername(cloudUsername);
+      if (!localUser) {
+        localUser = db.createUser(cloudUsername, sec.hashPassword(password), cloudRole);
+        if (wasFresh) db.assignOrphans(localUser.id);
+      } else {
+        db.updateUserPassword(localUser.id, sec.hashPassword(password));
+      }
+      const pub = { id: localUser.id, username: cloudUsername, role: localUser.role || cloudRole };
+      loginTracker.clear(ip);
+      const token = sec.randomToken();
+      db.createSession(sec.sha256hex(token), localUser.id, Date.now() + 24 * 3600 * 1000);
+      // Chave de sincronização que veio da conta: entra no cloudsync
+      // para o snapshot criptografado abrir sem código de recuperação.
+      if (result.syncKey && cloudSync && typeof cloudSync.setSyncKey === 'function') {
+        try { cloudSync.setSyncKey(result.syncKey); }
+        catch (e) { audit(pub, 'cloud_login', cloudUsername, 'fail', 'não foi possível guardar a chave de sincronização: ' + (e && e.message || e)); }
+      }
+      const restoring = Boolean(wasFresh && cloudSync && typeof cloudSync.restore === 'function');
+      audit(pub, 'cloud_login', cloudUsername, 'ok',
+        (wasFresh ? 'aparelho novo' : 'aparelho já tinha usuários') + (restoring ? '; puxando snapshot da nuvem' : '') + '; ' + remoteSvc.describeRequest(req));
+      const note = restoring
+        ? 'Entrando e puxando suas coisas da nuvem… o servidor reinicia uma vez, entre de novo com a mesma senha.'
+        : 'Login feito com sua conta existente.';
+      send(res, 200, { ok: true, token, user: pub, restoring, note }, { 'Set-Cookie': sessionCookie(req, token) });
+      if (restoring) {
+        // Depois da resposta: aparelho zerado não tem baseline, então
+        // não há conflito — o restore puxa tudo e reinicia o servidor.
+        setTimeout(() => {
+          Promise.resolve()
+            .then(() => cloudSync.restore({}))
+            .then((r) => {
+              if (r && r.ok === false) {
+                audit(pub, 'cloud_login_restore', cloudUsername, 'fail', String(r.error || 'restore não concluiu').slice(0, 400));
+              } else {
+                audit(pub, 'cloud_login_restore', cloudUsername, 'ok', 'snapshot puxado no primeiro login da nuvem');
+              }
+            })
+            .catch((e) => {
+              console.error('[vps] restore pós cloud-login falhou:', e && e.message || e);
+              audit(pub, 'cloud_login_restore', cloudUsername, 'fail', String((e && e.message) || e).slice(0, 400));
+            });
+        }, 300);
+      }
+      return;
     }
 
     if (pathname === '/api/auth/logout' && req.method === 'POST') {
@@ -795,6 +957,7 @@ const server = http.createServer(async (req, res) => {
       const token = sec.randomToken();
       db.createSession(sec.sha256hex(token), authUser.id, Date.now() + 24 * 3600 * 1000);
       audit(authUser, 'password_change', authUser.username, 'ok', 'todas as sessões encerradas, token novo emitido; ' + remoteSvc.describeRequest(req));
+      registerCloudAccount(authUser.username, next, authUser.role); // senha nova também na nuvem (fire-and-forget)
       return send(res, 200, { ok: true, token, syncedToFabrica, note: 'Senha trocada. Todas as outras sessões foram encerradas.' + (syncedToFabrica ? ' A mesma senha passa a valer na Fábrica.' : '') },
         { 'Set-Cookie': sessionCookie(req, token) });
     }

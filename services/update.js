@@ -8,7 +8,17 @@
 //     Rollback: POST /api/update/rollback restaura o backup de código;
 //     o shell Android também restaura sozinho se o servidor novo cair
 //     em loop logo após atualizar (data/code-backups).
-// GET /api/update/check|status, POST /api/update/apply {confirm:true}.
+// GET /api/update/check|status|progress, POST /api/update/apply {confirm:true}.
+// Progresso REAL (nunca % inventado): GET /api/update/progress (admin) e o
+// campo `progress` de /api/update/status expõem {active, stage, stageLabel,
+// percent, bytesDownloaded, bytesTotal, filesDone, filesTotal, mode,
+// startedAt, updatedAt, error}. Pesos do % geral (só de sub-progresso real):
+// baixando 0-70 (bytes baixados/content-length), verificando 70-80
+// (arquivos validados/total), backup 80-90 (arquivos copiados/total),
+// aplicando 90-99 (arquivos trocados/total), reiniciando/concluido 100.
+// Total desconhecido: percent fica no piso da etapa e o contador de bytes/
+// arquivos anda — nunca sobe sozinho. Modo git não tem sub-progresso
+// mensurável: percent/bytes ficam null até reiniciando/concluido (100).
 // Falha honesta nunca derruba o servidor. Token nunca é ecoado.
 const { execFile } = require('child_process');
 const crypto = require('crypto');
@@ -29,6 +39,90 @@ const PULL_TIMEOUT_MS = 120 * 1000;
 
 // Último resultado de checkUpdate (cache p/ /api/update/status).
 let lastCheck = null;
+
+// ---------- progresso real da atualização ----------
+const STAGE_LABELS = {
+  baixando: 'Baixando atualização',
+  verificando: 'Verificando atualização',
+  backup: 'Fazendo backup',
+  aplicando: 'Aplicando atualização',
+  reiniciando: 'Reiniciando',
+  concluido: 'Atualização concluída',
+  erro: 'Falha na atualização',
+};
+// Faixa [piso, teto] de cada etapa no % geral (ver cabeçalho do arquivo).
+const STAGE_WEIGHTS = {
+  baixando: [0, 70], verificando: [70, 80], backup: [80, 90], aplicando: [90, 99],
+};
+function idleProgress() {
+  return {
+    active: false, stage: null, stageLabel: null, percent: null,
+    bytesDownloaded: null, bytesTotal: null, filesDone: null, filesTotal: null,
+    mode: null, startedAt: null, updatedAt: null, error: null,
+  };
+}
+let progress = idleProgress();
+function getProgress() { return { ...progress }; }
+function resetProgress() { progress = idleProgress(); return getProgress(); }
+
+function setStage(stage, fields) {
+  const f = fields || {};
+  progress.stage = stage;
+  progress.stageLabel = STAGE_LABELS[stage] || stage;
+  if ('percent' in f) {
+    // % nunca anda para trás dentro da mesma atualização.
+    progress.percent = (f.percent != null && progress.percent != null)
+      ? Math.max(progress.percent, f.percent) : f.percent;
+  }
+  for (const k of ['bytesDownloaded', 'bytesTotal', 'filesDone', 'filesTotal', 'mode', 'error']) {
+    if (k in f) progress[k] = f[k];
+  }
+  progress.updatedAt = new Date().toISOString();
+  return getProgress();
+}
+// Etapa com sub-progresso contável (done/total reais) -> % na faixa da etapa.
+// total desconhecido/null: percent = piso da etapa, contador anda sozinho.
+function setStageCounted(stage, done, total) {
+  const range = STAGE_WEIGHTS[stage];
+  let percent = range ? range[0] : null;
+  if (range && total > 0) {
+    percent = Math.floor(range[0] + (range[1] - range[0]) * Math.min(done / total, 1));
+  }
+  return setStage(stage, { percent, filesDone: done, filesTotal: total > 0 ? total : null });
+}
+function beginProgress(mode) {
+  if (progress.active) { // já começou (ex.: rota chamou antes do modo ser conhecido)
+    if (mode && !progress.mode) progress.mode = mode;
+    return getProgress();
+  }
+  const now = new Date().toISOString();
+  progress = {
+    ...idleProgress(), active: true, mode: mode || null,
+    startedAt: now, updatedAt: now,
+  };
+  return setStage('verificando', { percent: null });
+}
+function finishProgress(stage, fields) { // 'concluido' | 'reiniciando'
+  setStage(stage, { percent: 100, error: null, ...(fields || {}) });
+  // reiniciando continua active até o processo cair/renascer (a trava de
+  // concorrência vale até lá); concluido libera a próxima atualização.
+  progress.active = stage === 'reiniciando';
+  progress.updatedAt = new Date().toISOString();
+  return getProgress();
+}
+function finishUpToDate() {
+  setStage('concluido', { percent: null, error: null });
+  progress.active = false;
+  progress.updatedAt = new Date().toISOString();
+  return getProgress();
+}
+function failProgress(message) {
+  if (progress.stage === 'erro' && !progress.active) return getProgress();
+  setStage('erro', { error: cleanUpdateText(message || 'falha ao atualizar') });
+  progress.active = false;
+  progress.updatedAt = new Date().toISOString();
+  return getProgress();
+}
 
 function redact(text, token) {
   let out = String(text == null ? '' : text);
@@ -231,27 +325,39 @@ function nodeCheck(file) {
     });
   });
 }
-async function validateStaging(staging) {
+async function validateStaging(staging, onProgress) {
   const targets = [path.join(staging, 'server.js')];
   const svcDir = path.join(staging, 'services');
   for (const f of fs.readdirSync(svcDir)) {
     if (f.endsWith('.js')) targets.push(path.join(svcDir, f));
   }
+  let done = 0;
+  if (onProgress) onProgress('verificando', 0, targets.length);
   for (const t of targets) {
     const err = await nodeCheck(t);
     if (err) throw new Error('código novo não passou na validação (' +
       path.basename(t) + '): ' + err);
+    done++;
+    if (onProgress) onProgress('verificando', done, targets.length);
   }
 }
 
-function copyTree(src, dest) {
+function countFiles(src) {
+  const st = fs.statSync(src);
+  if (st.isDirectory()) {
+    return fs.readdirSync(src).reduce((n, f) => n + countFiles(path.join(src, f)), 0);
+  }
+  return st.isFile() ? 1 : 0;
+}
+function copyTree(src, dest, onFile) {
   const st = fs.statSync(src);
   if (st.isDirectory()) {
     fs.mkdirSync(dest, { recursive: true });
-    for (const f of fs.readdirSync(src)) copyTree(path.join(src, f), path.join(dest, f));
+    for (const f of fs.readdirSync(src)) copyTree(path.join(src, f), path.join(dest, f), onFile);
   } else if (st.isFile()) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
+    if (onFile) onFile();
   }
 }
 function codeEntriesPresent(root) {
@@ -261,12 +367,21 @@ function codeEntriesPresent(root) {
   }
   return out;
 }
-function backupCode(root) {
+function backupCode(root, onProgress) {
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) +
     '-' + Math.random().toString(16).slice(2, 6);
   const dir = path.join(root, 'data', 'code-backups', stamp);
   fs.mkdirSync(dir, { recursive: true });
-  for (const e of codeEntriesPresent(root)) copyTree(path.join(root, e), path.join(dir, e));
+  const entries = codeEntriesPresent(root);
+  const total = entries.reduce((n, e) => n + countFiles(path.join(root, e)), 0);
+  let done = 0;
+  if (onProgress) onProgress('backup', 0, total);
+  for (const e of entries) {
+    copyTree(path.join(root, e), path.join(dir, e), () => {
+      done++;
+      if (onProgress) onProgress('backup', done, total);
+    });
+  }
   const st = readState(root);
   fs.writeFileSync(path.join(dir, '.backup.json'), JSON.stringify({
     createdAt: new Date().toISOString(), commit: st.commit || localCommit(root),
@@ -277,11 +392,18 @@ function backupCode(root) {
   for (const o of olds) fs.rmSync(path.join(base, o), { recursive: true, force: true });
   return dir;
 }
-function swapCode(root, staging) {
+function swapCode(root, staging, onProgress) {
   const incoming = codeEntriesPresent(staging);
+  // Arquivos por entrada contados antes: a troca é rename por entrada, então
+  // o contador só anda quando a entrada inteira já está no lugar.
+  const perEntry = incoming.map((e) => countFiles(path.join(staging, e)));
+  const total = perEntry.reduce((n, c) => n + c, 0);
+  let done = 0;
+  if (onProgress) onProgress('aplicando', 0, total);
   const moved = [];
   try {
-    for (const e of incoming) {
+    for (let i = 0; i < incoming.length; i++) {
+      const e = incoming[i];
       const dest = path.join(root, e);
       const oldTmp = dest + '.old-' + process.pid;
       const hadOld = fs.existsSync(dest);
@@ -294,6 +416,8 @@ function swapCode(root, staging) {
         fs.rmSync(path.join(staging, e), { recursive: true, force: true });
       }
       moved.push({ e, oldTmp, hadOld });
+      done += perEntry[i];
+      if (onProgress) onProgress('aplicando', done, total);
     }
     for (const m of moved) {
       if (m.hadOld) fs.rmSync(m.oldTmp, { recursive: true, force: true });
@@ -313,16 +437,20 @@ function swapCode(root, staging) {
 
 // Aplica um tarball já baixado (testável sem rede). Preserva data/projects/
 // logs/.vps por construção: só CODE_ENTRIES + *.md da raiz são tocados.
-async function applyFromTarball(root, buffer, commit) {
+// onProgress(stage, done, total) opcional: verificando (arquivos validados),
+// backup (arquivos copiados), aplicando (arquivos trocados) — contagens reais.
+async function applyFromTarball(root, buffer, commit, opts) {
+  const onProgress = typeof opts === 'function' ? opts : (opts && opts.onProgress) || null;
   const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
   const staging = path.join(root, 'data', 'update-staging-' + process.pid);
   fs.rmSync(staging, { recursive: true, force: true });
   try {
+    if (onProgress) onProgress('verificando', 0, null); // extração: total ainda desconhecido
     const { files } = extractCodeTarball(buffer, staging);
-    await validateStaging(staging);
-    const backupDir = backupCode(root);
+    await validateStaging(staging, onProgress);
+    const backupDir = backupCode(root, onProgress);
     const from = localCommit(root);
-    swapCode(root, staging);
+    swapCode(root, staging, onProgress);
     const state = {
       ...readState(root), commit: commit || null, previousCommit: from,
       sha256, files, backupDir: path.relative(root, backupDir),
@@ -383,21 +511,87 @@ async function checkTarball(ctx, token) {
   return result;
 }
 
-async function applyTarball(ctx, token) {
-  const check = await checkTarball(ctx, token);
-  if (check.error) throw new Error(check.error);
-  if (!check.updateAvailable) return { upToDate: true, from: check.localHead, to: check.remoteHead };
-  const fetchImpl = ctx.fetchImpl || fetch;
-  const r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO +
-    '/tarball/' + check.remoteHead, {
-    headers: ghHeaders(token), signal: AbortSignal.timeout(120000),
+function contentLengthOf(r) {
+  try {
+    const v = r.headers && typeof r.headers.get === 'function'
+      ? r.headers.get('content-length')
+      : r.headers && (r.headers['content-length'] || r.headers['Content-Length']);
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch (e) { return null; }
+}
+
+// Baixa contando bytes de verdade (streaming). Sem content-length o % fica
+// no piso da etapa (0) e só bytesDownloaded anda. Sem body.getReader
+// (mock/fetch antigo) cai p/ arrayBuffer: bytes/% só no fim do download.
+async function downloadTarball(r) {
+  const bytesTotal = contentLengthOf(r);
+  const report = (downloaded) => setStage('baixando', {
+    percent: bytesTotal ? Math.floor(70 * Math.min(downloaded / bytesTotal, 1)) : 0,
+    bytesDownloaded: downloaded, bytesTotal, filesDone: null, filesTotal: null,
   });
-  if (!r.ok) throw new Error('download da atualização falhou — tente de novo');
-  const buffer = Buffer.from(await r.arrayBuffer());
-  if (buffer.length < 1024 || buffer.length > 60 * 1024 * 1024) {
-    throw new Error('tarball com tamanho inesperado (' + buffer.length + ' bytes)');
+  report(0);
+  let buffer;
+  if (r.body && typeof r.body.getReader === 'function') {
+    const reader = r.body.getReader();
+    const chunks = []; let downloaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.length) {
+        const chunk = Buffer.from(value);
+        chunks.push(chunk); downloaded += chunk.length;
+        report(downloaded);
+      }
+    }
+    buffer = Buffer.concat(chunks);
+  } else if (r.body && typeof r.body[Symbol.asyncIterator] === 'function') {
+    const chunks = []; let downloaded = 0;
+    for await (const value of r.body) {
+      const chunk = Buffer.from(value);
+      chunks.push(chunk); downloaded += chunk.length;
+      report(downloaded);
+    }
+    buffer = Buffer.concat(chunks);
+  } else {
+    buffer = Buffer.from(await r.arrayBuffer());
   }
-  return applyFromTarball(ctx.ROOT, buffer, check.remoteHead);
+  // Fim do download: etapa completa (70) com o total real recebido.
+  setStage('baixando', {
+    percent: 70, bytesDownloaded: buffer.length,
+    bytesTotal: bytesTotal || buffer.length,
+  });
+  return buffer;
+}
+
+// Sucesso deixa progress active em 'aplicando' (99): quem chama (rota)
+// decide reiniciando/concluido. Erro/upToDate já fecham o progress aqui.
+async function applyTarball(ctx, token) {
+  beginProgress('tarball');
+  try {
+    const check = await checkTarball(ctx, token);
+    if (check.error) throw new Error(check.error);
+    if (!check.updateAvailable) {
+      finishUpToDate();
+      return { upToDate: true, from: check.localHead, to: check.remoteHead };
+    }
+    const fetchImpl = ctx.fetchImpl || fetch;
+    const r = await fetchImpl('https://api.github.com/repos/' + UPDATE_REPO +
+      '/tarball/' + check.remoteHead, {
+      headers: ghHeaders(token), signal: AbortSignal.timeout(120000),
+    });
+    if (!r.ok) throw new Error('download da atualização falhou — tente de novo');
+    const buffer = await downloadTarball(r);
+    if (buffer.length < 1024 || buffer.length > 60 * 1024 * 1024) {
+      throw new Error('tarball com tamanho inesperado (' + buffer.length + ' bytes)');
+    }
+    return await applyFromTarball(ctx.ROOT, buffer, check.remoteHead, {
+      onProgress: (stage, done, total) => setStageCounted(stage, done, total),
+    });
+  } catch (e) {
+    failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
+    throw e;
+  }
 }
 
 // Verifica atualização (com fetch) e guarda o resultado em cache.
@@ -478,9 +672,25 @@ async function checkUpdate(ctx) {
 }
 
 function createRoutes(ctx) {
+  // Reinício 500ms depois da resposta; se recusado, progress sai de
+  // 'reiniciando' p/ 'concluido' (aplicado, reinício manual) e libera a trava.
+  function scheduleRestart(authUser, ref) {
+    setTimeout(() => {
+      let restarted = false;
+      try { restarted = ctx.requestRestart() !== false; } catch (e) { restarted = false; }
+      if (!restarted) {
+        finishProgress('concluido', { error: 'reinício automático falhou — reinicie manualmente' });
+        try {
+          ctx.audit(authUser, 'update_restart', ref, 'fail',
+            'requestRestart retornou false — reinicie o VPS manualmente');
+        } catch (e) {}
+        console.error('[update] atualização aplicada, mas o reinício automático falhou — reinicie o VPS manualmente.');
+      }
+    }, 500);
+  }
   return async function handler(req, res, url, authUser) {
     const pathname = url.pathname;
-    const known = ['/api/update/check', '/api/update/status', '/api/update/apply', '/api/update/rollback'];
+    const known = ['/api/update/check', '/api/update/status', '/api/update/progress', '/api/update/apply', '/api/update/rollback'];
     if (!known.includes(pathname)) return false;
     if (!authUser) { ctx.send(res, 401, { error: 'auth_required' }); return true; }
     if (!ctx.requireAdmin(authUser, res, pathname)) return true;
@@ -504,7 +714,13 @@ function createRoutes(ctx) {
           error: lastCheck && lastCheck.error ? cleanUpdateText(lastCheck.error, token) : null,
           mode: lastCheck ? lastCheck.mode : null,
           result: publicCheck(lastCheck, token),
+          progress: getProgress(),
         });
+        return true;
+      }
+
+      if (pathname === '/api/update/progress' && req.method === 'GET') {
+        ctx.send(res, 200, getProgress());
         return true;
       }
 
@@ -514,15 +730,23 @@ function createRoutes(ctx) {
           ctx.send(res, 400, { error: 'confirme o rollback enviando {confirm:true}' });
           return true;
         }
+        if (progress.active) {
+          ctx.send(res, 409, { error: 'atualização já em andamento', progress: getProgress() });
+          return true;
+        }
+        beginProgress(null);
+        setStage('aplicando', { percent: null });
         try {
           const r = await rollbackCode(ctx.ROOT);
           ctx.audit(authUser, 'update_rollback', UPDATE_BRANCH, 'ok',
             'código restaurado do backup ' + r.backup);
           const canRestart = typeof ctx.requestRestart === 'function';
-          ctx.send(res, 200, { ok: true, ...r, restarting: canRestart });
-          if (canRestart) setTimeout(() => { try { ctx.requestRestart(); } catch (e) {} }, 500);
+          finishProgress(canRestart ? 'reiniciando' : 'concluido');
+          ctx.send(res, 200, { ok: true, ...r, restarting: canRestart, progress: getProgress() });
+          if (canRestart) scheduleRestart(authUser, UPDATE_BRANCH);
         } catch (e) {
-          ctx.send(res, 400, { error: 'não consegui voltar para a versão anterior' });
+          failProgress('não consegui voltar para a versão anterior');
+          ctx.send(res, 400, { error: 'não consegui voltar para a versão anterior', progress: getProgress() });
         }
         return true;
       }
@@ -533,6 +757,11 @@ function createRoutes(ctx) {
           ctx.send(res, 400, { error: 'confirme a atualização enviando {confirm:true}' });
           return true;
         }
+        if (progress.active) {
+          ctx.send(res, 409, { error: 'atualização já em andamento', progress: getProgress() });
+          return true;
+        }
+        beginProgress(null); // etapa verificando, % null até haver medida real
         const root = ctx.ROOT;
         const chk = await runGit(root, ['rev-parse', '--is-inside-work-tree']);
         if (chk.code !== 0 || chk.stdout.trim() !== 'true') {
@@ -541,7 +770,7 @@ function createRoutes(ctx) {
           try {
             const r = await applyTarball(ctx, token);
             if (r.upToDate) {
-              ctx.send(res, 200, { ok: true, mode: 'tarball', upToDate: true, from: r.from, to: r.to, restarting: false });
+              ctx.send(res, 200, { ok: true, mode: 'tarball', upToDate: true, from: r.from, to: r.to, restarting: false, progress: getProgress() });
               return true;
             }
             ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'ok',
@@ -549,28 +778,36 @@ function createRoutes(ctx) {
               String(r.to).slice(0, 12) + '; backup código: ' + r.backupDir);
             if (lastCheck) lastCheck = { ...lastCheck, localHead: r.to, behind: 0, updateAvailable: false, error: null };
             const canRestart = typeof ctx.requestRestart === 'function';
+            finishProgress(canRestart ? 'reiniciando' : 'concluido');
             ctx.send(res, 200, {
               ok: true, mode: 'tarball', from: r.from, to: r.to,
-              restarting: canRestart, backupDir: r.backupDir,
+              restarting: canRestart, backupDir: r.backupDir, progress: getProgress(),
               ...(canRestart ? {} : { restartManual: true }),
             });
-            if (canRestart) setTimeout(() => { try { ctx.requestRestart(); } catch (e) {} }, 500);
+            if (canRestart) scheduleRestart(authUser, UPDATE_BRANCH);
           } catch (e) {
+            failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
             ctx.audit(authUser, 'update_apply', UPDATE_BRANCH, 'fail', redact(e.message, token));
             ctx.send(res, 400, {
               error: 'falha ao atualizar — o servidor continua na versão atual. Tente de novo.',
+              progress: getProgress(),
             });
           }
           return true;
         }
+        // Modo git: sem sub-progresso mensurável — percent/bytes null nas
+        // etapas, 100 só em reiniciando/concluido. Nunca % inventado.
+        beginProgress('git');
         const branch = await branchOf(root);
         if (!branch) {
-          ctx.send(res, 400, { error: 'atualização indisponível nesta instalação' });
+          failProgress('atualização indisponível nesta instalação');
+          ctx.send(res, 400, { error: 'atualização indisponível nesta instalação', progress: getProgress() });
           return true;
         }
         const remote = await originOf(root);
         if (!remote) {
-          ctx.send(res, 400, { error: 'canal de atualização ainda não configurado' });
+          failProgress('canal de atualização ainda não configurado');
+          ctx.send(res, 400, { error: 'canal de atualização ainda não configurado', progress: getProgress() });
           return true;
         }
         // Árvore suja: recusa listando a quantidade, salvo force:true.
@@ -585,11 +822,13 @@ function createRoutes(ctx) {
         if (dirtyLines.length > 0 && body.force !== true) {
           ctx.audit(authUser, 'update_apply', branch, 'denied',
             'árvore suja com ' + dirtyLines.length + ' arquivo(s)');
+          failProgress('há ' + dirtyLines.length + ' arquivo(s) com alterações locais não commitadas');
           ctx.send(res, 409, {
             error: 'há ' + dirtyLines.length + ' arquivo(s) com alterações locais não commitadas — ' +
               'commite ou descarte antes de atualizar (ou envie force:true para tentar mesmo assim)',
             dirtyFiles: dirtyLines.length,
             files: dirtyLines.slice(0, 50).map((l) => l.slice(3)),
+            progress: getProgress(),
           });
           return true;
         }
@@ -597,6 +836,7 @@ function createRoutes(ctx) {
         // data/backups/pre-update-*.tar.gz (mantém os 5 últimos). Se o
         // backup falhar, a atualização NÃO acontece.
         let preUpdateBackup = null;
+        setStage('backup', { percent: null, bytesDownloaded: null, bytesTotal: null });
         try {
           const portability = require('./portability');
           const backupsDir = path.join(root, 'data', 'backups');
@@ -612,8 +852,9 @@ function createRoutes(ctx) {
             .sort((a, b) => b.m - a.m).slice(5);
           for (const o of olds) { try { fs.unlinkSync(path.join(backupsDir, o.n)); } catch (e) {} }
         } catch (e) {
+          failProgress('backup antes de atualizar falhou, então nada foi atualizado');
           ctx.audit(authUser, 'update_apply', branch, 'fail', 'backup pré-atualização falhou: ' + e.message);
-          ctx.send(res, 500, { error: 'Backup antes de atualizar falhou, então nada foi atualizado: ' + e.message });
+          ctx.send(res, 500, { error: 'Backup antes de atualizar falhou, então nada foi atualizado: ' + e.message, progress: getProgress() });
           return true;
         }
         const from = await headOf(root);
@@ -621,16 +862,20 @@ function createRoutes(ctx) {
         const pullArgs = tokenUrl
           ? ['pull', '--ff-only', tokenUrl, branch]
           : ['pull', '--ff-only', 'origin', branch];
+        setStage('baixando', { percent: null, bytesDownloaded: null, bytesTotal: null });
         const pulled = await runGit(root, pullArgs, PULL_TIMEOUT_MS);
         if (pulled.code !== 0) {
           const errText = gitErrorText(pulled, token);
+          failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
           ctx.audit(authUser, 'update_apply', branch, 'fail', errText);
           ctx.send(res, 400, {
             error: 'falha ao atualizar (o servidor continua rodando na versão atual): ' + errText,
             output: redact(((pulled.stdout || '') + (pulled.stderr || '')).trim(), token).slice(0, 2000),
+            progress: getProgress(),
           });
           return true;
         }
+        setStage('aplicando', { percent: null });
         const to = await headOf(root);
         const changed = !!from && !!to && from !== to;
         if (lastCheck) {
@@ -643,37 +888,26 @@ function createRoutes(ctx) {
           (changed ? (from.slice(0, 12) + ' -> ' + to.slice(0, 12)) : 'já estava atualizado') +
           '; backup prévio: data/backups/' + preUpdateBackup);
         if (!changed) {
-          ctx.send(res, 200, { ok: true, from, to, upToDate: true, restarting: false, preUpdateBackup });
+          finishUpToDate();
+          ctx.send(res, 200, { ok: true, from, to, upToDate: true, restarting: false, preUpdateBackup, progress: getProgress() });
           return true;
         }
         const canRestart = typeof ctx.requestRestart === 'function';
+        finishProgress(canRestart ? 'reiniciando' : 'concluido');
         ctx.send(res, 200, {
-          ok: true, from, to, restarting: canRestart, preUpdateBackup,
+          ok: true, from, to, restarting: canRestart, preUpdateBackup, progress: getProgress(),
           ...(canRestart ? {} : { restartManual: true }),
         });
-        if (canRestart) {
-          // Resposta primeiro; reinício 500ms depois. Se a integração
-          // recusar (retornar false), fica registrado na auditoria.
-          setTimeout(() => {
-            let restarted = false;
-            try { restarted = ctx.requestRestart() !== false; } catch (e) { restarted = false; }
-            if (!restarted) {
-              try {
-                ctx.audit(authUser, 'update_restart', branch, 'fail',
-                  'requestRestart retornou false — reinicie o VPS manualmente');
-              } catch (e) {}
-              console.error('[update] atualização aplicada, mas o reinício automático falhou — reinicie o VPS manualmente.');
-            }
-          }, 500);
-        }
+        if (canRestart) scheduleRestart(authUser, branch);
         return true;
       }
 
       ctx.send(res, 405, { error: 'método não permitido' });
       return true;
     } catch (e) {
+      if (progress.active) failProgress('falha ao atualizar — o servidor continua na versão atual. Tente de novo.');
       if (!res.headersSent) {
-        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno: ' + redact(e.message, token) });
+        ctx.send(res, e.status || 500, { error: e.status ? e.message : 'erro interno: ' + redact(e.message, token), progress: getProgress() });
       }
       return true;
     }
@@ -681,6 +915,9 @@ function createRoutes(ctx) {
 }
 
 module.exports = {
-  createRoutes, checkUpdate,
-  _test: { applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState },
+  createRoutes, checkUpdate, getProgress,
+  _test: {
+    applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState,
+    getProgress, resetProgress, beginProgress, setStage,
+  },
 };

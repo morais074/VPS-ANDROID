@@ -3,7 +3,8 @@ extraidos sem alteracao de codigo. Cada pacote mantem sua licenca original
 (Node MIT, git GPLv2, python PSF, bash/coreutils GPLv3, openssl Apache-2.0, etc.).
 Codigo-fonte: https://github.com/termux/termux-packages
 
-Pacotes aarch64/x86_64:
+Pacotes aarch64/arm/x86_64/i686 (mesma lista; arm/i686 gerados
+por tools/build-bootstrap.js dos .deb oficiais, SHA256 conferido):
 libc++ 30
 ca-certificates 1:2026.12.03
 zlib 1.4

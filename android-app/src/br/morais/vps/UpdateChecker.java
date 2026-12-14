@@ -76,7 +76,7 @@ public final class UpdateChecker {
                                 String name = a.optString("name").toLowerCase();
                                 if (!name.endsWith(".apk")) continue;
                                 // URL da API (autenticada) p/ repo privado.
-                                if (arch != null && name.contains(arch)) {
+                                if (arch != null && matchesArch(name, arch)) {
                                     assetUrl = a.optString("url", "");
                                     break;
                                 }
@@ -84,7 +84,8 @@ public final class UpdateChecker {
                                 // nome (release com um APK só também atualiza).
                                 if (name.contains("universal")
                                         || (!name.contains("aarch64") && !name.contains("arm64")
-                                            && !name.contains("x86_64") && !name.contains("armv7"))) {
+                                            && !name.contains("arm32") && !name.contains("armv7")
+                                            && !name.contains("x86"))) {
                                     universalUrl = a.optString("url", "");
                                 }
                             }
@@ -250,6 +251,17 @@ public final class UpdateChecker {
             conn.disconnect();
         }
         return new JSONObject(sb.toString());
+    }
+
+    // Nomes claros dos APKs: arm64, arm32, x86_64, x86 (legados aarch64/armv7).
+    static boolean matchesArch(String name, String arch) {
+        switch (arch) {
+            case "aarch64": return name.contains("arm64") || name.contains("aarch64");
+            case "arm": return name.contains("arm32") || name.contains("armv7");
+            case "x86_64": return name.contains("x86_64");
+            case "i686": return name.contains("-x86.") || name.contains("-x86-") || name.contains("i686");
+            default: return name.contains(arch);
+        }
     }
 
     static boolean isNewer(String candidate, String installed) {

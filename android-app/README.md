@@ -10,9 +10,15 @@ Termux, licencas em `assets/LICENSES.txt`) e roda o servidor dentro do app.
 - **Primeira vez:** extrai o ambiente (~1 min): Node 26, git, python 3.14,
   bash, coreutils, curl, ssh, npm. Dados em `filesDir/vps` (data/projects
   preservados entre atualizacoes do APK).
-- **Arquivos:** `dist/morais-vps-aarch64.apk` (celular, 71 MB) e
-  `dist/morais-vps-x86_64.apk` (emulador MSI, 71 MB). Instalar o da
-  arquitetura certa; o app avisa se errar.
+- **Matriz de APKs (2.0.9), nome sem confusao:**
+  | Arquivo | Para quem |
+  |---|---|
+  | `dist/morais-vps-arm64.apk` | celular/tablet ARM 64-bit (maioria, tablet M10) |
+  | `dist/morais-vps-arm32.apk` | ARM 32-bit / Android Go (Redmi A2) |
+  | `dist/morais-vps-x86_64.apk` | emulador PC 64-bit (MSI/BlueStacks) |
+  | `dist/morais-vps-x86.apk` | emulador/PC Android 32-bit |
+  Instalar o da arquitetura certa: o Java instala em qualquer um, mas o
+  ambiente interno (Node/git/python) so roda na arquitetura dele.
 - **targetSdk 28 de proposito:** Android 10+ proibe executar binario em
   pasta gravavel do app com targetSdk >= 29 (W^X). Com 28 o prefixo
   extraido executa igual ao Termux. Preco: sideload/emulador, fora da
@@ -46,7 +52,8 @@ Termux, licencas em `assets/LICENSES.txt`) e roda o servidor dentro do app.
   app inteiro. Prefixo proprio com pacotes Termux = Node atual, git e
   python de verdade, sem copiar codigo GPL nosso.
 
-Build: `ARCH=all ./build-apk.sh` (ou `aarch64`/`x86_64`). O script
+Build: `ARCH=all ./build-apk.sh` (ou `aarch64`/`arm`/`x86_64`/`i686`;
+bootstrap novo: `node tools/build-bootstrap.js <arch>`). O script
 regenera `assets/vps-server.tar.gz` do fonte atual antes de empacotar.
 
 ---

@@ -13,6 +13,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
 const terminalSvc = require('./terminal');
+const sysinfo = require('./sysinfo');
 
 const MB = 1024 * 1024;
 
@@ -99,77 +100,15 @@ function createRoutes(ctx) {
     return { percent: round2(pct), cores: cur.cores };
   }
 
-  function memoryInfo() {
-    try {
-      const txt = fs.readFileSync('/proc/meminfo', 'utf8');
-      const get = (key) => {
-        const m = txt.match(new RegExp('^' + key + ':\\s+(\\d+)\\s*kB', 'm'));
-        return m ? Number(m[1]) * 1024 : null;
-      };
-      const total = get('MemTotal');
-      let avail = get('MemAvailable');
-      if (avail == null) {
-        const free = get('MemFree') || 0;
-        avail = free + (get('Buffers') || 0) + (get('Cached') || 0);
-      }
-      if (total) {
-        const used = Math.max(0, total - avail);
-        return {
-          totalMB: round2(total / MB),
-          usedMB: round2(used / MB),
-          freeMB: round2(avail / MB),
-          percent: round2((used / total) * 100),
-        };
-      }
-    } catch (e) {}
-    const total = os.totalmem();
-    const free = os.freemem();
-    const used = Math.max(0, total - free);
-    return {
-      totalMB: round2(total / MB),
-      usedMB: round2(used / MB),
-      freeMB: round2(free / MB),
-      percent: total ? round2((used / total) * 100) : 0,
-    };
-  }
+  // RAM e armazenamento separados, valores reais do Android — ver
+  // services/sysinfo.js. memory.freeMB = MemFree, memory.availableMB =
+  // MemAvailable (antes freeMB trazia o available, rótulo errado);
+  // storage/disk = partição de dados via statfs (path diz onde mediu).
+  function memoryInfo() { return sysinfo.memoryInfo(); }
 
   async function diskInfo() {
-    const target = ROOT;
-    try {
-      if (typeof fs.statfsSync === 'function') {
-        const s = fs.statfsSync(target);
-        const total = s.blocks * s.bsize;
-        const free = s.bavail * s.bsize;
-        const used = Math.max(0, total - s.bfree * s.bsize);
-        return {
-          totalMB: round2(total / MB),
-          usedMB: round2(used / MB),
-          freeMB: round2(free / MB),
-          percent: total ? round2((used / total) * 100) : 0,
-          path: target,
-        };
-      }
-    } catch (e) {}
-    // Fallback: df -kP <caminho> (argumento em array, sem shell).
-    const r = await run('df', ['-kP', target], { timeout: 10000 });
-    const lines = r.stdout.trim().split('\n');
-    if (r.code === 0 && lines.length >= 2) {
-      const f = lines[lines.length - 1].trim().split(/\s+/);
-      // Filesystem 1024-blocks Used Available Capacity Mounted-on
-      const total = Number(f[1]) * 1024;
-      const used = Number(f[2]) * 1024;
-      const free = Number(f[3]) * 1024;
-      if (total > 0) {
-        return {
-          totalMB: round2(total / MB),
-          usedMB: round2(used / MB),
-          freeMB: round2(free / MB),
-          percent: round2((used / total) * 100),
-          path: target,
-        };
-      }
-    }
-    return { totalMB: 0, usedMB: 0, freeMB: 0, percent: 0, path: target };
+    return sysinfo.storageInfo(
+      [DATA_DIR, ROOT, process.env.HOME, ...sysinfo.ANDROID_DATA_PATHS]);
   }
 
   function networkInfo() {
@@ -206,10 +145,14 @@ function createRoutes(ctx) {
   async function handleMonitor(req, res) {
     const cpu = await cpuPercent();
     const load = os.loadavg().map(round2);
+    const storage = await diskInfo();
     send(res, 200, {
       cpu: { percent: cpu.percent, cores: cpu.cores, load },
+      // memory = RAM; storage = armazenamento. `disk` é o nome antigo do
+      // mesmo objeto de storage (painel atual usa d.disk) — mantido.
       memory: memoryInfo(),
-      disk: await diskInfo(),
+      storage,
+      disk: storage,
       network: networkInfo(),
       uptimeSec: uptimeSec(),
       hostname: os.hostname(),

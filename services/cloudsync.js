@@ -32,8 +32,12 @@
 //    gera pendência, porque a cópia limpa não muda. JSON de estado
 //    inválido cancela o sync nomeando o arquivo (nunca sobe cru).
 //  - As chaves do Supabase são lidas de data/accountsync.json (nunca
-//    duplicadas, nunca devolvidas na API). Sync/restore exigem a
-//    service_role (RLS default-deny barra a anon); sem ela, erro honesto.
+//    duplicadas, nunca devolvidas na API). Dois transportes: service_role
+//    direto nas tabelas (aparelho antigo/tablet) OU token da conta
+//    (data/cloudaccount.json, modo 600, gravado no login com conta
+//    existente) chamando as RPCs vps_snapshot_* com a anon — aparelho
+//    novo não precisa colar chave nenhuma. O token da conta nunca entra
+//    no snapshot (cloudaccount.json é arquivo de segredo) nem volta na API.
 //  - Restore verifica checksum do blob, decripta e confere hash de cada
 //    arquivo e caminho seguro ANTES de escrever; código de recuperação
 //    errado não toca em nada. Antes de sobrescrever, copia o estado atual
@@ -92,6 +96,7 @@ const KEEP_SNAPSHOTS = 5;
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 const SECRET_BASENAMES = new Set([
   'keys.json', 'github.json', 'stripe.json', 'accountsync.json', 'cloudsync.json',
+  'cloudaccount.json', // token da conta do login na nuvem — nunca viaja
 ]);
 
 function clean(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); }
@@ -313,6 +318,7 @@ function createCloudSync(ctx, opts) {
   const VPS_DIR = path.join(ROOT, '.vps');
   const STATE_FILE = path.join(DATA_DIR, 'cloudsync.json');
   const ACCOUNTSYNC_FILE = path.join(DATA_DIR, 'accountsync.json');
+  const CLOUDACCOUNT_FILE = path.join(DATA_DIR, 'cloudaccount.json');
   const fetchImpl = opts.fetchImpl || ((...a) => fetch(...a));
   const now = opts.now || (() => Date.now());
   let timer = null;
@@ -365,10 +371,27 @@ function createCloudSync(ctx, opts) {
     }
     return { deviceId: state.deviceIdFallback, deviceLabel: 'VPS (este aparelho)' };
   }
+  // Token da conta (login com conta existente no aparelho novo): gravado
+  // pelo cloudaccount em data/cloudaccount.json (600) como
+  // {username, accountToken, tokenExpiresAt, supabaseUrl}. tokenExpiresAt
+  // é ms epoch; ausente = trata como presente. Expirado = como se não
+  // houvesse token (entrar de novo renova).
+  function loadAccountToken() {
+    const d = readJsonWithBak(CLOUDACCOUNT_FILE, null);
+    if (!d || typeof d !== 'object') return null;
+    const token = typeof d.accountToken === 'string' && d.accountToken ? d.accountToken : null;
+    if (!token) return null;
+    if (d.tokenExpiresAt !== undefined && d.tokenExpiresAt !== null) {
+      let exp = Number(d.tokenExpiresAt);
+      if (!Number.isFinite(exp)) exp = Date.parse(String(d.tokenExpiresAt));
+      if (Number.isFinite(exp) && exp <= now()) return null;
+    }
+    return token;
+  }
   function scrub(text) {
     let out = String(text || '');
     const sb = loadAccountSync().supabase;
-    for (const secret of [sb && sb.anonKey, sb && sb.serviceKey]) {
+    for (const secret of [sb && sb.anonKey, sb && sb.serviceKey, loadAccountToken()]) {
       if (secret) out = out.split(secret).join('***');
     }
     return out.replace(/(sb_secret_|sb_publishable_)[A-Za-z0-9_-]+/g, '***').slice(0, 300);
@@ -387,6 +410,27 @@ function createCloudSync(ctx, opts) {
     if (!state.syncKeyB64) return null;
     const key = Buffer.from(state.syncKeyB64, 'base64');
     return key.length === 32 ? key : null;
+  }
+  // Login com conta existente entrega a chave de sincronização da conta:
+  // grava syncKeyB64 preservando todo o resto do estado (inclusive campos
+  // que este módulo não conhece). Chave inválida não toca em nada.
+  function setSyncKey(buffer) {
+    const key = Buffer.isBuffer(buffer) ? buffer
+      : (buffer instanceof Uint8Array ? Buffer.from(buffer) : null);
+    if (!key || key.length !== 32) {
+      const e = new Error('Chave de sincronização inválida: precisa ter exatamente 32 bytes. Nada foi alterado.');
+      e.code = 'SYNC_KEY_INVALID'; e.status = 400;
+      throw e;
+    }
+    const raw = readJsonWithBak(STATE_FILE, null);
+    const state = (raw && typeof raw === 'object' && !Array.isArray(raw))
+      ? { ...raw } : loadState();
+    state.syncKeyB64 = key.toString('base64');
+    saveState(state);
+    return true;
+  }
+  function getSyncKey() {
+    return ensureKey(loadState());
   }
 
   // ---------- coleta do estado ----------
@@ -575,29 +619,38 @@ function createCloudSync(ctx, opts) {
     return { collected, manifestFiles, cleanedSecretFields, hash: manifestHashOf(manifestFiles) };
   }
 
-  // ---------- Supabase REST ----------
+  // ---------- Supabase: dois transportes ----------
+  // 'service': service_role direto nas tabelas (tablet/aparelho antigo,
+  // requests idênticos aos de sempre). 'account': token da conta via RPCs
+  // vps_snapshot_* com a anon (aparelho novo logado com conta existente,
+  // sem colar chave). serviceKey presente vence — caminho antigo intacto.
   function requireSupabase() {
     const acc = loadAccountSync();
     const sb = acc.supabase;
     if (!sb || !sb.url || !sb.anonKey) {
-      const e = new Error('Supabase não conectado. Conecte em Ajustes → Entrar em outro aparelho (URL + chaves) e tente de novo.');
+      const e = new Error('Supabase não conectado neste aparelho. Entre com sua conta existente na tela de login para puxar tudo da nuvem.');
       e.code = 'SUPABASE_NOT_CONFIGURED'; e.status = 400;
       throw e;
     }
-    if (!sb.serviceKey) {
-      const e = new Error('Falta a chave service_role no painel: com só a anon, o RLS (default-deny) não deixa gravar nem ler os snapshots. Cole a service_role em Ajustes → Entrar em outro aparelho — ela fica só neste servidor (arquivo 600) e nunca volta para a tela.');
+    const accountToken = loadAccountToken();
+    if (!sb.serviceKey && !accountToken) {
+      const e = new Error('Entre com sua conta existente na tela de login para puxar tudo da nuvem — o login libera os snapshots sem colar chave nenhuma. (Alternativa manual: cole a service_role em Ajustes → Entrar em outro aparelho; ela fica só neste servidor, arquivo 600, e nunca volta para a tela.)');
       e.code = 'SERVICE_KEY_REQUIRED'; e.status = 400;
       throw e;
     }
-    return sb;
+    return { ...sb, accountToken };
   }
-  async function supabaseFetch(method, restPath, body, prefer) {
-    const sb = requireSupabase();
+  function transportOf(sb) {
+    if (sb && sb.url && sb.anonKey && sb.serviceKey) return 'service';
+    if (sb && sb.url && sb.anonKey && sb.accountToken) return 'account';
+    return 'off';
+  }
+  async function restRequest(url, key, method, body, prefer) {
     const init = {
       method,
       headers: {
-        apikey: sb.serviceKey,
-        Authorization: 'Bearer ' + sb.serviceKey,
+        apikey: key,
+        Authorization: 'Bearer ' + key,
         'Content-Type': 'application/json',
         ...(prefer ? { Prefer: prefer } : {}),
       },
@@ -605,7 +658,7 @@ function createCloudSync(ctx, opts) {
     if (body !== undefined) init.body = JSON.stringify(body);
     if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(30000);
     let r;
-    try { r = await fetchImpl(sb.url + '/rest/v1/' + restPath, init); }
+    try { r = await fetchImpl(url, init); }
     catch (e) {
       const err = new Error('Sem conexão com o Supabase: ' + scrub(e.message));
       err.status = 502;
@@ -615,8 +668,8 @@ function createCloudSync(ctx, opts) {
     try { data = await r.json(); } catch (e) { data = null; }
     if (!r.ok) {
       const msg = (data && (data.message || data.hint || data.code)) || ('HTTP ' + r.status);
-      const hint = /vps_state_(snapshots|chunks)/.test(String(msg)) || r.status === 404
-        ? ' — rode de novo o supabase/schema.sql no SQL Editor (ele cria as tabelas do cloud sync sem apagar nada).'
+      const hint = /vps_(state_(snapshots|chunks)|snapshot_)/.test(String(msg)) || r.status === 404
+        ? ' — rode o supabase/schema.sql atualizado uma vez no SQL Editor (ele cria as tabelas e as funções do cloud sync sem apagar nada).'
         : '';
       const err = new Error(scrub('Supabase: ' + msg) + hint);
       err.status = 502;
@@ -624,17 +677,97 @@ function createCloudSync(ctx, opts) {
     }
     return data;
   }
+  async function supabaseFetch(method, restPath, body, prefer) {
+    const sb = requireSupabase();
+    return restRequest(sb.url + '/rest/v1/' + restPath, sb.serviceKey, method, body, prefer);
+  }
+  // RPC com a anon; quem autoriza é o token da conta dentro dos args
+  // (validado no SQL). Token nunca vai em header nem volta em erro (scrub).
+  async function rpcFetch(name, args) {
+    const sb = requireSupabase();
+    return restRequest(sb.url + '/rest/v1/rpc/' + name, sb.anonKey, 'POST', args);
+  }
   const SNAPSHOT_SELECT = 'id,device_id,device_label,created_at,size_bytes,files,sha256,chunk_count';
   function mapSnapshot(r) {
     return {
-      id: r.id, deviceId: r.device_id, deviceLabel: r.device_label || r.device_id,
-      createdAt: r.created_at, sizeBytes: r.size_bytes, files: r.files,
-      sha256: r.sha256, chunkCount: r.chunk_count,
+      id: r.id,
+      deviceId: r.device_id !== undefined ? r.device_id : r.deviceId,
+      deviceLabel: r.device_label || r.deviceLabel || r.device_id || r.deviceId,
+      createdAt: r.created_at !== undefined ? r.created_at : r.createdAt,
+      sizeBytes: r.size_bytes !== undefined ? r.size_bytes : r.sizeBytes,
+      files: r.files,
+      sha256: r.sha256,
+      chunkCount: r.chunk_count !== undefined ? r.chunk_count : r.chunkCount,
     };
   }
+  // ----- helpers de transporte (service = REST direto, account = RPC) -----
+  async function tListSnapshots() {
+    const sb = requireSupabase();
+    if (sb.serviceKey) {
+      return supabaseFetch('GET',
+        'vps_state_snapshots?select=' + SNAPSHOT_SELECT + '&order=created_at.desc&limit=20');
+    }
+    return rpcFetch('vps_snapshot_list', { p_token: sb.accountToken });
+  }
+  async function tGetChunks(snapshotId, offset, limit) {
+    const sb = requireSupabase();
+    if (sb.serviceKey) {
+      return supabaseFetch('GET',
+        'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(snapshotId)
+        + '&select=idx,data&order=idx.asc&limit=' + limit + '&offset=' + offset);
+    }
+    return rpcFetch('vps_snapshot_chunks', {
+      p_token: sb.accountToken, p_snapshot_id: snapshotId, p_offset: offset, p_limit: limit,
+    });
+  }
+  async function tPutChunks(chunksArray) {
+    const sb = requireSupabase();
+    if (sb.serviceKey) {
+      return supabaseFetch('POST', 'vps_state_chunks', chunksArray, 'return=minimal');
+    }
+    return rpcFetch('vps_snapshot_put_chunks', { p_token: sb.accountToken, p_chunks: chunksArray });
+  }
+  async function tCommitSnapshot(row) {
+    const sb = requireSupabase();
+    if (sb.serviceKey) {
+      return supabaseFetch('POST', 'vps_state_snapshots', row, 'return=minimal');
+    }
+    return rpcFetch('vps_snapshot_commit', {
+      p_token: sb.accountToken,
+      p_id: row.id,
+      p_device_id: row.device_id,
+      p_device_label: row.device_label,
+      p_created_at: row.created_at,
+      p_size_bytes: row.size_bytes,
+      p_files: row.files,
+      p_sha256: row.sha256,
+      p_chunk_count: row.chunk_count,
+    });
+  }
+  async function tDeleteSnapshot(snapshotId) {
+    const sb = requireSupabase();
+    if (!sb.serviceKey) {
+      return rpcFetch('vps_snapshot_delete', { p_token: sb.accountToken, p_snapshot_id: snapshotId });
+    }
+    let firstErr = null;
+    try {
+      await supabaseFetch('DELETE', 'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(snapshotId));
+    } catch (e) { firstErr = e; }
+    await supabaseFetch('DELETE', 'vps_state_snapshots?id=eq.' + encodeURIComponent(snapshotId));
+    if (firstErr) throw firstErr;
+    return null;
+  }
+  // Limpeza de órfãos de upload que falhou: a linha do snapshot pode nem
+  // existir ainda — no RPC o delete único já cobre (schema trata).
+  async function tDeleteChunksOnly(snapshotId) {
+    const sb = requireSupabase();
+    if (sb.serviceKey) {
+      return supabaseFetch('DELETE', 'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(snapshotId));
+    }
+    return rpcFetch('vps_snapshot_delete', { p_token: sb.accountToken, p_snapshot_id: snapshotId });
+  }
   async function listSnapshots() {
-    const rows = await supabaseFetch('GET',
-      'vps_state_snapshots?select=' + SNAPSHOT_SELECT + '&order=created_at.desc&limit=20');
+    const rows = await tListSnapshots();
     return (Array.isArray(rows) ? rows : []).map(mapSnapshot);
   }
 
@@ -665,11 +798,15 @@ function createCloudSync(ctx, opts) {
     if (snapshotBytes === null) {
       snapshotBytes = collected.files.reduce((sum, f) => sum + f.size, 0);
     }
-    const tudoSalvo = Boolean(sb && sb.url && sb.serviceKey && !pendingChanges
+    const accountToken = loadAccountToken();
+    const transport = transportOf(sb ? { ...sb, accountToken } : null);
+    const tudoSalvo = Boolean(transport !== 'off' && !pendingChanges
       && ((state.lastSync && state.lastSync.ok) || (state.lastRestore && state.lastRestore.ok)));
     return {
       configured: Boolean(sb && sb.url && sb.anonKey),
       hasServiceKey: Boolean(sb && sb.serviceKey),
+      hasAccountToken: Boolean(accountToken),
+      transport,
       deviceId: dev.deviceId,
       deviceLabel: dev.deviceLabel,
       tudoSalvo,
@@ -796,25 +933,23 @@ function createCloudSync(ctx, opts) {
       try {
         // Pedaços primeiro, linha do snapshot por último = ponto de commit.
         for (let i = 0; i < chunks.length; i += 4) {
-          await supabaseFetch('POST', 'vps_state_chunks', chunks.slice(i, i + 4), 'return=minimal');
+          await tPutChunks(chunks.slice(i, i + 4));
         }
-        await supabaseFetch('POST', 'vps_state_snapshots', {
+        await tCommitSnapshot({
           id: snapshotId, device_id: dev.deviceId, device_label: dev.deviceLabel,
           created_at: new Date(createdMs).toISOString(),
           size_bytes: blob.length, files: manifest.counts.files,
           sha256: sha256Buf(blob), chunk_count: chunks.length,
-        }, 'return=minimal');
+        });
       } catch (e) {
         // Limpa pedaços órfãos do upload que falhou (melhor esforço).
-        await supabaseFetch('DELETE', 'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(snapshotId))
-          .catch(() => {});
+        await tDeleteChunksOnly(snapshotId).catch(() => {});
         throw e;
       }
       // Mantém os últimos 5 snapshots (de qualquer aparelho).
       const all = await listSnapshots().catch(() => existing);
       for (const old of all.slice(KEEP_SNAPSHOTS)) {
-        await supabaseFetch('DELETE', 'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(old.id)).catch(() => {});
-        await supabaseFetch('DELETE', 'vps_state_snapshots?id=eq.' + encodeURIComponent(old.id)).catch(() => {});
+        await tDeleteSnapshot(old.id).catch(() => {});
       }
       const fresh = loadState();
       fresh.lastSync = {
@@ -901,9 +1036,7 @@ function createCloudSync(ctx, opts) {
       // Baixa os pedaços em ordem (paginado: PostgREST limita linhas).
       const rows = [];
       for (let offset = 0; ; offset += 500) {
-        const page = await supabaseFetch('GET',
-          'vps_state_chunks?snapshot_id=eq.' + encodeURIComponent(snapshot.id)
-          + '&select=idx,data&order=idx.asc&limit=500&offset=' + offset);
+        const page = await tGetChunks(snapshot.id, offset, 500);
         const list = Array.isArray(page) ? page : [];
         rows.push(...list);
         if (list.length < 500) break;
@@ -1219,7 +1352,8 @@ function createCloudSync(ctx, opts) {
         const intervalMs = state.auto.intervalMinutes * 60 * 1000;
         if (now() - lastAutoAttempt < intervalMs) return;
         const acc = loadAccountSync();
-        if (!acc.supabase || !acc.supabase.serviceKey) return;
+        if (!acc.supabase || !acc.supabase.url || !acc.supabase.anonKey) return;
+        if (!acc.supabase.serviceKey && !loadAccountToken()) return;
         lastAutoAttempt = now();
         syncNow().then((r) => {
           if (r && r.ok && !r.skipped) {
@@ -1234,7 +1368,7 @@ function createCloudSync(ctx, opts) {
   }
   function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { handler, start, stop, syncNow, status, restore, listSnapshots };
+  return { handler, start, stop, syncNow, status, restore, listSnapshots, setSyncKey, getSyncKey };
 }
 
 module.exports = {

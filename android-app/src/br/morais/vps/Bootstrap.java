@@ -29,7 +29,7 @@ import java.util.zip.GZIPInputStream;
  */
 public final class Bootstrap {
     private static final String TAG = "VpsBootstrap";
-    public static final String BOOTSTRAP_VERSION = "2026.12.12-4";
+    public static final String BOOTSTRAP_VERSION = "2026.12.14-5";
     public static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
 
     public interface Progress { void onProgress(String msg); }
@@ -43,14 +43,16 @@ public final class Bootstrap {
      * procurar bootstrap-aarch64.tar.gz, nao achar e nunca subir o painel.
      */
     public static String arch(Context ctx) {
-        for (String candidate : new String[]{"x86_64", "aarch64"}) {
+        for (String candidate : new String[]{"x86_64", "i686", "aarch64", "arm"}) {
             try (InputStream in = ctx.getAssets().open("bootstrap-" + candidate + ".tar.gz")) {
                 return candidate;
             } catch (Exception ignored) {}
         }
         for (String abi : Build.SUPPORTED_ABIS) {
             if (abi.contains("x86_64")) return "x86_64";
+            if (abi.equals("x86")) return "i686";
             if (abi.contains("arm64")) return "aarch64";
+            if (abi.contains("armeabi")) return "arm";
         }
         return null;
     }

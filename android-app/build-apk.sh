@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build manual do APK VPS MORAIS — sem Gradle.
 # Requer: JDK 17 + Android SDK com platforms;android-34 e build-tools;34.0.0
-# Uso: ARCH=aarch64|x86_64|all ./build-apk.sh
+# Uso: ARCH=aarch64|arm|x86_64|i686|all ./build-apk.sh
 # Sem as variaveis, procura em ../../.toolchains (layout usado na VM do Morais).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,7 +9,9 @@ APP_DIR="$PWD"
 
 if [ "${ARCH:-}" = "all" ]; then
   ARCH=aarch64 "$0"
+  ARCH=arm "$0"
   ARCH=x86_64 "$0"
+  ARCH=i686 "$0"
   exit 0
 fi
 
@@ -17,12 +19,16 @@ fi
 # gerado a mao e o APK saia com codigo velho sem ninguem perceber.
 echo "==> vps-server.tar.gz (do fonte atual)"
 tar -czf assets/vps-server.tar.gz -C "$APP_DIR/.." \
-  server.js services panel scripts supabase tests install.sh vps.sh \
+  server.js services panel scripts supabase tests install.sh vps.sh supabase-public.json \
   CUSTOS-LIMITES.md MIGRACAO.md README.md RESEARCH-LINK-FIXO.md \
   RESTAURACAO.md SUPABASE.md TESTE.md
 case "$(tar -tzf assets/vps-server.tar.gz)" in
   *'services/termuxpkg.js'*) ;;
   *) echo "vps-server.tar.gz sem services/termuxpkg.js"; exit 1 ;;
+esac
+case "$(tar -tzf assets/vps-server.tar.gz)" in
+  *'services/cloudaccount.js'*'supabase-public.json'*) ;;
+  *) echo "vps-server.tar.gz sem cloudaccount/supabase-public.json"; exit 1 ;;
 esac
 
 if [ -z "${JAVA_HOME:-}" ] && [ -x "$APP_DIR/../../.toolchains/jdk17/bin/java" ]; then
@@ -50,10 +56,21 @@ echo "==> aapt2 compile"
 "$BT/aapt2" compile --dir res -o "$BUILD/compiled/res.zip"
 
 echo "==> aapt2 link"
-# APK por arquitetura: ARCH=aarch64 (celular) ou x86_64 (emulador).
+# APK por arquitetura, nome sem confusao:
+#   aarch64 -> morais-vps-arm64.apk   (celular/tablet 64-bit)
+#   arm     -> morais-vps-arm32.apk   (Redmi A2 e Android Go 32-bit)
+#   x86_64  -> morais-vps-x86_64.apk  (emulador 64-bit)
+#   i686    -> morais-vps-x86.apk     (emulador/PC Android 32-bit)
 # So o bootstrap da arquitetura entra, pra nao dobrar o tamanho.
 ARCH="${ARCH:-aarch64}"
-case "$ARCH" in aarch64) ABI=arm64-v8a;; x86_64) ABI=x86_64;; *) echo "ARCH invalida: $ARCH"; exit 1;; esac
+case "$ARCH" in
+  aarch64) ABI=arm64-v8a; OUT=arm64;;
+  arm) ABI=armeabi-v7a; OUT=arm32;;
+  x86_64) ABI=x86_64; OUT=x86_64;;
+  i686) ABI=x86; OUT=x86;;
+  *) echo "ARCH invalida: $ARCH"; exit 1;;
+esac
+[ -f "assets/bootstrap-$ARCH.tar.gz" ] || { echo "Falta assets/bootstrap-$ARCH.tar.gz (node tools/build-bootstrap.js $ARCH)"; exit 1; }
 mkdir -p "$BUILD/assets"
 cp "assets/bootstrap-$ARCH.tar.gz" assets/vps-server.tar.gz assets/LICENSES.txt "$BUILD/assets/"
 "$BT/aapt2" link \
@@ -101,11 +118,11 @@ fi
 echo "==> apksigner sign"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass "pass:$KEYSTORE_PASS" \
   --ks-key-alias "$KEY_ALIAS" --key-pass "pass:$KEYSTORE_PASS" \
-  --out "$DIST/morais-vps-$ARCH.apk" "$BUILD/aligned.apk"
+  --out "$DIST/morais-vps-$OUT.apk" "$BUILD/aligned.apk"
 
 echo "==> apksigner verify"
-"$BT/apksigner" verify --verbose --print-certs "$DIST/morais-vps-$ARCH.apk"
+"$BT/apksigner" verify --verbose --print-certs "$DIST/morais-vps-$OUT.apk"
 echo "==> aapt dump badging"
-"$BT/aapt" dump badging "$DIST/morais-vps-$ARCH.apk" | head -8
-ls -lh "$DIST/morais-vps-$ARCH.apk"
-echo "OK: $DIST/morais-vps-$ARCH.apk"
+"$BT/aapt" dump badging "$DIST/morais-vps-$OUT.apk" | head -8
+ls -lh "$DIST/morais-vps-$OUT.apk"
+echo "OK: $DIST/morais-vps-$OUT.apk"

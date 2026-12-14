@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const sysinfo = require('./sysinfo');
 
 // support: 'builtin' (nosso), 'pkg' (Termux pkg install), 'manual' (declarado,
 // sem fingir um clique), 'inviavel' (não roda neste ambiente, com o motivo).
@@ -108,18 +109,25 @@ function createRoutes(ctx) {
     } catch (e) {}
     return null;
   }
-  function vitals() {
-    const total = os.totalmem(), free = os.freemem();
-    let disk = null;
-    try {
-      const s = fs.statfsSync(DATA_DIR);
-      disk = { totalGB: Math.round(s.blocks * s.bsize / 1e9 * 10) / 10, freeGB: Math.round(s.bavail * s.bsize / 1e9 * 10) / 10 };
-    } catch (e) {}
+  async function vitals() {
+    // RAM e armazenamento separados e reais (services/sysinfo.js):
+    // memory.freeMB = MemFree, availableMB = MemAvailable; storage/disk =
+    // partição de dados. totalGB/freeGB antigos mantidos, agora em GiB
+    // (MB/1024) pra bater com o resto do painel — antes eram GB decimais.
+    const memory = sysinfo.memoryInfo();
+    const storage = await sysinfo.storageInfo(
+      [DATA_DIR, process.env.HOME, ...sysinfo.ANDROID_DATA_PATHS]);
+    const disk = storage.totalMB > 0 ? {
+      ...storage,
+      totalGB: Math.round(storage.totalMB / 1024 * 10) / 10,
+      freeGB: Math.round(storage.freeMB / 1024 * 10) / 10,
+      usedGB: Math.round(storage.usedMB / 1024 * 10) / 10,
+    } : null;
     return {
       battery: battery(), temperatureC: temperature(),
       cpuCores: os.cpus().length, load: os.loadavg().map((n) => Math.round(n * 100) / 100),
-      memory: { totalMB: Math.round(total / 1048576), usedMB: Math.round((total - free) / 1048576) },
-      disk, uptimeSec: Math.floor(os.uptime()), platform: process.platform,
+      memory, storage: disk, disk,
+      uptimeSec: Math.floor(os.uptime()), platform: process.platform,
     };
   }
 
@@ -192,7 +200,7 @@ function createRoutes(ctx) {
     if (!p.startsWith('/api/catalog')) return false;
     if (!requireAdmin(authUser, res, p)) return true;
     if (p === '/api/catalog' && req.method === 'GET') {
-      send(res, 200, { services: CATALOG.map(statusOf), vitals: vitals() });
+      send(res, 200, { services: CATALOG.map(statusOf), vitals: await vitals() });
       return true;
     }
     const match = p.match(/^\/api\/catalog\/([a-z0-9-]+)\/(install|start|stop|logs)$/);
