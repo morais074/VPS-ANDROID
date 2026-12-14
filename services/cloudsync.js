@@ -529,7 +529,7 @@ function createCloudSync(ctx, opts) {
     // servidores locais) — mesmas regras de segredo/node_modules/.git.
     try {
       const projects = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
-        .filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name));
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.')).sort((a, b) => a.name.localeCompare(b.name));
       for (const p of projects) {
         const pAbs = path.join(PROJECTS_DIR, p.name);
         addFile(path.join(pAbs, 'server-data.json'), 'projects/' + p.name + '/server-data.json');

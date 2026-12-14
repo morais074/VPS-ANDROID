@@ -74,12 +74,13 @@ for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
 }
 // O painel NUNCA cai por erro de projeto/filho: registra e continua.
 // (spawn sem handler de 'error' derrubou o backend em 2026-12-12.)
-process.on('uncaughtException', (e) => {
-  console.error('[vps] erro não tratado (painel continua no ar):', e && e.stack || e);
-});
-process.on('unhandledRejection', (e) => {
-  console.error('[vps] rejeição não tratada (painel continua no ar):', e && e.stack || e);
-});
+function crashLog(kind, e) {
+  const line = '[' + new Date().toISOString() + '] ' + kind + ': ' + (e && e.stack || e) + '\n';
+  console.error('[vps] ' + kind + ' (painel continua no ar):', e && e.stack || e);
+  try { fs.appendFileSync(path.join(LOGS_DIR, 'server-crash.log'), line); } catch (err) {}
+}
+process.on('uncaughtException', (e) => crashLog('erro não tratado', e));
+process.on('unhandledRejection', (e) => crashLog('rejeição não tratada', e));
 const projectRunner = projectRunnerSvc.createProjectRunner({ PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT: PORT });
 
 // ---------- segurança v4-secure: SQLite, auth, RLS, auditoria ----------
@@ -301,7 +302,9 @@ function listProjects() {
   let names = [];
   try {
     names = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
+      // Temporário de reparo/clone (.reparando-*, .tmp-*) NUNCA é projeto:
+      // aparecia duplicado no painel durante o Reparar (foto 2026-12-14).
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
       .map((e) => e.name)
       .sort();
   } catch (e) {}
@@ -558,16 +561,21 @@ function repairProject(name) {
     '\n[' + new Date().toISOString() + '] Reparando: baixando ' + repo + ' de novo…\n');
   (async () => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const tmpDir = path.join(PROJECTS_DIR, '.reparando-' + name + '-' + stamp);
+    const tmpDir = path.join(DATA_DIR, 'repair-tmp', name + '-' + stamp);
     const backupDir = path.join(DATA_DIR, 'project-backups', name + '-' + stamp);
     try {
       const cloneErr = await new Promise((resolve) => {
-        const child = spawn('git', ['clone', '--depth', '1', cloneUrl, tmpDir], {
+        fs.mkdirSync(path.dirname(tmpDir), { recursive: true });
+        // Git leve: aparelho fraco (1,75 GB) — 1 thread de pack/index e
+        // janela pequena pra clone não estourar memória e derrubar o painel.
+        const child = spawn('git', ['-c', 'pack.threads=1', '-c', 'index.threads=1',
+          '-c', 'core.deltaBaseCacheLimit=16m',
+          'clone', '--depth', '1', '--single-branch', '--no-tags', cloneUrl, tmpDir], {
           timeout: 1800000,
           env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
         });
         let errOut = '';
-        child.stderr.on('data', (d) => { errOut += d; });
+        child.stderr.on('data', (d) => { if (errOut.length < 8192) errOut += d; });
         child.on('error', (e) => resolve(e.message));
         child.on('close', (code) => {
           if (code === 0) return resolve(null);
@@ -594,8 +602,13 @@ function repairProject(name) {
       fs.mkdirSync(path.dirname(backupDir), { recursive: true });
       fs.renameSync(dir, backupDir);
       try {
-        fs.renameSync(tmpDir, dir);
+        try { fs.renameSync(tmpDir, dir); }
+        catch (e) { // outro filesystem: copia e apaga o temporário
+          fs.cpSync(tmpDir, dir, { recursive: true });
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
       } catch (e) {
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) {}
         fs.renameSync(backupDir, dir); // volta a pasta velha
         throw e;
       }
@@ -1789,6 +1802,29 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     process.exit(0);
   });
 }
+
+// Recuperação de crash: reparo interrompido (painel caiu no meio) não pode
+// deixar projeto preso em "Baixando de novo…" nem temporário órfão visível.
+(function recoverInterruptedRepairs() {
+  try {
+    for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
+      if (e.isDirectory() && e.name.startsWith('.reparando-')) {
+        fs.rmSync(path.join(PROJECTS_DIR, e.name), { recursive: true, force: true });
+      }
+    }
+    fs.rmSync(path.join(DATA_DIR, 'repair-tmp'), { recursive: true, force: true });
+    for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.name.startsWith('.')) continue;
+      const st = projectRunner.readState(e.name) || {};
+      if (st.phase === 'reparando' && !repairingProjects.has(e.name)) {
+        projectRunner.writeState(e.name, { phase: 'erro',
+          error: 'O reparo foi interrompido. Toque em Reparar outra vez.' });
+        projectRunner.appendLog(e.name,
+          '[' + new Date().toISOString() + '] Reparo interrompido (painel reiniciou); estado liberado.\n');
+      }
+    }
+  } catch (e) { console.error('[vps] recuperação de reparo falhou:', e && e.message || e); }
+})();
 
 server.listen(PORT, () => {
   console.log('VPS server online em http://localhost:' + PORT);

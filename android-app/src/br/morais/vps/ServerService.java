@@ -66,7 +66,8 @@ public class ServerService extends Service {
                         + Bootstrap.arch(this) + ")...");
                 Bootstrap.ensure(this, msg -> {
                     updateNotification(msg);
-                    BootLog.status(this, msg);
+                    if (msg.contains("%")) BootLog.progress(this, msg);
+                    else BootLog.status(this, msg);
                 });
                 selfTestNode();
                 BootLog.status(this, "Ambiente OK. Subindo o servidor...");
@@ -91,17 +92,21 @@ public class ServerService extends Service {
                 if (stopping) break;
                 failures++;
                 updateNotification("Servidor caiu (codigo " + code + "), religando...");
-                Thread.sleep(Math.min(30000, 2000L * failures));
+                Thread.sleep(Math.min(10000, 1000L * failures)); // volta rápido; teto 10s
             } catch (Exception e) {
                 Log.e(TAG, "falha ao subir servidor", e);
-                BootLog.status(this, "ERRO ao ligar a VPS: " + e);
-                java.io.StringWriter sw = new java.io.StringWriter();
-                e.printStackTrace(new java.io.PrintWriter(sw));
-                BootLog.append(this, sw.toString());
-                if (stopping) break;
                 failures++;
+                // Uma linha curta na tela; stack completo so na 1a falha.
+                BootLog.status(this, "Erro ao ligar a VPS: " + e.getMessage()
+                        + " (tentativa " + failures + ", tentando de novo…)");
+                if (failures == 1) {
+                    java.io.StringWriter sw = new java.io.StringWriter();
+                    e.printStackTrace(new java.io.PrintWriter(sw));
+                    BootLog.append(this, sw.toString());
+                }
+                if (stopping) break;
                 updateNotification("Erro ao ligar a VPS: " + e.getMessage());
-                try { Thread.sleep(Math.min(30000, 3000L * failures)); }
+                try { Thread.sleep(Math.min(60000, 5000L * failures)); }
                 catch (InterruptedException ie) { break; }
             }
         }
