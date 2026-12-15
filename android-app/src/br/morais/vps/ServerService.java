@@ -69,6 +69,7 @@ public class ServerService extends Service {
 
     private void runLoop() {
         int failures = 0;
+        boolean repairTried = false;
         while (!stopping) {
             try {
                 BootLog.status(this, "Ligando a VPS (arquitetura "
@@ -78,7 +79,18 @@ public class ServerService extends Service {
                     if (msg.contains("%")) BootLog.progress(this, msg);
                     else BootLog.status(this, msg);
                 });
-                selfTestNode();
+                try {
+                    selfTestNode();
+                } catch (Exception testFail) {
+                    // Node invalido (arch errada/corrompido): repara UMA
+                    // vez reextraindo o bootstrap certo; sem loop.
+                    if (repairTried) throw testFail;
+                    repairTried = true;
+                    BootLog.status(this, "Ambiente invalido, reparando uma vez...");
+                    Bootstrap.invalidateEnv(this);
+                    Bootstrap.ensure(this, msg -> BootLog.status(this, msg));
+                    selfTestNode();
+                }
                 BootLog.status(this, "Ambiente OK. Subindo o servidor...");
                 startNode();
                 updateNotification("VPS rodando neste aparelho — painel em localhost:" + PORT);
@@ -118,7 +130,7 @@ public class ServerService extends Service {
                 Log.e(TAG, "falha ao subir servidor", e);
                 failures++;
                 // Uma linha curta na tela; stack completo so na 1a falha.
-                BootLog.status(this, "Erro ao ligar a VPS: " + e.getMessage()
+                BootLog.status(this, "Erro ao ligar a VPS: " + shortMsg(e)
                         + " (tentativa " + failures + ", tentando de novo…)");
                 if (failures == 1) {
                     java.io.StringWriter sw = new java.io.StringWriter();
@@ -126,7 +138,7 @@ public class ServerService extends Service {
                     BootLog.append(this, sw.toString());
                 }
                 if (stopping) break;
-                updateNotification("Erro ao ligar a VPS: " + e.getMessage());
+                updateNotification("Erro ao ligar a VPS: " + shortMsg(e));
                 try { Thread.sleep(Math.min(60000, 5000L * failures)); }
                 catch (InterruptedException ie) { break; }
             }
@@ -288,6 +300,12 @@ public class ServerService extends Service {
                     + p.exitValue() + "): " + text);
         }
         BootLog.append(this, "Autoteste OK: node " + text);
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage() == null ? e.toString() : e.getMessage();
+        m = m.replaceAll("\\s+", " ").trim();
+        return m.length() > 160 ? m.substring(0, 160) + "…" : m;
     }
 
     private void startNode() throws Exception {

@@ -68,13 +68,21 @@ public final class Bootstrap {
         File usr = prefix(ctx);
         File marker = new File(usr, ".bootstrap-version");
         String installed = readSmall(marker);
-        if (!BOOTSTRAP_VERSION.equals(installed) || !new File(usr, "bin/node").exists()) {
+        // Marcador antigo nao guardava a arquitetura: APK arm64 instalado
+        // por cima de ambiente arm32 (ou vice-versa) era aceito e o node
+        // morria "linker64 inaccessible / syntax error" em loop. Valida
+        // o ELF de verdade (magic + e_machine da arch deste APK).
+        boolean envOk = envValid(usr, arch);
+        boolean markerOk = (BOOTSTRAP_VERSION + ":" + arch).equals(installed)
+                || (BOOTSTRAP_VERSION.equals(installed) && envOk);
+        if (!markerOk || !envOk) {
+            if (!envOk) progress.onProgress("Ambiente invalido, reparando...");
             File tmp = new File(ctx.getFilesDir(), "usr.tmp");
             // Reaproveita extracao completa de uma tentativa anterior:
             // se a troca falhou, o proximo boot NAO reextrai 9 mil arquivos.
-            boolean tmpReady = BOOTSTRAP_VERSION.equals(
+            boolean tmpReady = (BOOTSTRAP_VERSION + ":" + arch).equals(
                     readSmall(new File(tmp, ".bootstrap-version")))
-                    && new File(tmp, "bin/node").exists();
+                    && envValid(tmp, arch);
             if (!tmpReady) {
                 progress.onProgress("Preparando o ambiente… 0%");
                 deleteTree(tmp);
@@ -94,13 +102,14 @@ public final class Bootstrap {
                 fixTextConfigs(tmp, usr.getAbsolutePath());
                 // Marcador DENTRO do tmp, antes da troca: se o app morrer
                 // no meio, o proximo boot reaproveita ou reextrai limpo.
-                writeSmall(new File(tmp, ".bootstrap-version"), BOOTSTRAP_VERSION);
+                writeSmall(new File(tmp, ".bootstrap-version"), BOOTSTRAP_VERSION + ":" + arch);
             }
             progress.onProgress("Preparando o ambiente… 100%");
             swapPrefix(ctx, tmp, usr);
             File node = new File(usr, "bin/node");
-            if (!node.exists()) throw new IOException(
-                    "Ambiente extraido mas bin/node nao existe (arquitetura " + arch + ")");
+            if (!envValid(usr, arch)) throw new IOException(
+                    "Ambiente reparado mas node invalido para " + arch
+                    + ". Instale o morais-vps-" + arch + ".apk");
             node.setExecutable(true, false);
             for (String b : new String[]{"bin/bash", "bin/python3", "bin/git", "bin/sh"}) {
                 File f = new File(usr, b);
@@ -146,6 +155,36 @@ public final class Bootstrap {
         for (String d : new String[]{"data", "projects", "logs", ".vps"}) {
             new File(vps, d).mkdirs();
         }
+    }
+
+    /** Node/bash sao ELF da arquitetura esperada? Script, binario de
+     *  outra arch ou arquivo cortado = invalido (reextrai). */
+    static boolean envValid(File usr, String arch) {
+        return elfValid(new File(usr, "bin/node"), arch, 5_000_000)
+                && elfValid(new File(usr, "bin/bash"), arch, 100_000);
+    }
+
+    private static boolean elfValid(File f, String arch, long minSize) {
+        try {
+            File real = f.getCanonicalFile();
+            if (!real.isFile() || real.length() < minSize) return false;
+            byte[] h = new byte[20];
+            try (InputStream in = new FileInputStream(real)) {
+                if (in.read(h) < 20) return false;
+            }
+            if (h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return false;
+            int machine = (h[18] & 0xff) | ((h[19] & 0xff) << 8);
+            int expected = "aarch64".equals(arch) ? 183
+                    : "arm".equals(arch) ? 40
+                    : "x86_64".equals(arch) ? 62 : 3;
+            return machine == expected;
+        } catch (Exception e) { return false; }
+    }
+
+    /** Forca reextracao no proximo ensure (autoteste falhou). */
+    public static void invalidateEnv(Context ctx) {
+        deleteQuiet(new File(prefix(ctx), ".bootstrap-version"));
+        deleteTree(new File(ctx.getFilesDir(), "usr.tmp"));
     }
 
     private static String apkVersion(Context ctx) {
