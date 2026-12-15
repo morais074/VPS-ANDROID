@@ -65,7 +65,7 @@ const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
-const APP_VERSION = 'v1.1';
+const APP_VERSION = 'v1.1.1';
 const BOOT_ID = require('crypto').randomBytes(8).toString('hex');
 function codeCommitShort(){try{return fs.readFileSync(path.join(ROOT,'.code-commit'),'utf8').trim().slice(0,12)||null}catch(e){return null}}
 
@@ -315,12 +315,12 @@ function listProjects() {
     const pid = readPid(name);
     const online = isAlive(pid);
     const st = projectRunner.readState(name) || {};
-    const busy = ['instalando', 'compilando', 'ligando', 'reparando', 'baixando'].includes(st.phase);
+    const busy = ['instalando', 'compilando', 'ligando', 'reparando', 'baixando', 'atualizando', 'atualizando'].includes(st.phase);
     // Clone incompleto (1 MB, sem nada que ligue) é detectado sozinho:
     // o painel mostra "Incompleto" + botão Reparar, sem erro técnico.
     const info = projectRunner.inspect(path.join(PROJECTS_DIR, name));
     const incomplete = !online && !busy && info.incomplete;
-    const repo = incomplete ? projectRepo(name) : null;
+    const repo = projectRepo(name);
     return {
       name,
       online,
@@ -334,6 +334,7 @@ function listProjects() {
         : (!online && st.phase === 'erro' ? (st.error || null) : null),
       incomplete,
       repairAvailable: incomplete && Boolean(repo),
+      updateAvailable: Boolean(repo),
       nested: info.nested || null,
       port: st.port || null,
       pid: online ? pid : null,
@@ -594,9 +595,11 @@ function cloneWithProgress(name, cloneUrl, destDir, token, phase) {
 }
 
 const repairingProjects = new Set();
-function repairProject(name) {
+function repairProject(name, opts) {
+  const o = opts || {};
+  const phase = o.phase || 'reparando';
   if (repairingProjects.has(name)) {
-    return { ok: true, phase: 'reparando', alreadyRunning: true,
+    return { ok: true, phase, alreadyRunning: true,
       message: 'Baixando de novo…' };
   }
   const dir = path.join(PROJECTS_DIR, name);
@@ -607,15 +610,17 @@ function repairProject(name) {
   const token = getGithubToken();
   const cloneUrl = githubCloneUrl(repo, token);
   repairingProjects.add(name);
-  projectRunner.writeState(name, { phase: 'reparando', error: null });
+  projectRunner.writeState(name, { phase, error: null });
   projectRunner.appendLog(name,
-    '\n[' + new Date().toISOString() + '] Reparando: baixando ' + repo + ' de novo…\n');
+    '\n[' + new Date().toISOString() + '] ' +
+    (phase === 'atualizando' ? 'Atualizando projeto: baixando ' : 'Reparando: baixando ') +
+    repo + ' de novo…\n');
   (async () => {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const tmpDir = path.join(DATA_DIR, 'repair-tmp', name + '-' + stamp);
     const backupDir = path.join(DATA_DIR, 'project-backups', name + '-' + stamp);
     try {
-      const cloneErr = await cloneWithProgress(name, cloneUrl, tmpDir, token, 'reparando');
+      const cloneErr = await cloneWithProgress(name, cloneUrl, tmpDir, token, phase);
       if (cloneErr) throw new Error(cloneErr);
       const info = projectRunner.inspect(tmpDir);
       if (info.incomplete) throw new Error('o repositório baixado também não tem como ligar');
@@ -626,10 +631,30 @@ function repairProject(name) {
             fs.copyFileSync(path.join(dir, f), path.join(tmpDir, f));
           }
         }
-        const oldData = path.join(dir, 'data');
-        if (fs.existsSync(oldData) && !fs.existsSync(path.join(tmpDir, 'data'))) {
-          fs.cpSync(oldData, path.join(tmpDir, 'data'), { recursive: true });
+        // Dados locais NUNCA se perdem na atualizacao (excluir e que apaga):
+        // server-data.json da Fabrica, data/, .data/ e uploads/ locais.
+        for (const keep of ['server-data.json', 'data', '.data', 'uploads']) {
+          const src = path.join(dir, keep);
+          const dst = path.join(tmpDir, keep);
+          if (!fs.existsSync(src)) continue;
+          if (keep === 'server-data.json') {
+            // O do aparelho (contas/estado) vence o que vier do repo.
+            fs.copyFileSync(src, dst);
+          } else if (!fs.existsSync(dst)) {
+            fs.cpSync(src, dst, { recursive: true });
+          }
         }
+        // node_modules reaproveitado se as dependencias nao mudaram:
+        // atualizar nao reinstala tudo de novo no aparelho fraco.
+        try {
+          const samePkg = fs.readFileSync(path.join(dir, 'package.json'), 'utf8') ===
+            fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8');
+          const nm = path.join(dir, 'node_modules');
+          if (samePkg && fs.existsSync(nm) &&
+              !fs.existsSync(path.join(tmpDir, 'node_modules'))) {
+            fs.renameSync(nm, path.join(tmpDir, 'node_modules'));
+          }
+        } catch (e) {}
       } catch (e) {}
       fs.mkdirSync(path.dirname(backupDir), { recursive: true });
       fs.renameSync(dir, backupDir);
@@ -648,19 +673,37 @@ function repairProject(name) {
       dirSizeCache.delete(dir);
       projectRunner.writeState(name, { phase: 'parado', error: null });
       projectRunner.appendLog(name,
-        '[' + new Date().toISOString() + '] Reparado. Pasta antiga guardada em backup.\n');
+        '[' + new Date().toISOString() + '] ' +
+        (phase === 'atualizando' ? 'Projeto atualizado (versão pronta, sem compilar aqui).'
+          : 'Reparado.') + ' Pasta antiga guardada em backup.\n');
+      if (o.startAfter) {
+        const r = await startProject(name);
+        if (r && r.error) {
+          projectRunner.writeState(name, { phase: 'erro', error: r.error });
+        }
+      }
     } catch (e) {
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (err) {}
       const detail = token ? String(e.message || e).split(token).join('***') : String(e.message || e);
       projectRunner.appendLog(name,
         '[' + new Date().toISOString() + '] Reparar falhou: ' + detail + '\n');
       projectRunner.writeState(name, { phase: 'erro',
-        error: 'Não consegui baixar de novo. Confira a conexão e toque em Reparar outra vez.' });
+        error: 'Não consegui baixar de novo. Confira a conexão e toque em Atualizar projeto outra vez.' });
     } finally {
       repairingProjects.delete(name);
     }
   })().catch(() => {});
-  return { ok: true, phase: 'reparando', message: 'Baixando de novo…' };
+  return { ok: true, phase, message: phase === 'atualizando'
+    ? 'Atualizando projeto — baixando a versão pronta…' : 'Baixando de novo…' };
+}
+function stopProjectProcess(name) {
+  projectRunner.cancel(name);
+  const pid = readPid(name);
+  if (pid && isAlive(pid)) {
+    try { process.kill(-pid, 'SIGTERM'); } catch (e) { try { process.kill(pid, 'SIGTERM'); } catch (e2) {} }
+    setTimeout(() => { try { if (isAlive(pid)) process.kill(-pid, 'SIGKILL'); } catch (e) {} }, 1500);
+  }
+  try { fs.unlinkSync(pidFile(name)); } catch (e) {}
 }
 
 // ---------- módulos v5: sistema, workspace, git, banco, atualização ----------
@@ -1582,7 +1625,7 @@ const server = http.createServer(async (req, res) => {
         message: repo ? 'Baixando projeto…' : 'Projeto adicionado' });
     }
 
-    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair|delete)$/);
+    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair|refresh|delete)$/);
     if (m) {
       const name = decodeURIComponent(m[1]);
       const action = m[2];
@@ -1597,6 +1640,18 @@ const server = http.createServer(async (req, res) => {
       if (action === 'start' && req.method === 'POST') {
         const existing = readPid(name);
         if (isAlive(existing)) return send(res, 200, { ok: true, pid: existing, alreadyRunning: true });
+        // Projeto com build e sem dist pronto (clone antigo da Fábrica):
+        // NUNCA compilar no aparelho fraco — baixa a versão pronta do
+        // repositório (dist pré-compilado) e liga sozinho depois.
+        const plan0 = projectRunner.plan(dir);
+        if (plan0.needsBuild && projectRepo(name)) {
+          const r = repairProject(name, { phase: 'atualizando', startAfter: true });
+          if (!r.error) {
+            audit(authUser, 'project_update', name, 'ok', 'baixando versão pronta antes de ligar');
+            return send(res, 202, { ok: true, phase: 'atualizando',
+              message: 'Baixando a versão pronta do projeto (sem compilar aqui) e ligando…' });
+          }
+        }
         const r = await startProject(name);
         if (r.error) {
           audit(authUser, 'project_start', name, 'error', r.error);
@@ -1615,6 +1670,20 @@ const server = http.createServer(async (req, res) => {
           return send(res, 400, { error: r.error });
         }
         audit(authUser, 'project_repair', name, 'ok', 'baixando de novo');
+        return send(res, 202, r);
+      }
+      if (action === 'refresh' && req.method === 'POST') {
+        if (!projectRepo(name)) {
+          return send(res, 400, { error: 'Projeto sem repositório ligado. Exclua e adicione de novo com o link.' });
+        }
+        const wasOnline = isAlive(readPid(name));
+        if (wasOnline) stopProjectProcess(name);
+        const r = repairProject(name, { phase: 'atualizando', startAfter: wasOnline });
+        if (r.error) {
+          audit(authUser, 'project_update', name, 'error', r.error);
+          return send(res, 400, { error: r.error });
+        }
+        audit(authUser, 'project_update', name, 'ok', 'baixando versão pronta');
         return send(res, 202, r);
       }
       if (action === 'stop' && req.method === 'POST') {
@@ -1904,7 +1973,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith('.')) continue;
       const st = projectRunner.readState(e.name) || {};
-      const busyPhases = ['reparando', 'baixando', 'instalando', 'compilando', 'ligando'];
+      const busyPhases = ['reparando', 'baixando', 'atualizando', 'instalando', 'compilando', 'ligando'];
       if (busyPhases.includes(st.phase) && !repairingProjects.has(e.name)
           && !(st.pid && isAlive(st.pid))) {
         const msg = st.phase === 'reparando' || st.phase === 'baixando'

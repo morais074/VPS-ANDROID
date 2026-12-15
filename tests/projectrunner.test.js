@@ -286,5 +286,11 @@ const keepAlive=setInterval(()=>{},1000);
   ok('erro completo com motivo', /error during build/.test(cleanErr) &&
     /lightningcss\.android-arm/.test(cleanErr));
 
+  // 17) Clone antigo sem dist: needsBuild (servidor baixa versao pronta
+  //     em vez de compilar); com dist: prebuilt, needsBuild falso.
+  ok('sem dist needsBuild', runner.plan(fab).needsBuild === true);
+  ok('com dist prebuilt sem build', runner.plan(pre).prebuilt === true &&
+    runner.plan(pre).needsBuild === false);
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

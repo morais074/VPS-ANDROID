@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Painel VPS — VPS Android</title>
 <meta name="description" content="Painel da VPS em aparelhos Android: projetos, editor, terminal, arquivos, monitor e segurança.">
 <style>
@@ -93,6 +93,16 @@ svg{display:block}
 .ic{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 .mu{color:var(--md-text-muted)}
 .mono{font-family:var(--mono);font-size:12px}
+/* Trava de zoom mobile: sem pinch/double-tap zoom na interface;
+   rolagem continua (pan-x pan-y), input 16px evita zoom automatico iOS. */
+html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
+body{touch-action:pan-x pan-y}
+button,a,input,select,textarea,label{touch-action:manipulation}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]),select,textarea{font-size:16px}
+.proj-actions{flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.proj-actions .btn{flex:1;min-height:44px;min-width:140px}
+#updateChangelog{margin:6px 0 0;padding-left:18px;font-size:13px}
+#updateChangelog li{margin:2px 0}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .small{font-size:12px}
 
@@ -555,7 +565,7 @@ body.android-island .page{padding-top:64px}
   <div class="login-card">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
+      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1.1</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
     </div>
     <h1 id="loginTitle">Entrar na VPS</h1>
     <p class="mu" id="loginSub" style="margin:6px 0 20px">Use o usuário e a senha do painel.</p>
@@ -591,7 +601,7 @@ body.android-island .page{padding-top:64px}
   <aside id="sidebar" aria-label="Navegação principal">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div class="name">VPS Android v1.1</div><div class="sub">Painel da VPS</div></div>
+      <div><div class="name">VPS Android v1.1.1</div><div class="sub">Painel da VPS</div></div>
     </div>
     <button id="collapseBtn" aria-label="Recolher menu"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>Recolher menu</span></button>
     <nav id="sidenav"></nav>
@@ -610,6 +620,7 @@ body.android-island .page{padding-top:64px}
     <div class="notice notice-info" id="updateBar" role="status">
       <div class="upd-main">
         <span id="updateText">Nova Atualização Disponível — deseja atualizar?</span>
+        <ul id="updateChangelog" hidden></ul>
         <div id="updateProgress" hidden>
           <div class="upd-prog-head"><span id="updateStage">Preparando atualização…</span><span class="num" id="updatePct"></span></div>
           <div class="upd-track" id="updateTrack" role="progressbar" aria-label="Progresso da atualização" aria-valuemin="0" aria-valuemax="100"><i id="updateFill"></i></div>
@@ -1213,7 +1224,7 @@ function updWaitServerBack(){
       const j=await r.json().catch(()=>({}));
       /* So recarrega quando o boot e NOVO (bootId diferente) ou depois
          de ver o servidor cair e voltar. Antes recarregava no servidor
-         velho ainda de pe e mostrava a versao antiga (v1.1 nao aparecia). */
+         velho ainda de pe e mostrava a versao antiga (v1.1.1 nao aparecia). */
       const isNew=j.bootId&&updBootBefore&&j.bootId!==updBootBefore;
       if((r.ok||r.status===401)&&(isNew||sawDown||!updBootBefore)){
         aviso('Atualização aplicada'+(j.appVersion?' — VPS Android '+j.appVersion:'')+'. Recarregando…');
@@ -1250,13 +1261,26 @@ async function updPollLoop(){
     await new Promise(r=>setTimeout(r,500));
   }
 }
+function renderChangelog(list){
+  const ul=$('updateChangelog');if(!ul)return;
+  clear(ul);
+  const items=(Array.isArray(list)?list:[]).filter(Boolean).slice(0,5);
+  for(const s of items)ul.appendChild(el('li',null,s));
+  ul.hidden=!items.length;
+}
 async function checkUpdateBanner(){
   if(updateDismissed||updPolling)return;
   try{
     const d=await api('/api/update/status');
     if(d&&d.progress&&d.progress.active){updRender(d.progress);updPollLoop();return}
     if(d&&d.updateAvailable){
-      $('updateText').textContent='Nova Atualização Disponível — deseja atualizar?';
+      /* O que foi corrigido SEMPRE na frente da versao. */
+      const items=(d.changelog&&d.changelog.length)?d.changelog
+        :((d.result&&d.result.changelog)||[]);
+      $('updateText').textContent=items.length
+        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.1), deseja atualizar?'
+        :'Nova Atualização Disponível (v1.1.1) — deseja atualizar?';
+      renderChangelog(items);
       $('updateBar').classList.add('show');
     }else $('updateBar').classList.remove('show');
   }catch(e){$('updateBar').classList.remove('show')}
@@ -1286,7 +1310,7 @@ async function loadProjectsCache(){
     // status e projects são independentes: em paralelo, não um atrás do outro
     const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
     statusCache=st;
-    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,nested:p.nested||null,progress:p.progress||null}));
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,updateAvailable:!!p.updateAvailable,nested:p.nested||null,progress:p.progress||null}));
     online(statusCache.hostname,statusCache.version);
     const on=projects.filter(x=>x.online).length;
     const busyP=projects.find(x=>x.busy);
@@ -1305,7 +1329,7 @@ async function loadProjectsCache(){
 let projPollTimer=null;
 function projProgText(p){
   const pr=p.progress||{};
-  const stage=pr.stageLabel||({instalando:'Instalando dependências',compilando:'Compilando',ligando:'Ligando',reparando:'Baixando de novo',baixando:'Baixando'})[p.phase]||'Trabalhando';
+  const stage=pr.stageLabel||({instalando:'Instalando dependências',compilando:'Compilando',ligando:'Ligando',reparando:'Baixando de novo',baixando:'Baixando',atualizando:'Atualizando projeto'})[p.phase]||'Trabalhando';
   const step=pr.stepTotal>1?' • etapa '+pr.stepIndex+' de '+pr.stepTotal:'';
   return {stage:stage+step,percent:typeof pr.percent==='number'?Math.max(0,Math.min(100,Math.round(pr.percent))):null,detail:pr.detail||''};
 }
@@ -1368,7 +1392,7 @@ function projectRow(p,full){
   const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
   const nameBtn=el('button',null,p.name);nameBtn.style.cssText='background:none;border:0;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0;text-align:left';nameBtn.setAttribute('aria-expanded','false');
   title.appendChild(nameBtn);
-  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',reparando:'Baixando de novo…',baixando:'Baixando…',incompleto:'Incompleto',erro:'Erro'};
+  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',reparando:'Baixando de novo…',baixando:'Baixando…',atualizando:'Atualizando…',incompleto:'Incompleto',erro:'Erro'};
   title.appendChild(pill(p.online?'pill-ok':((p.phase==='erro'||p.phase==='incompleto')?'pill-err':(p.busy?'pill-info':'pill-mut')),p.online?'Online':(phaseLabel[p.phase]||'Parado')));
   info.appendChild(title);
   info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device+(p.online&&p.port?' • porta '+p.port:'')));
@@ -1419,9 +1443,37 @@ function projectRow(p,full){
   }
   const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!(p.online||p.busy)));
   sw.setAttribute('aria-label','Ligar '+p.name);
-  if(p.incomplete||p.phase==='reparando'||p.phase==='baixando'){sw.disabled=true;sw.style.opacity='.4'}
+  if(p.incomplete||p.phase==='reparando'||p.phase==='baixando'||p.phase==='atualizando'){sw.disabled=true;sw.style.opacity='.4'}
   sw.addEventListener('click',()=>toggleProject(p,sw));
   row.appendChild(sw);
+  /* Acoes SEMPRE visiveis no cartao (sem expandir): atualizar o projeto
+     (baixa a versao pronta, sem compilar aqui) e excluir. */
+  const quick=el('div','proj-actions');
+  if(p.updateAvailable){
+    const upBtn=btn('Atualizar projeto','btn-sm btn-p',async()=>{
+      upBtn.disabled=true;upBtn.textContent='Atualizando…';
+      try{const r=await api('/api/projects/'+encodeURIComponent(p.name)+'/refresh',{method:'POST'});
+        aviso(r.message||'Atualizando projeto…');p.phase='atualizando';p.busy=true;p.error=null;
+        ensureProjectPoll();
+      }catch(e){upBtn.disabled=false;upBtn.textContent='Atualizar projeto';if(e.code!==401)aviso(errText(e))}
+    });
+    quick.appendChild(upBtn);
+  }
+  const delQuick=btn('Excluir','btn-sm btn-danger',async()=>{
+    const typed=await promptDlg('Excluir '+p.name,'Isso para o processo e apaga a pasta e os dados de '+p.name+' deste aparelho. Não tem volta. Digite o nome do projeto para confirmar:');
+    if(typed==null)return;
+    if(typed.trim()!==p.name){aviso('Nome não confere — nada foi apagado.');return}
+    delQuick.disabled=true;delQuick.textContent='Excluindo…';
+    try{
+      await postJson('/api/projects/'+encodeURIComponent(p.name)+'/delete',{confirm:true,confirmName:p.name});
+      projects=projects.filter(x=>x.name!==p.name);
+      aviso(p.name+' excluído.');
+      await loadProjectsCache();
+      if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+    }catch(e){delQuick.disabled=false;delQuick.textContent='Excluir';if(e.code!==401)aviso('Não consegui excluir: '+errText(e))}
+  });
+  quick.appendChild(delQuick);
+  row.appendChild(quick);
   /* 2) expandir o próprio cartão em vez de trocar de tela. */
   const detail=el('div','proj-detail');detail.style.display='none';
   detail.appendChild(el('p','mu',(p.online?'Online':'Parado')+' • '+(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device));
@@ -1551,7 +1603,7 @@ function renderInicio(box,staleAt){
 }
 LOADERS.inicio=async()=>{
   const sec=$('inicio');clear(sec);
-  pageHead(sec,'Painel da VPS • VPS Android v1.1','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  pageHead(sec,'Painel da VPS • VPS Android v1.1.1','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
   const box=el('div');sec.appendChild(box);
   const staleAt=hydrateProjectsCache();
   if(staleAt)renderInicio(box,staleAt);else loadingBox(box);
@@ -3112,7 +3164,7 @@ function segControl(key,options){
 let conns={github:{connected:false},stripe:{connected:false}};
 LOADERS.ajustes=async()=>{
   const sec=$('ajustes');clear(sec);
-  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1 — aparência, atualizações, chaves de IA, conexões e sessão.');
+  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1.1 — aparência, atualizações, chaves de IA, conexões e sessão.');
   const aparencia=card('Aparência');
   const r1=el('div','row');r1.appendChild(el('span','grow','Tema'));
   r1.appendChild(segControl('t',[['','Automático'],['light','Branco'],['dark','Preto']]));aparencia.appendChild(r1);
@@ -3144,6 +3196,12 @@ LOADERS.ajustes=async()=>{
         ['Como atualiza','Dentro do app, sem reinstalar e sem perder dados']
       ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
       updBox.appendChild(tableWrap(['Item','Valor'],rows,true));
+      if(d.changelog&&d.changelog.length){
+        updBox.appendChild(el('p',null,'Corrigido nesta versão (v1.1.1):'));
+        const ul=el('ul');ul.style.cssText='margin:4px 0 0;padding-left:18px';
+        d.changelog.slice(0,5).forEach(s=>ul.appendChild(el('li',null,s)));
+        updBox.appendChild(ul);
+      }
       if(d.updateAvailable){
         const b=btn('Atualizar agora','btn-p',()=>{updateDismissed=false;$('updateBar').classList.add('show');$('updateNow').click()});
         b.style.marginTop='12px';updBox.appendChild(b);

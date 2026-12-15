@@ -94,8 +94,10 @@ public final class UpdateChecker {
                         String key = "release:" + tag;
                         if (assetUrl != null && !assetUrl.isEmpty()
                                 && (manual || !key.equals(prefs.getString("dismissed_update", "")))) {
+                            String body = rel.optString("body", "").trim();
                             cb.onUpdate("Nova Atualização Disponível",
-                                    "Versão " + tag + " do app disponível (instalada: " + installed
+                                    (body.isEmpty() ? "" : "Corrigido nesta versão:\n" + body + "\n\n")
+                                            + "Versão " + tag + " do app disponível (instalada: " + installed
                                             + ").\n\nDeseja atualizar? O app baixa e abre o instalador; "
                                             + "seus dados, projetos e conexões ficam.",
                                     assetUrl, key);
@@ -125,7 +127,8 @@ public final class UpdateChecker {
                     String key = "commit:" + sha;
                     if (manual || !key.equals(prefs.getString("dismissed_update", ""))) {
                         cb.onUpdate("Nova Atualização Disponível",
-                                "Uma nova versão está pronta."
+                                (msg.isEmpty() ? "Uma nova versão está pronta."
+                                        : "Corrigido nesta versão: " + msg)
                                         + "\n\nDeseja atualizar? Atualiza dentro do app, "
                                         + "sem reinstalar e sem perder dados.",
                                 null, key);

@@ -72,5 +72,21 @@ function makeRemote(marker) {
     return i < chunks.length ? { done: false, value: new Uint8Array(chunks[i++]) } : { done: true };
   } }) } });
   ok(snaps.every((p) => !(p.bytesDownloaded > 0 && p.percent === 0)), 'nunca 0% depois de baixar bytes');
+  // Changelog limpo na frente da versao (sem origem/prefixo/hash)
+  const cl = update._test.cleanChangelog([
+    'fix: botão excluir visível no cartão',
+    'Merge branch main',
+    'Atualizar projeto baixa versão pronta sem compilar',
+  ], 'tok');
+  ok(cl.length === 2 && /Botão excluir/.test(cl[0]), 'changelog limpo e legível');
+  const panel = fs.readFileSync(path.join(__dirname, '..', 'panel', 'index.html'), 'utf8');
+  ok(/maximum-scale=1, user-scalable=no/.test(panel), 'viewport trava zoom');
+  ok(/touch-action:manipulation/.test(panel) && /touch-action:pan-x pan-y/.test(panel),
+    'touch-action trava zoom');
+  ok(/Corrigido nesta versão/.test(panel) && /updateChangelog/.test(panel),
+    'changelog na frente da versão no banner');
+  ok(/proj-actions/.test(panel) && /Atualizar projeto/.test(panel) &&
+    panel.includes("btn('Excluir','btn-sm btn-danger'"),
+    'atualizar/excluir visíveis no cartão sem expandir');
   console.log('\n' + n + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

@@ -166,7 +166,38 @@ function publicCheck(result, token) {
   const out = { ...result };
   delete out.remote; delete out.remoteMessage; delete out.branch;
   out.error = out.error ? cleanUpdateText(out.error, token) : null;
+  out.changelog = cleanChangelog(out.changelog, token);
   return out;
+}
+// O que foi corrigido, sempre na frente da versão no banner: mensagens
+// dos commits novos, limpas (sem origem, sem hash, sem prefixo técnico).
+function cleanChangelog(list, token) {
+  const out = [];
+  for (const raw of (Array.isArray(list) ? list : [])) {
+    let s = cleanUpdateText(String(raw || '').split('\n')[0], token)
+      .replace(/^(fix|feat|chore|refactor|docs|test|build|ci)(\([^)]*\))?!?:\s*/i, '')
+      .replace(/\s+/g, ' ').trim();
+    if (!s || /^merge\b/i.test(s)) continue;
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    if (!out.includes(s)) out.push(s.slice(0, 160));
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+async function fetchChangelog(ctx, token, localHead, remoteHead) {
+  if (!remoteHead) return [];
+  try {
+    if (localHead && localHead !== remoteHead) {
+      const cmp = await ghJson(ctx, token,
+        '/repos/' + UPDATE_REPO + '/compare/' + localHead + '...' + remoteHead);
+      const msgs = (cmp.commits || []).map((c) => c.commit && c.commit.message).filter(Boolean);
+      if (msgs.length) return cleanChangelog(msgs.reverse(), token);
+    }
+    const list = await ghJson(ctx, token,
+      '/repos/' + UPDATE_REPO + '/commits?sha=' + remoteHead + '&per_page=5');
+    return cleanChangelog((Array.isArray(list) ? list : [])
+      .map((c) => c.commit && c.commit.message).filter(Boolean), token);
+  } catch (e) { return []; }
 }
 
 function runGit(cwd, args, timeoutMs) {
@@ -568,6 +599,9 @@ async function checkTarball(ctx, token) {
     result.updateAvailable = result.remoteHead !== result.localHead;
     result.behind = result.updateAvailable ? 1 : 0;
     result.behindKnown = false;
+    if (result.updateAvailable) {
+      result.changelog = await fetchChangelog(ctx, token, result.localHead, result.remoteHead);
+    }
   } catch (e) {
     result.error = friendlyUpdateError(e, token);
     result.errorDetail = cleanUpdateText(e.message, token);
@@ -966,6 +1000,10 @@ async function checkUpdate(ctx) {
       result.error = 'nenhuma versão publicada ainda';
     }
     result.updateAvailable = result.behind > 0;
+    if (result.updateAvailable && remoteRef) {
+      const log = await runGit(root, ['log', '--format=%s', '-5', 'HEAD..' + remoteRef]);
+      if (log.code === 0) result.changelog = cleanChangelog(log.stdout.split('\n'), token);
+    }
   } catch (e) {
     result.error = 'erro ao verificar atualização: ' + redact(e.message, token);
   }
@@ -1015,6 +1053,7 @@ function createRoutes(ctx) {
           remoteHead: lastCheck ? lastCheck.remoteHead : null,
           error: lastCheck && lastCheck.error ? cleanUpdateText(lastCheck.error, token) : null,
           mode: lastCheck ? lastCheck.mode : null,
+          changelog: lastCheck ? cleanChangelog(lastCheck.changelog, token) : [],
           result: publicCheck(lastCheck, token),
           progress: getProgress(),
         });
@@ -1233,6 +1272,6 @@ module.exports = {
   createRoutes, checkUpdate, getProgress, markHealthy,
   _test: {
     applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState,
-    getProgress, resetProgress, beginProgress, setStage, downloadCodeSparse, downloadCodeGit, downloadTarball, friendlyUpdateError, cleanUpdateText,
+    getProgress, resetProgress, beginProgress, setStage, downloadCodeSparse, downloadCodeGit, downloadTarball, friendlyUpdateError, cleanUpdateText, cleanChangelog, fetchChangelog,
   },
 };

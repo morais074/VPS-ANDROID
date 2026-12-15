@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.08f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         TextView sub = new TextView(this);
-        sub.setText("VPS Android v1.1");
+        sub.setText("VPS Android v1.1.1");
         sub.setTextColor(Color.parseColor("#8A847C"));
         sub.setTextSize(11);
         brand.addView(title);
@@ -426,8 +426,9 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
-        s.setSupportZoom(true);
-        s.setBuiltInZoomControls(true);
+        s.setSupportZoom(false); // trava de zoom da interface
+        s.setBuiltInZoomControls(false);
+        s.setTextZoom(100);
         s.setDisplayZoomControls(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setMediaPlaybackRequiresUserGesture(false);

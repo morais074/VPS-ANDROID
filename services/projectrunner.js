@@ -485,7 +485,8 @@ function createProjectRunner(ctx) {
       return { error: 'Projeto incompleto. Toque em Reparar para baixar de novo.',
         code: 'PROJETO_INCOMPLETO', incomplete: true };
     }
-    return { steps, start, root, nested: info.nested };
+    return { steps, start, root, nested: info.nested, prebuilt,
+      needsBuild: steps.some((s) => s.phase === 'compilando') };
   }
 
   // Roda um passo (install/build) até o fim. Nunca lança.
