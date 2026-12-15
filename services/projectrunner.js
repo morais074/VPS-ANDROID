@@ -52,11 +52,28 @@ function createProjectRunner(ctx) {
       return data.slice(-(maxChars || 4000));
     } catch (e) { return ''; }
   }
+  // Erro limpo e completo: vite/npm despejam ANSI (foto 2026-12-14
+  // 23:35: "[31merror during build:" truncado, sem o motivo). Remove
+  // escape, junta o bloco do erro (a linha do erro + as seguintes,
+  // onde mora o motivo de verdade) até 600 chars.
+  function stripAnsi(text) {
+    return String(text || '')
+      .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '')
+      .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '')
+      .replace(/\[\d{1,3}(;\d{1,3})*m/g, '')
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
+  }
   function lastErrorLine(name) {
-    const lines = logTail(name, 8000).split('\n').map((l) => l.trim()).filter(Boolean);
+    const lines = stripAnsi(logTail(name, 16000)).split('\n')
+      .map((l) => l.trim()).filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i--) {
       if (/error|erro|falha|exception|not found|ENOENT|EADDRINUSE/i.test(lines[i])) {
-        return lines[i].slice(0, 300);
+        const block = [lines[i]];
+        for (let j = i + 1; j < lines.length && block.join(' ').length < 600; j++) {
+          if (/^npm (notice|error)|saiu com código/.test(lines[j])) break;
+          block.push(lines[j]);
+        }
+        return block.join(' ').slice(0, 600);
       }
     }
     return lines.length ? lines[lines.length - 1].slice(0, 300) : '';
@@ -416,17 +433,24 @@ function createProjectRunner(ctx) {
       catch (e) { return { error: 'package.json inválido. Toque em Reparar.', code: 'PKG_INVALIDO' }; }
     }
     const steps = [];
+    // dist pré-compilado válido = caminho definitivo em aparelho fraco:
+    // a Fábrica compila aqui (PC/VM), o dist sobe no repo e o Redmi só
+    // instala dependência de produção e liga — nunca compila no aparelho.
+    const prebuilt = !!(pkg && pkg.scripts && pkg.scripts.build && validDist(root));
     if (pkg) {
-      const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-      if (Object.keys(deps).length && missingDeps(root, pkg).length) {
-        const npm = npmCmd(['install', '--no-audit', '--no-fund']);
+      const deps = prebuilt ? { ...(pkg.dependencies || {}) }
+        : { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+      const missing = Object.keys(deps).filter(
+        (d) => !fs.existsSync(path.join(root, 'node_modules', d, 'package.json')));
+      if (Object.keys(deps).length && missing.length) {
+        const npm = npmCmd(prebuilt
+          ? ['install', '--omit=dev', '--no-audit', '--no-fund']
+          : ['install', '--no-audit', '--no-fund']);
         if (npm.error) return npm;
         steps.push({ phase: 'instalando', label: 'Instalando dependências (npm install)', ...npm });
       }
-      // dist pré-compilado válido (index.html de verdade) pula o build:
-      // é o caminho rápido em aparelho fraco. Pasta dist vazia/cortada
-      // não conta — compila.
-      if (pkg.scripts && pkg.scripts.build && !validDist(root)) {
+      // Pasta dist vazia/cortada não conta — compila.
+      if (pkg.scripts && pkg.scripts.build && !prebuilt) {
         const npm = npmCmd(['run', 'build']);
         if (npm.error) return npm;
         const step = { phase: 'compilando', label: 'Compilando (npm run build)', ...npm };
@@ -442,6 +466,12 @@ function createProjectRunner(ctx) {
     }
     let start = null;
     if (has('start.sh')) start = { cmd: prefixBin('bash'), args: ['start.sh'] };
+    // Prebuilt ou start via tsx/.ts (devDependency, não instalada com
+    // --omit=dev): liga direto no server-app.js com o node do prefixo.
+    else if (has('server-app.js') && (prebuilt ||
+        (pkg && pkg.scripts && /\btsx\b|\.ts\b/.test(pkg.scripts.start || '')))) {
+      start = { cmd: process.execPath, args: ['server-app.js'] };
+    }
     else if (pkg && pkg.scripts && pkg.scripts.start) {
       start = npmCmd(['start']);
       if (start.error) return start;
@@ -503,7 +533,7 @@ function createProjectRunner(ctx) {
         logFd = fs.openSync(logFile(name), 'a');
         child = spawn(step.cmd, step.args, {
           cwd: dir, stdio: ['ignore', logFd, logFd],
-          env: { ...baseEnv, CI: '1', FORCE_COLOR: '0',
+          env: { ...baseEnv, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1', TERM: 'dumb',
             NODE_OPTIONS: nodeOpts, GOMAXPROCS: '2',
             UV_THREADPOOL_SIZE: '2', npm_config_jobs: '2' },
         });
@@ -532,7 +562,7 @@ function createProjectRunner(ctx) {
         const lines = buf.split(/[\r\n]+/);
         buf = lines.pop() || '';
         for (const line of lines) {
-          const t = line.trim();
+          const t = stripAnsi(line).trim();
           if (!t) continue;
           if (step.phase === 'compilando') {
             const hit = parseBuildLine(t);
@@ -886,7 +916,7 @@ function createProjectRunner(ctx) {
     writeState(name, { phase: 'parado', error: null });
   }
 
-  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath, fixBins, parseGitProgress, parseBuildLine, countInstalled, lockTotal, nativeNeeds, applyLightningWasmShim, validDist, prepareNativeFallback };
+  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath, fixBins, parseGitProgress, parseBuildLine, countInstalled, lockTotal, nativeNeeds, applyLightningWasmShim, validDist, prepareNativeFallback, stripAnsi, lastErrorLine };
 }
 
 module.exports = { createProjectRunner };

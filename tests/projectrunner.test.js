@@ -254,5 +254,37 @@ const keepAlive=setInterval(()=>{},1000);
   runner.cancel('pipe-sim');
   try { process.kill(-stPipe.pid, 'SIGKILL'); } catch (e) { try { process.kill(stPipe.pid, 'SIGKILL'); } catch (e2) {} }
 
+  // 15) Prebuilt (dist válido): só produção, sem build, start direto
+  //     no server-app.js (start via tsx é devDependency).
+  const pre = path.join(PROJECTS_DIR, 'prebuilt');
+  fs.mkdirSync(path.join(pre, 'dist', 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(pre, 'package.json'), JSON.stringify({
+    name: 'prebuilt',
+    scripts: { start: 'node server.ts', build: 'vite build' },
+    dependencies: { express: '^4.0.0' },
+    devDependencies: { vite: '^5.0.0', tsx: '^4.0.0' } }));
+  fs.writeFileSync(path.join(pre, 'server-app.js'), 'setInterval(()=>{},1000);\n');
+  fs.writeFileSync(path.join(pre, 'dist', 'index.html'),
+    '<html><script src="/assets/app-abc.js"></script></html>');
+  fs.writeFileSync(path.join(pre, 'dist', 'assets', 'app-abc.js'), 'console.log(1)');
+  const prePlan = runner.plan(pre);
+  ok('prebuilt pula build', !prePlan.steps.some((s) => s.phase === 'compilando'));
+  ok('prebuilt instala só produção', prePlan.steps.length === 1 &&
+    prePlan.steps[0].args.includes('--omit=dev'));
+  ok('prebuilt liga direto server-app.js',
+    prePlan.start.args[0] === 'server-app.js');
+  // devDeps ausentes não forçam install quando produção já está lá
+  fs.mkdirSync(path.join(pre, 'node_modules', 'express'), { recursive: true });
+  fs.writeFileSync(path.join(pre, 'node_modules', 'express', 'package.json'), '{}');
+  ok('prebuilt sem devDeps não instala', runner.plan(pre).steps.length === 0);
+
+  // 16) Erro limpo e completo: ANSI fora, motivo junto (foto 23:35).
+  runner.appendLog('prebuilt',
+    '\x1b[31merror during build:\x1b[39m\nCannot find module lightningcss.android-arm.node\n');
+  const cleanErr = runner.lastErrorLine('prebuilt');
+  ok('erro sem ANSI', !/\x1b|\[31m/.test(cleanErr));
+  ok('erro completo com motivo', /error during build/.test(cleanErr) &&
+    /lightningcss\.android-arm/.test(cleanErr));
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
