@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
         title.setLetterSpacing(0.08f);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         TextView sub = new TextView(this);
-        sub.setText("VPS Android");
+        sub.setText("VPS Android v1.1");
         sub.setTextColor(Color.parseColor("#8A847C"));
         sub.setTextSize(11);
         brand.addView(title);

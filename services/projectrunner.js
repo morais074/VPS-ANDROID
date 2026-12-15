@@ -207,7 +207,23 @@ function createProjectRunner(ctx) {
         has('@tailwindcss/oxide-wasm32-wasi');
       if (!present) needs.oxide = { version: oxVer };
     }
-    needs.any = !!(needs.lightning || needs.oxide);
+    // esbuild (Go) e rollup tambem sao binario por plataforma: se o
+    // pacote da plataforma nao veio no install, o vite morre no build
+    // (esbuild sem binario / rollup native binding). android-arm existe
+    // pros dois (@esbuild/android-arm, @rollup/rollup-android-arm-eabi).
+    needs.extra = [];
+    const esbVer = pkgVersion(root, 'esbuild');
+    if (esbVer && !has(path.join('@esbuild', platform + '-' + arch))) {
+      needs.extra.push('@esbuild/' + platform + '-' + arch + '@' + esbVer);
+    }
+    const rollVer = pkgVersion(root, 'rollup');
+    if (rollVer) {
+      const rollSuffix = suffix === 'android-arm' ? 'android-arm-eabi' : suffix;
+      if (!has(path.join('@rollup', 'rollup-' + rollSuffix))) {
+        needs.extra.push('@rollup/rollup-' + rollSuffix + '@' + rollVer);
+      }
+    }
+    needs.any = !!(needs.lightning || needs.oxide || needs.extra.length);
     return needs;
   }
   // Aponta o lightningcss pro pacote WASM (mesma API: transform/Features).
@@ -234,7 +250,16 @@ function createProjectRunner(ctx) {
   function validDist(root) {
     try {
       const f = path.join(root, 'dist', 'index.html');
-      return fs.statSync(f).size > 0;
+      if (fs.statSync(f).size <= 0) return false;
+      // dist cortado (clone parcial) referencia asset que nao veio:
+      // ligar assim abre tela branca — compila de verdade.
+      const html = fs.readFileSync(f, 'utf8');
+      const refs = [...html.matchAll(/(?:src|href)="\/?(assets\/[^"]+)"/g)]
+        .map((m) => m[1]);
+      return refs.every((r) => {
+        try { return fs.statSync(path.join(root, 'dist', r)).size > 0; }
+        catch (e) { return false; }
+      });
     } catch (e) { return false; }
   }
 
@@ -403,7 +428,15 @@ function createProjectRunner(ctx) {
       if (pkg.scripts && pkg.scripts.build && !validDist(root)) {
         const npm = npmCmd(['run', 'build']);
         if (npm.error) return npm;
-        steps.push({ phase: 'compilando', label: 'Compilando (npm run build)', ...npm });
+        const step = { phase: 'compilando', label: 'Compilando (npm run build)', ...npm };
+        if (/vite/.test(pkg.scripts.build)) {
+          // Retry leve em aparelho fraco: sem minify (esbuild Go e a
+          // parte que morre de memoria/pipe no arm32) e sem sourcemap.
+          const light = npmCmd(['run', 'build', '--', '--minify', 'false',
+            '--sourcemap', 'false']);
+          if (!light.error) step.retry = light;
+        }
+        steps.push(step);
       }
     }
     let start = null;
@@ -446,13 +479,36 @@ function createProjectRunner(ctx) {
             stepIndex: prog.stepIndex, stepTotal: prog.stepTotal } });
       };
       report(true);
+      // Saida DIRETO no arquivo de log, nunca pipe do painel: build
+      // pesado (vite+esbuild Go+WASM) em aparelho de 1,75 GB morria
+      // "fatal error: too many writes on closed pipe" quando o pipe
+      // fechava (painel reiniciando/atualizando no meio). Arquivo nao
+      // fecha: o passo termina mesmo se o painel cair e voltar.
+      // Memoria/threads limitadas pro aparelho fraco nao estourar.
+      const totalGB = require('os').totalmem() / 1073741824;
+      const heapMB = step.heapMB || (totalGB <= 2.2 ? 640 : totalGB <= 4.5 ? 1024 : 2048);
+      const baseEnv = terminalSvc.termuxEnv(process.env);
+      const nodeOpts = /max-old-space-size/.test(baseEnv.NODE_OPTIONS || '')
+        ? baseEnv.NODE_OPTIONS
+        : ((baseEnv.NODE_OPTIONS || '') + ' --max-old-space-size=' + heapMB).trim();
       let child;
+      let logFd = null;
+      let readPos = 0;
       try {
+        fs.mkdirSync(LOGS_DIR, { recursive: true });
+        readPos = fs.statSync(logFile(name)).size;
+      } catch (e) { readPos = 0; }
+      try {
+        logFd = fs.openSync(logFile(name), 'a');
         child = spawn(step.cmd, step.args, {
-          cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
-          env: { ...terminalSvc.termuxEnv(process.env), CI: '1' },
+          cwd: dir, stdio: ['ignore', logFd, logFd],
+          env: { ...baseEnv, CI: '1', FORCE_COLOR: '0',
+            NODE_OPTIONS: nodeOpts, GOMAXPROCS: '2',
+            UV_THREADPOOL_SIZE: '2', npm_config_jobs: '2' },
         });
+        fs.closeSync(logFd); logFd = null;
       } catch (e) {
+        if (logFd !== null) { try { fs.closeSync(logFd); } catch (err) {} }
         appendLog(name, 'Falha ao rodar ' + step.label + ': ' + e.message + '\n');
         return resolve({ error: step.label + ' falhou: ' + e.message });
       }
@@ -470,9 +526,7 @@ function createProjectRunner(ctx) {
       }, 800) : null;
       if (poll && poll.unref) poll.unref();
       let buf = '';
-      const onData = (d) => {
-        const text = d.toString();
-        appendLog(name, text);
+      const onData = (text) => {
         buf += text;
         const lines = buf.split(/[\r\n]+/);
         buf = lines.pop() || '';
@@ -493,17 +547,40 @@ function createProjectRunner(ctx) {
         }
         report(false);
       };
-      child.stdout.on('data', onData);
-      child.stderr.on('data', onData);
+      const tailPoll = setInterval(() => {
+        try {
+          const size = fs.statSync(logFile(name)).size;
+          if (size > readPos) {
+            const fd = fs.openSync(logFile(name), 'r');
+            const b = Buffer.alloc(Math.min(size - readPos, 262144));
+            const n = fs.readSync(fd, b, 0, b.length, readPos);
+            fs.closeSync(fd);
+            readPos += n;
+            if (n > 0) onData(b.slice(0, n).toString('utf8'));
+          }
+        } catch (e) {}
+      }, 500);
+      if (tailPoll.unref) tailPoll.unref();
       const timer = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch (e) {}
       }, 30 * 60 * 1000);
-      const finish = (r) => { clearTimeout(timer); if (poll) clearInterval(poll); resolve(r); };
+      const finish = (r) => { clearTimeout(timer); if (poll) clearInterval(poll);
+        clearInterval(tailPoll); resolve(r); };
       child.on('error', (e) => {
         appendLog(name, 'Erro em ' + step.label + ': ' + e.message + '\n');
         finish({ error: step.label + ' falhou: ' + e.message });
       });
       child.on('close', (code) => {
+        try {
+          const size = fs.statSync(logFile(name)).size;
+          if (size > readPos) {
+            const fd = fs.openSync(logFile(name), 'r');
+            const b = Buffer.alloc(Math.min(size - readPos, 1048576));
+            const n = fs.readSync(fd, b, 0, b.length, readPos);
+            fs.closeSync(fd);
+            if (n > 0) onData(b.slice(0, n).toString('utf8'));
+          }
+        } catch (e) {}
         if (token.cancelled) return finish({ cancelled: true });
         if (code !== 0) {
           const why = lastErrorLine(name);
@@ -525,7 +602,7 @@ function createProjectRunner(ctx) {
   async function prepareNativeFallback(name, root, token, prog, force) {
     const needs = nativeNeeds(root);
     if (!needs.any && !force) return { ok: true, skipped: true };
-    const pkgs = [];
+    const pkgs = [...(needs.extra || [])];
     let useWasm = !needs.nativeOk;
     if (needs.nativeOk && !force) {
       if (needs.lightning) pkgs.push('lightningcss-' + needs.suffix + '@' + needs.lightning.version);
@@ -750,6 +827,17 @@ function createProjectRunner(ctx) {
             if (!prep.error && !token.cancelled) {
               r = await runStep(name, p.root || dir, step, token, prog);
             }
+          }
+          // Build morreu em pipe fechado/memoria (foto 2026-12-14
+          // 23:10, esbuild Go no Redmi): tenta de novo leve, sozinho.
+          if (r.error && step.phase === 'compilando' && step.retry &&
+              !token.cancelled &&
+              /closed pipe|SIGPIPE|EPIPE|out of memory|heap|JavaScript heap|Killed/i
+                .test(r.error + logTail(name, 4000))) {
+            appendLog(name, 'Build pesado demais pro aparelho — nova tentativa leve (sem minify).\n');
+            r = await runStep(name, p.root || dir,
+              { ...step, ...step.retry, heapMB: 448,
+                label: 'Compilando leve (sem minify)' }, token, prog);
           }
           fixBins(p.root || dir); // bins novos do install também reparados
           if (r.cancelled || token.cancelled) {

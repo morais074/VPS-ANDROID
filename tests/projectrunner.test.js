@@ -202,5 +202,57 @@ const keepAlive=setInterval(()=>{},1000);
   fs.writeFileSync(path.join(tw, 'dist', 'index.html'), '<html>ok</html>');
   ok('dist válido pula build', !runner.plan(tw).steps.some((s) => s.phase === 'compilando'));
 
+  // 13) dist cortado (asset referenciado nao veio) compila; esbuild/
+  //     rollup sem pacote da plataforma entram no preparo nativo.
+  fs.writeFileSync(path.join(tw, 'dist', 'index.html'),
+    '<html><script src="/assets/app-abc.js"></script></html>');
+  ok('dist sem asset compila', runner.plan(tw).steps.some((x) => x.phase === 'compilando'));
+  fs.mkdirSync(path.join(tw, 'dist', 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(tw, 'dist', 'assets', 'app-abc.js'), 'console.log(1)');
+  ok('dist com asset pula build', !runner.plan(tw).steps.some((x) => x.phase === 'compilando'));
+  fs.mkdirSync(path.join(tw, 'node_modules', 'esbuild'), { recursive: true });
+  fs.mkdirSync(path.join(tw, 'node_modules', 'rollup'), { recursive: true });
+  fs.writeFileSync(path.join(tw, 'node_modules', 'esbuild', 'package.json'),
+    JSON.stringify({ name: 'esbuild', version: '0.25.0' }));
+  fs.writeFileSync(path.join(tw, 'node_modules', 'rollup', 'package.json'),
+    JSON.stringify({ name: 'rollup', version: '4.40.0' }));
+  const needsExtra = runner.nativeNeeds(tw, 'android', 'arm');
+  ok('esbuild/rollup android-arm detectados', needsExtra.extra.includes('@esbuild/android-arm@0.25.0') &&
+    needsExtra.extra.includes('@rollup/rollup-android-arm-eabi@4.40.0'));
+
+  // 14) Build que morre em pipe fechado tenta de novo leve e liga
+  //     (foto 2026-12-14 23:10, esbuild Go no Redmi).
+  const pipeProj = path.join(PROJECTS_DIR, 'pipe-sim');
+  fs.mkdirSync(pipeProj);
+  fs.writeFileSync(path.join(pipeProj, 'package.json'), JSON.stringify({
+    name: 'pipe-sim', scripts: { start: 'node server.js', build: 'vite build' } }));
+  fs.writeFileSync(path.join(pipeProj, 'server.js'),
+    "require('http').createServer((q,s)=>s.end('pipe-ok')).listen(process.env.PORT);\n");
+  // npm real nao entra: simula via build script trocado apos o plan?
+  // plan usa npm run build; o script vite nao existe -> erro generico.
+  // Em vez disso prova o retry pelo log: projeto com build node que
+  // falha pipe na 1a vez e passa na 2a (marcador em arquivo).
+  fs.writeFileSync(path.join(pipeProj, 'package.json'), JSON.stringify({
+    name: 'pipe-sim', scripts: { start: 'node server.js', build: 'node build.js && vite build' } }));
+  fs.writeFileSync(path.join(pipeProj, 'build.js'),
+    "const fs=require('fs');" +
+    "if(!fs.existsSync('.tentou')){fs.writeFileSync('.tentou','1');" +
+    "console.error('fatal error: too many writes on closed pipe');process.exit(1);}" +
+    "console.log('segunda tentativa ok');\n");
+  fs.mkdirSync(path.join(pipeProj, 'node_modules', '.bin'), { recursive: true });
+  const viteStub = path.join(pipeProj, 'node_modules', '.bin', 'vite');
+  fs.writeFileSync(viteStub, '#!/usr/bin/env node\nconsole.log("built in 0.10s");\n');
+  fs.chmodSync(viteStub, 0o755);
+  await runner.start('pipe-sim');
+  let stPipe = null;
+  for (let i = 0; i < 60; i++) {
+    stPipe = runner.readState('pipe-sim') || {};
+    if (stPipe.phase === 'online' || stPipe.phase === 'erro') break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  ok('retry leve apos closed pipe liga', stPipe.phase === 'online');
+  runner.cancel('pipe-sim');
+  try { process.kill(-stPipe.pid, 'SIGKILL'); } catch (e) { try { process.kill(stPipe.pid, 'SIGKILL'); } catch (e2) {} }
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
