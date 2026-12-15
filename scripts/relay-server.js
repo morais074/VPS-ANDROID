@@ -18,8 +18,8 @@ const { createRelay } = require('../services/owntunnel');
 let token = process.env.MORAIS_RELAY_TOKEN || '';
 if (!token) {
   token = crypto.randomBytes(32).toString('hex');
-  console.log('Nenhum token definido. Gere e guarde este (cole no painel da VPS em Nosso túnel):');
-  console.log(token);
+  require('fs').writeFileSync('relay-token.txt', token, { mode: 0o600 });
+  console.log('Token gerado e salvo em relay-token.txt (cole no painel da VPS; não vai pro log).');
   console.log('Para o token ser sempre o mesmo, rode com MORAIS_RELAY_TOKEN=<esse token>.');
 }
 const relay = createRelay({

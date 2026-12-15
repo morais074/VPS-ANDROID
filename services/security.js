@@ -59,10 +59,13 @@ function verifyDummyPassword(password) {
   return verifyPassword(password, dummyHash);
 }
 
+const COMMON_PASSWORDS = new Set(['12345678','123456789','1234567890','password','password1','qwerty123','11111111','00000000','abc12345','senha123','123mudar','futebol1','brasil123','admin123','letmein1','iloveyou','sunshine','princess','dragon123','monkey123','football','baseball','superman','trustno1','starwars','whatever','welcome1','login123','passw0rd','p@ssw0rd','morais123','quadro123']);
+function isCommonPassword(pw){ return COMMON_PASSWORDS.has(String(pw||'').toLowerCase()); }
 function validatePassword(password) {
   if (typeof password !== 'string' || password.length < 8) return 'Senha muito curta (mínimo 8 caracteres)';
   if (!/[A-Za-z]/.test(password)) return 'Senha precisa ter pelo menos uma letra';
   if (!/[0-9]/.test(password)) return 'Senha precisa ter pelo menos um número';
+  if (isCommonPassword(password)) return 'Senha comum/vazada demais — escolha outra';
   return null;
 }
 
