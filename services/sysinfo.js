@@ -158,10 +158,43 @@ async function storageInfo(candidates, deps) {
   return { totalMB: 0, freeMB: 0, usedMB: 0, percent: 0, path: unique[0] || null, source: 'none' };
 }
 
+// ---- IP local (LAN) ----
+// Endereço para abrir projeto de outro aparelho na mesma rede Wi-Fi.
+// Ranking: interface Wi-Fi/Ethernet e faixa privada doméstica primeiro;
+// CGNAT (100.64/10, Tailscale/dados móveis) por último, link-local fora.
+function lanAddresses(interfaces) {
+  const ifaces = interfaces || os.networkInterfaces();
+  const out = [];
+  for (const [name, list] of Object.entries(ifaces || {})) {
+    for (const a of list || []) {
+      if (!a || a.internal) continue;
+      const fam = a.family === 'IPv4' || a.family === 4;
+      if (!fam) continue;
+      const ip = String(a.address || '');
+      const m = ip.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+      if (!m) continue;
+      const [o1, o2] = [Number(m[1]), Number(m[2])];
+      if (o1 === 0 || o1 === 127 || (o1 === 169 && o2 === 254)) continue;
+      let score = 0; let kind = 'rede';
+      if (o1 === 192 && o2 === 168) { score += 30; kind = 'Wi-Fi / rede local'; }
+      else if (o1 === 10) { score += 20; kind = 'rede local'; }
+      else if (o1 === 172 && o2 >= 16 && o2 <= 31) { score += 10; kind = 'rede local'; }
+      else if (o1 === 100 && o2 >= 64 && o2 <= 127) { score -= 20; kind = 'rede privada (Tailscale/dados)'; }
+      if (/wlan|wifi|wi-fi|eth|en\d/i.test(name)) score += 5;
+      if (/rmnet|ccmni|tun|tailscale/i.test(name)) score -= 5;
+      out.push({ address: ip, interface: name, kind, score });
+    }
+  }
+  out.sort((x, y) => y.score - x.score);
+  const seen = new Set();
+  return out.filter((x) => !seen.has(x.address) && seen.add(x.address))
+    .map(({ address, interface: iface, kind }) => ({ address, interface: iface, kind }));
+}
+
 // Caminhos da partição de dados no Android, depois dos caminhos do app.
 const ANDROID_DATA_PATHS = ['/storage/emulated/0', '/data', '/sdcard'];
 
 module.exports = {
-  MB, round2, parseMeminfo, memoryInfo, parseStatfs, parseDf, storageInfo,
+  MB, round2, parseMeminfo, memoryInfo, parseStatfs, parseDf, storageInfo, lanAddresses,
   ANDROID_DATA_PATHS,
 };

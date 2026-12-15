@@ -152,3 +152,17 @@ test('GET /api/monitor: memory (RAM) e storage/disk (disco) separados e completo
   assert.ok(storage.percent >= 0 && storage.percent <= 100);
   assert.equal(storage.path, ctx.DATA_DIR);
 });
+
+test('lanAddresses: Wi-Fi 192.168 primeiro, loopback/link-local fora, CGNAT por último', () => {
+  const list = sysinfo.lanAddresses({
+    lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    wlan0: [{ address: '192.168.1.50', family: 'IPv4', internal: false },
+            { address: 'fe80::1', family: 'IPv6', internal: false }],
+    eth0: [{ address: '169.254.9.9', family: 'IPv4', internal: false }],
+    tun0: [{ address: '100.80.1.2', family: 'IPv4', internal: false }],
+    rmnet0: [{ address: '10.20.30.40', family: 'IPv4', internal: false }],
+  });
+  assert.deepEqual(list.map((x) => x.address), ['192.168.1.50', '10.20.30.40', '100.80.1.2']);
+  assert.equal(list[0].interface, 'wlan0');
+  assert.deepEqual(sysinfo.lanAddresses({}), []);
+});

@@ -298,6 +298,14 @@ dialog::backdrop{background:var(--md-bg-overlay);backdrop-filter:blur(3px) satur
 dialog[open]{animation:popOvershoot var(--dur-slow) var(--md-ease) both;transform-origin:center}
 dialog input,dialog select,dialog textarea{width:100%;margin-top:10px}
 dialog h2{font-size:18px;margin-bottom:4px}
+.online-sec{border:1px solid var(--md-border-primary);border-radius:var(--radius-control);padding:14px;margin-top:12px;background:var(--md-bg-secondary)}
+.online-sec h3{font-size:14px;margin-bottom:2px}
+.online-sec .toolbar{margin:10px 0 0}
+.online-sec .btn{min-height:44px;flex:1;min-width:130px}
+.online-sec input{margin-top:8px}
+.online-qr{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.online-opt{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:13px;color:var(--md-text-secondary);min-height:44px}
+.online-opt input{width:auto;margin:0}
 #toast{position:fixed;left:50%;translate:-50% 8px;bottom:24px;z-index:90;background:var(--k);color:var(--on);padding:10px 18px;border-radius:999px;text-align:center;max-width:88vw;opacity:0;pointer-events:none;transition:opacity 240ms var(--md-ease),translate 240ms var(--md-ease);box-shadow:var(--md-shadow-md);font-size:13.5px}
 #toast.show{opacity:1;translate:-50% 0}
 #toast:empty{display:none}
@@ -565,7 +573,7 @@ body.android-island .page{padding-top:64px}
   <div class="login-card">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1.2</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
+      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1.3</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
     </div>
     <h1 id="loginTitle">Entrar na VPS</h1>
     <p class="mu" id="loginSub" style="margin:6px 0 20px">Use o usuário e a senha do painel.</p>
@@ -601,7 +609,7 @@ body.android-island .page{padding-top:64px}
   <aside id="sidebar" aria-label="Navegação principal">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div class="name">VPS Android v1.1.2</div><div class="sub">Painel da VPS</div></div>
+      <div><div class="name">VPS Android v1.1.3</div><div class="sub">Painel da VPS</div></div>
     </div>
     <button id="collapseBtn" aria-label="Recolher menu"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>Recolher menu</span></button>
     <nav id="sidenav"></nav>
@@ -663,6 +671,7 @@ body.android-island .page{padding-top:64px}
 <div id="toast" role="status"></div>
 <div id="workBar" role="status" aria-live="polite"><div class="wb-label"><span id="wbLabel"></span><span class="wb-time" id="wbTime"></span></div><div class="wb-track"><div class="wb-fill"></div></div></div>
 <dialog id="folha"><h2>Adicionar projeto</h2><p class="mu">O nome só aceita letras, números, <span class="mono">-</span> e <span class="mono">_</span>.</p><input id="nome" placeholder="Nome do projeto" aria-label="Nome"><input id="repo" placeholder="Link do GitHub (opcional)" aria-label="Link do GitHub"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="fechar">Cancelar</button><button class="btn btn-p" id="add">Adicionar</button></div></dialog>
+<dialog id="onlineDlg" aria-label="Projeto online"><div id="onlineDlgBody"></div></dialog>
 <dialog id="confirmDlg"><h2 id="confirmTitle">Confirmar</h2><p class="mu" id="confirmText"></p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="confirmNo">Cancelar</button><button class="btn btn-danger" id="confirmYes">Confirmar</button></div></dialog>
 <dialog id="promptDlg"><h2 id="promptTitle">Valor</h2><p class="mu" id="promptText"></p><input id="promptInput" aria-label="Valor"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" id="promptNo">Cancelar</button><button class="btn btn-p" id="promptYes">Salvar</button></div></dialog>
 
@@ -1278,8 +1287,8 @@ async function checkUpdateBanner(){
       const items=(d.changelog&&d.changelog.length)?d.changelog
         :((d.result&&d.result.changelog)||[]);
       $('updateText').textContent=items.length
-        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.2), deseja atualizar?'
-        :'Nova Atualização Disponível (v1.1.2) — deseja atualizar?';
+        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.3), deseja atualizar?'
+        :'Nova Atualização Disponível (v1.1.3) — deseja atualizar?';
       renderChangelog(items);
       $('updateBar').classList.add('show');
     }else $('updateBar').classList.remove('show');
@@ -1304,21 +1313,204 @@ $('updateNow').addEventListener('click',async()=>{
   });
 });
 
+/* ---------- Popup "projeto ficou online" ----------
+   Ao ligar (transição parado/ocupado -> online), pergunta uma vez por
+   sessão do projeto: copiar o link local (mesma rede Wi-Fi) ou subir o
+   túnel para outros dispositivos entrarem de qualquer lugar.
+   Não repete: 1x por pid/porta, nada para projeto já online ao abrir o
+   painel, e dá para desligar por projeto ("não perguntar de novo").
+   Botão Links no cartão reabre quando ele quiser. */
+let projOnlinePrev=null;
+const projPopupShown=new Set();
+const projPopupQueue=[];
+function onlinePopupOff(){
+  try{return JSON.parse(localStorage.getItem('vps_online_popup_off')||'[]')}catch(e){return[]}
+}
+function detectProjectOnline(){
+  const cur=new Map(projects.map(p=>[p.name,!!(p.online&&p.port)]));
+  if(projOnlinePrev===null){projOnlinePrev=cur;return} /* já estava online ao abrir: não pergunta */
+  for(const p of projects){
+    if(!(p.online&&p.port))continue;
+    if(projOnlinePrev.get(p.name))continue;
+    const key=p.name+'|'+(p.pid||'')+'|'+p.port;
+    if(projPopupShown.has(key))continue;
+    projPopupShown.add(key);
+    if(onlinePopupOff().includes(p.name))continue;
+    projPopupQueue.push({...p});
+  }
+  projOnlinePrev=cur;
+  processOnlinePopupQueue();
+}
+function processOnlinePopupQueue(){
+  if(!projPopupQueue.length||document.hidden)return;
+  const dlg=$('onlineDlg');
+  if(!dlg||dlg.open)return;
+  if(document.querySelector('dialog[open]')){setTimeout(processOnlinePopupQueue,1500);return}
+  showOnlinePopup(projPopupQueue.shift(),false);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)processOnlinePopupQueue()});
+async function copyTextFallback(text){
+  try{await navigator.clipboard.writeText(text);return true}catch(e){}
+  /* http na rede local não é contexto seguro: clipboard falha, usa o clássico */
+  try{
+    const ta=document.createElement('textarea');ta.value=text;
+    ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);
+    ta.select();ta.setSelectionRange(0,text.length);
+    const ok=document.execCommand('copy');ta.remove();return ok;
+  }catch(e){return false}
+}
+function localProjectUrl(p){
+  const lan=statusCache&&statusCache.lanIp;
+  if(lan)return {url:'http://'+lan+':'+p.port,note:'Outro aparelho na mesma rede Wi-Fi abre esse link.'};
+  const host=location.hostname;
+  if(host&&host!=='localhost'&&host!=='127.0.0.1')
+    return {url:'http://'+host+':'+p.port,note:'Outro aparelho na mesma rede Wi-Fi abre esse link.'};
+  return {url:'http://localhost:'+p.port,note:'Não achei o IP deste aparelho na rede — esse link só abre aqui. Conecte no Wi-Fi e toque em Links de novo, ou suba o túnel.'};
+}
+function linkRow(url,label){
+  const row=el('div','toolbar');
+  const input=document.createElement('input');input.className='grow mono';input.readOnly=true;
+  input.value=url;input.setAttribute('aria-label',label);
+  input.addEventListener('click',()=>input.select());
+  row.appendChild(input);
+  return {row,input};
+}
+function showOnlinePopup(p,manual){
+  const dlg=$('onlineDlg'),body=$('onlineDlgBody');
+  if(!dlg||!body)return;
+  clear(body);
+  body.appendChild(el('h2',null,p.name+' ficou online'));
+  body.appendChild(el('p','mu','Porta '+p.port+'. Quer copiar o link local ou subir o túnel para outros dispositivos entrarem?'));
+
+  /* --- link local --- */
+  const local=localProjectUrl(p);
+  const secLocal=el('div','online-sec');
+  secLocal.appendChild(el('h3',null,'Link local'));
+  secLocal.appendChild(el('p','mu small',local.note));
+  const lr=linkRow(local.url,'Link local de '+p.name);
+  secLocal.appendChild(lr.input);
+  const localBtns=el('div','toolbar');
+  localBtns.appendChild(btn('Copiar link local','btn-p',async()=>{
+    aviso(await copyTextFallback(local.url)?'Link local copiado.':'Não consegui copiar — toque no link e copie manualmente.');
+  }));
+  const openLocal=document.createElement('a');openLocal.className='btn';openLocal.href=local.url;
+  openLocal.target='_blank';openLocal.rel='noopener noreferrer';openLocal.textContent='Abrir aqui';
+  localBtns.appendChild(openLocal);
+  secLocal.appendChild(localBtns);
+  body.appendChild(secLocal);
+
+  /* --- túnel --- */
+  const secTun=el('div','online-sec');
+  secTun.appendChild(el('h3',null,'Túnel — entrar de qualquer lugar'));
+  const tunStatus=el('p','mu small','Link público HTTPS para este projeto. Quem tiver o link chega no projeto — compartilhe só com quem pode entrar.');
+  secTun.appendChild(tunStatus);
+  const tunBody=el('div');
+  secTun.appendChild(tunBody);
+  body.appendChild(secTun);
+
+  function renderTunnel(share){
+    clear(tunBody);
+    if(share&&share.online&&share.url){
+      tunStatus.textContent='Túnel no ar. Aponte a câmera de outro aparelho para o QR ou copie o link.';
+      const tr=linkRow(share.url,'Link do túnel de '+p.name);
+      tunBody.appendChild(tr.input);
+      const row=el('div','toolbar');
+      row.appendChild(btn('Copiar link do túnel','btn-p',async()=>{
+        aviso(await copyTextFallback(share.url)?'Link do túnel copiado.':'Não consegui copiar — toque no link e copie manualmente.');
+      }));
+      const open=document.createElement('a');open.className='btn';open.href=share.url;
+      open.target='_blank';open.rel='noopener noreferrer';open.textContent='Abrir';
+      row.appendChild(open);
+      row.appendChild(btn('Desligar túnel','btn-danger',async()=>{
+        try{await postJson('/api/remote/shares',{project:p.name,port:p.port,enabled:false});
+          aviso('Túnel de '+p.name+' desligado.');renderTunnel(null);}
+        catch(e){aviso('Não consegui desligar: '+errText(e))}
+      }));
+      tunBody.appendChild(row);
+      if(share.qrSvg){
+        const qrRow=el('div','online-qr');
+        qrRow.appendChild(qrImg(share.qrSvg,150));
+        qrRow.appendChild(el('p','mu small grow','QR do túnel — quem escanear abre '+p.name+' de qualquer lugar.'));
+        tunBody.appendChild(qrRow);
+      }
+      return;
+    }
+    const row=el('div','toolbar');
+    const upBtn=btn('Subir túnel','btn-p',async()=>{
+      if(!isAdmin){aviso('Só o administrador pode subir o túnel.');return}
+      upBtn.disabled=true;upBtn.textContent='Subindo túnel…';
+      try{
+        let st=await api('/api/remote/status');
+        if(!st.installed){
+          tunStatus.textContent='Instalando o túnel neste aparelho — pode levar um minuto…';
+          await postJson('/api/remote/install',{});
+        }
+        tunStatus.textContent='Subindo o túnel… o link aparece em alguns segundos.';
+        await postJson('/api/remote/shares',{project:p.name,port:p.port,enabled:true});
+        for(let i=0;i<30;i++){
+          await new Promise(r=>setTimeout(r,2000));
+          if(!dlg.open)return;
+          st=await api('/api/remote/status');
+          const share=(st.shares||[]).find(x=>x.project===p.name);
+          if(share&&share.online&&share.url){renderTunnel(share);aviso('Túnel de '+p.name+' no ar.');return}
+          if(share&&share.lastError&&!share.running)throw new Error(share.lastError);
+        }
+        tunStatus.textContent='O túnel está ligando, mas o link ainda não apareceu. Toque em Links no cartão daqui a pouco para ver.';
+        upBtn.disabled=false;upBtn.textContent='Subir túnel';
+      }catch(e){
+        tunStatus.textContent='Não consegui subir o túnel: '+errText(e);
+        upBtn.disabled=false;upBtn.textContent='Tentar de novo';
+      }
+    });
+    row.appendChild(upBtn);
+    tunBody.appendChild(row);
+  }
+  renderTunnel(null);
+  /* Se o túnel já estava no ar, mostra link+QR direto. */
+  if(isAdmin)api('/api/remote/status').then(st=>{
+    const share=(st.shares||[]).find(x=>x.project===p.name);
+    if(share&&share.online&&share.url&&dlg.open)renderTunnel(share);
+    else if(share&&share.enabled&&share.running&&dlg.open)
+      tunStatus.textContent='Túnel ligando… toque em Links no cartão daqui a pouco para pegar o link.';
+  }).catch(()=>{});
+
+  /* --- não perguntar de novo + fechar --- */
+  if(!manual){
+    const opt=el('label','online-opt');
+    const chk=document.createElement('input');chk.type='checkbox';
+    chk.setAttribute('aria-label','Não perguntar de novo neste projeto');
+    chk.addEventListener('change',()=>{
+      const off=new Set(onlinePopupOff());
+      if(chk.checked)off.add(p.name);else off.delete(p.name);
+      try{localStorage.setItem('vps_online_popup_off',JSON.stringify([...off]))}catch(e){}
+    });
+    opt.appendChild(chk);
+    opt.appendChild(document.createTextNode('Não perguntar de novo neste projeto'));
+    body.appendChild(opt);
+  }
+  const foot=el('div','toolbar');foot.style.cssText='justify-content:flex-end;margin-top:14px';
+  foot.appendChild(btn(manual?'Fechar':'Agora não','',()=>dlg.close()));
+  body.appendChild(foot);
+  dlg.onclose=()=>setTimeout(processOnlinePopupQueue,300);
+  if(!dlg.open)dlg.showModal();
+}
+
 /* ---------- cache de projetos ---------- */
 async function loadProjectsCache(){
   try{
     // status e projects são independentes: em paralelo, não um atrás do outro
     const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
     statusCache=st;
-    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,updateAvailable:!!p.updateAvailable,nested:p.nested||null,progress:p.progress||null}));
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,pid:p.pid||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,updateAvailable:!!p.updateAvailable,nested:p.nested||null,progress:p.progress||null}));
     online(statusCache.hostname,statusCache.version);
+    detectProjectOnline();
     const on=projects.filter(x=>x.online).length;
     const busyP=projects.find(x=>x.busy);
     if(busyP){const pr=busyP.progress||{};
       islandSet('atualizando',busyP.name+': '+(pr.stageLabel||'Trabalhando')+'…',
         typeof pr.percent==='number'?pr.percent:null,true);ensureProjectPoll()}
     else islandSet('projeto',on?on+' projeto(s) online':'VPS online');
-    cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,freeMB:st.freeMB,availableMB:st.availableMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
+    cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,lanIp:st.lanIp||null,freeMB:st.freeMB,availableMB:st.availableMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
     return true;
   }catch(e){if(e.code!==401)offline();return false}
 }
@@ -1458,6 +1650,9 @@ function projectRow(p,full){
       }catch(e){upBtn.disabled=false;upBtn.textContent='Atualizar projeto';if(e.code!==401)aviso(errText(e))}
     });
     quick.appendChild(upBtn);
+  }
+  if(p.online&&p.port){
+    quick.appendChild(btn('Links','btn-sm',()=>showOnlinePopup(p,true)));
   }
   const delQuick=btn('Excluir','btn-sm btn-danger',async()=>{
     const typed=await promptDlg('Excluir '+p.name,'Isso para o processo e apaga a pasta e os dados de '+p.name+' deste aparelho. Não tem volta. Digite o nome do projeto para confirmar:');
@@ -1603,7 +1798,7 @@ function renderInicio(box,staleAt){
 }
 LOADERS.inicio=async()=>{
   const sec=$('inicio');clear(sec);
-  pageHead(sec,'Painel da VPS • VPS Android v1.1.2','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  pageHead(sec,'Painel da VPS • VPS Android v1.1.3','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
   const box=el('div');sec.appendChild(box);
   const staleAt=hydrateProjectsCache();
   if(staleAt)renderInicio(box,staleAt);else loadingBox(box);
@@ -3164,7 +3359,7 @@ function segControl(key,options){
 let conns={github:{connected:false},stripe:{connected:false}};
 LOADERS.ajustes=async()=>{
   const sec=$('ajustes');clear(sec);
-  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1.2 — aparência, atualizações, chaves de IA, conexões e sessão.');
+  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1.3 — aparência, atualizações, chaves de IA, conexões e sessão.');
   const aparencia=card('Aparência');
   const r1=el('div','row');r1.appendChild(el('span','grow','Tema'));
   r1.appendChild(segControl('t',[['','Automático'],['light','Branco'],['dark','Preto']]));aparencia.appendChild(r1);
@@ -3197,7 +3392,7 @@ LOADERS.ajustes=async()=>{
       ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
       updBox.appendChild(tableWrap(['Item','Valor'],rows,true));
       if(d.changelog&&d.changelog.length){
-        updBox.appendChild(el('p',null,'Corrigido nesta versão (v1.1.2):'));
+        updBox.appendChild(el('p',null,'Corrigido nesta versão (v1.1.3):'));
         const ul=el('ul');ul.style.cssText='margin:4px 0 0;padding-left:18px';
         d.changelog.slice(0,5).forEach(s=>ul.appendChild(el('li',null,s)));
         updBox.appendChild(ul);

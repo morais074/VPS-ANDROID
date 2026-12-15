@@ -88,5 +88,11 @@ function makeRemote(marker) {
   ok(/proj-actions/.test(panel) && /Atualizar projeto/.test(panel) &&
     panel.includes("btn('Excluir','btn-sm btn-danger'"),
     'atualizar/excluir visíveis no cartão sem expandir');
+  ok(/onlineDlg/.test(panel) && /ficou online/.test(panel) &&
+    /Copiar link local/.test(panel) && /Subir túnel/.test(panel) &&
+    /detectProjectOnline/.test(panel) && /projPopupShown/.test(panel) &&
+    /Não perguntar de novo neste projeto/.test(panel) &&
+    panel.includes("btn('Links','btn-sm'"),
+    'popup ficou online: link local ou túnel, 1x por sessão, botão Links');
   console.log('\n' + n + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

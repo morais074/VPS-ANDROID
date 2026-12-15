@@ -66,7 +66,7 @@ const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
-const APP_VERSION = 'v1.1.2';
+const APP_VERSION = 'v1.1.3';
 const BOOT_ID = require('crypto').randomBytes(8).toString('hex');
 function codeCommitShort(){try{return fs.readFileSync(path.join(ROOT,'.code-commit'),'utf8').trim().slice(0,12)||null}catch(e){return null}}
 
@@ -417,8 +417,13 @@ function systemInfo() {
   }
   let sysUptime = null;
   try { sysUptime = Math.floor(Number(fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0])); } catch (e) {}
+  // IP local p/ abrir projeto de outro aparelho na mesma rede (popup
+  // "ficou online": copiar link local ou subir túnel).
+  let lanIps = [];
+  try { lanIps = sysinfo.lanAddresses(); } catch (e) {}
   return { hostname, freeMB: Math.round(memory.availableMB), totalMB: Math.round(memory.totalMB),
-    memory, storage, systemUptimeSec: sysUptime, uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000) };
+    memory, storage, lanIp: lanIps.length ? lanIps[0].address : null, lanIps,
+    systemUptimeSec: sysUptime, uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000) };
 }
 
 // ---------- auth / RLS / auditoria ----------
