@@ -50,6 +50,7 @@ const atomicJson = require('./services/atomicjson');
 const projectRunnerSvc = require('./services/projectrunner');
 const terminalSvc = require('./services/terminal');
 const termuxPkgSvc = require('./services/termuxpkg');
+const telemetrySvcModule = require('./services/telemetry');
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -65,7 +66,7 @@ const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
-const APP_VERSION = 'v1.1.1';
+const APP_VERSION = 'v1.1.2';
 const BOOT_ID = require('crypto').randomBytes(8).toString('hex');
 function codeCommitShort(){try{return fs.readFileSync(path.join(ROOT,'.code-commit'),'utf8').trim().slice(0,12)||null}catch(e){return null}}
 
@@ -77,14 +78,24 @@ for (const d of [PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR]) {
 }
 // O painel NUNCA cai por erro de projeto/filho: registra e continua.
 // (spawn sem handler de 'error' derrubou o backend em 2026-12-12.)
+let telemetry = null; // criado logo abaixo; crashLog usa se já existir
 function crashLog(kind, e) {
   const line = '[' + new Date().toISOString() + '] ' + kind + ': ' + (e && e.stack || e) + '\n';
+  try { if (telemetry) telemetry.capture('crash', e, { where: kind }); } catch (err) {}
   console.error('[vps] ' + kind + ' (painel continua no ar):', e && e.stack || e);
   try { fs.appendFileSync(path.join(LOGS_DIR, 'server-crash.log'), line); } catch (err) {}
 }
 process.on('uncaughtException', (e) => crashLog('erro não tratado', e));
 process.on('unhandledRejection', (e) => crashLog('rejeição não tratada', e));
-const projectRunner = projectRunnerSvc.createProjectRunner({ PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT: PORT });
+// Dados de uso opt-in + relatório de bug: desligado por padrão, só
+// erro sanitizado, fila offline. Ver services/telemetry.js.
+telemetry = telemetrySvcModule.createTelemetry(
+  { send, readBody, requireAdmin, audit, DATA_DIR },
+  { appVersion: APP_VERSION, codeCommit: codeCommitShort });
+const projectRunner = projectRunnerSvc.createProjectRunner({
+  PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT: PORT,
+  onProjectError: (name, error) => { try { telemetry.capture('projeto', new Error(error), { project: name }); } catch (e) {} },
+});
 
 // ---------- segurança v4-secure: SQLite, auth, RLS, auditoria ----------
 // Cria data/vps.db (chmod 600), tabelas versionadas e importa os dados legados
@@ -752,6 +763,7 @@ const routeCtx = {
   ROOT, PROJECTS_DIR, DATA_DIR, LOGS_DIR,
   db, sec, listProjects, canAccessProject, resolveProjectPath, validName,
   getGithubToken, requestRestart,
+  onTelemetry: (kind, error, context) => { try { telemetry.capture(kind, error, context); } catch (e) {} },
 };
 // Entrar em outro aparelho: registro no Supabase (só identidade pública,
 // sem senha/hash) + pareamento por código/QR conferido localmente.
@@ -824,6 +836,7 @@ const extraRoutes = [
   portabilitySvc.createRoutes(routeCtx),
   catalogSvc.createRoutes(routeCtx),
   updatesSvc.handler,
+  telemetry.handler,
 ];
 
 // ---------- servidor ----------
@@ -959,6 +972,7 @@ const server = http.createServer(async (req, res) => {
         || pathname === '/api/ads/claim' || pathname === '/api/ads/ssv' || pathname.startsWith('/api/ads/config/') // anúncios: token do app / SSV assinado / +20min no link
         || (pathname === '/api/accountsync/pair' && req.method === 'POST') // pareamento: código uso único + senha admin conferida localmente
         || pathname.startsWith('/api/product-users/') // apps: token de serviço próprio (eventos, comandos, conta única)
+        || (pathname === '/api/telemetry/ingest' && req.method === 'POST') // bug de cliente: segredo do dono conferido no serviço
         || (pathname === '/api/updates/manifest' && req.method === 'GET'); // manifesto OTA público assinado (sem segredos)
       if (!publicApi) {
         authUser = getSessionUser(req);
@@ -1949,6 +1963,7 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ error: 'Rota não encontrada: ' + pathname }));
   } catch (e) {
     console.error(e);
+    try { if (!e.status || e.status >= 500) telemetry.capture('api', e, { route: pathname }); } catch (err) {}
     if (!res.headersSent) send(res, e.status || 500, { error: e.status ? e.message : 'Erro interno' });
   }
 });
@@ -2008,6 +2023,7 @@ server.listen(PORT, () => {
   setTimeout(() => { try { updateSvc.markHealthy(ROOT); } catch (e) {} }, 65000).unref();
   // Central de Atualizações: escuta o GitHub dos apps no boot e a cada 15 min.
   updatesSvc.startPolling();
+  try { telemetry.start(); } catch (e) {} // fila offline de bug sai quando a rede voltar
   // Supabase (se conectado): ping anti-pausa + sync do registro a cada 12h.
   accountSync.start();
   // Tudo salvo: sync automático da cópia criptografada (se o serviço existe).

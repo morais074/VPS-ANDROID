@@ -544,3 +544,29 @@ $$;
 
 revoke execute on function public.vps_snapshot_delete(text, text) from public;
 grant execute on function public.vps_snapshot_delete(text, text) to anon, authenticated;
+
+-- Relatórios de bug (dados de uso opt-in): o app do cliente só INSERE
+-- erro técnico sanitizado com a chave publishable/anon. Ninguém lê com
+-- anon (sem policy de select) — o dono lê no dashboard/service_role.
+create table if not exists public.vps_bug_reports (
+  id           bigint generated always as identity primary key,
+  report_id    text,
+  kind         text,
+  message      text,
+  stack        text,
+  context      jsonb,
+  device       jsonb,
+  occurrences  int not null default 1,
+  first_at     timestamptz,
+  last_at      timestamptz,
+  created_at   timestamptz not null default now()
+);
+alter table public.vps_bug_reports enable row level security;
+drop policy if exists vps_bug_reports_insert on public.vps_bug_reports;
+create policy vps_bug_reports_insert on public.vps_bug_reports
+  for insert to anon, authenticated
+  with check (
+    char_length(coalesce(message, '')) <= 600
+    and char_length(coalesce(stack, '')) <= 3000
+  );
+-- Sem policy de select/update/delete de propósito: anon só entrega.

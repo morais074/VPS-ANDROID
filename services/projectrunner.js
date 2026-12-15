@@ -22,7 +22,7 @@ const { spawn } = require('child_process');
 const terminalSvc = require('./terminal');
 
 function createProjectRunner(ctx) {
-  const { PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT } = ctx;
+  const { PROJECTS_DIR, LOGS_DIR, VPS_DIR, DATA_DIR, PANEL_PORT, onProjectError } = ctx;
   const running = new Map(); // name -> { cancelled: boolean }
 
   const pidFile = (name) => path.join(VPS_DIR, name + '.pid');
@@ -34,6 +34,8 @@ function createProjectRunner(ctx) {
     catch (e) { return null; }
   }
   function writeState(name, state) {
+    // Erro de projeto (build/start) vira relatório opt-in sanitizado.
+    try { if (state && state.phase === 'erro' && state.error && onProjectError) onProjectError(name, state.error); } catch (e) {}
     try {
       fs.mkdirSync(VPS_DIR, { recursive: true });
       fs.writeFileSync(stateFile(name),

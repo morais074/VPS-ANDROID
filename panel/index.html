@@ -565,7 +565,7 @@ body.android-island .page{padding-top:64px}
   <div class="login-card">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1.1</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
+      <div><div style="font-weight:700;font-size:15px;letter-spacing:-.02em">VPS Android <span style="color:var(--md-text-muted);font-weight:600">v1.1.2</span></div><div style="font-size:11.5px;color:var(--md-text-muted)">Painel da VPS</div></div>
     </div>
     <h1 id="loginTitle">Entrar na VPS</h1>
     <p class="mu" id="loginSub" style="margin:6px 0 20px">Use o usuário e a senha do painel.</p>
@@ -601,7 +601,7 @@ body.android-island .page{padding-top:64px}
   <aside id="sidebar" aria-label="Navegação principal">
     <div class="brand">
       <span class="mark"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></span>
-      <div><div class="name">VPS Android v1.1.1</div><div class="sub">Painel da VPS</div></div>
+      <div><div class="name">VPS Android v1.1.2</div><div class="sub">Painel da VPS</div></div>
     </div>
     <button id="collapseBtn" aria-label="Recolher menu"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>Recolher menu</span></button>
     <nav id="sidenav"></nav>
@@ -1278,8 +1278,8 @@ async function checkUpdateBanner(){
       const items=(d.changelog&&d.changelog.length)?d.changelog
         :((d.result&&d.result.changelog)||[]);
       $('updateText').textContent=items.length
-        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.1), deseja atualizar?'
-        :'Nova Atualização Disponível (v1.1.1) — deseja atualizar?';
+        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.2), deseja atualizar?'
+        :'Nova Atualização Disponível (v1.1.2) — deseja atualizar?';
       renderChangelog(items);
       $('updateBar').classList.add('show');
     }else $('updateBar').classList.remove('show');
@@ -1603,7 +1603,7 @@ function renderInicio(box,staleAt){
 }
 LOADERS.inicio=async()=>{
   const sec=$('inicio');clear(sec);
-  pageHead(sec,'Painel da VPS • VPS Android v1.1.1','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  pageHead(sec,'Painel da VPS • VPS Android v1.1.2','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
   const box=el('div');sec.appendChild(box);
   const staleAt=hydrateProjectsCache();
   if(staleAt)renderInicio(box,staleAt);else loadingBox(box);
@@ -3164,7 +3164,7 @@ function segControl(key,options){
 let conns={github:{connected:false},stripe:{connected:false}};
 LOADERS.ajustes=async()=>{
   const sec=$('ajustes');clear(sec);
-  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1.1 — aparência, atualizações, chaves de IA, conexões e sessão.');
+  pageHead(sec,'Configuração','Ajustes','VPS Android v1.1.2 — aparência, atualizações, chaves de IA, conexões e sessão.');
   const aparencia=card('Aparência');
   const r1=el('div','row');r1.appendChild(el('span','grow','Tema'));
   r1.appendChild(segControl('t',[['','Automático'],['light','Branco'],['dark','Preto']]));aparencia.appendChild(r1);
@@ -3197,7 +3197,7 @@ LOADERS.ajustes=async()=>{
       ].map(([k,v])=>{const tr=document.createElement('tr');tr.appendChild(td(k));tr.appendChild(td(v,'mono'));return tr});
       updBox.appendChild(tableWrap(['Item','Valor'],rows,true));
       if(d.changelog&&d.changelog.length){
-        updBox.appendChild(el('p',null,'Corrigido nesta versão (v1.1.1):'));
+        updBox.appendChild(el('p',null,'Corrigido nesta versão (v1.1.2):'));
         const ul=el('ul');ul.style.cssText='margin:4px 0 0;padding-left:18px';
         d.changelog.slice(0,5).forEach(s=>ul.appendChild(el('li',null,s)));
         updBox.appendChild(ul);
@@ -3209,6 +3209,10 @@ LOADERS.ajustes=async()=>{
     }catch(e){errorBox(updBox,e,null)}
   }));
   upd.appendChild(updRow);sec.appendChild(upd);
+
+  const telCard=card('Mandar dados de uso','Desligado por padrão. Ligando, só erro técnico sanitizado sai deste aparelho (crash, erro de projeto/build e de atualização) para o Morais corrigir — sem senha, token, email, IP ou arquivo seu. Sem internet, fica na fila e sai sozinho quando voltar.');
+  const telBox=el('div');telBox.style.marginTop='12px';telCard.appendChild(telBox);sec.appendChild(telCard);
+  loadTelemetry(telBox);
 
   const keysCard=card('Chaves de IA','A IA usa de cima para baixo. As chaves ficam guardadas no aparelho e nunca aparecem na tela.');
   const keysBox=el('div');keysCard.appendChild(keysBox);sec.appendChild(keysCard);
@@ -3268,6 +3272,93 @@ LOADERS.ajustes=async()=>{
   sr.appendChild(btn('Sair da conta','btn-danger',doLogout));
   sess.appendChild(sr);sec.appendChild(sess);
 };
+/* ---------- Dados de uso / relatório de bug (opt-in) ---------- */
+async function loadTelemetry(box){
+  clear(box);
+  if(!isAdmin){box.appendChild(el('p','mu','Só o administrador configura os dados de uso.'));return}
+  let st;
+  try{st=await api('/api/telemetry/status')}catch(e){errorBox(box,e,()=>loadTelemetry(box));return}
+  const row=el('div','row');
+  const info=el('div','grow');
+  info.appendChild(el('h3',null,st.enabled?'Dados de uso: ligado':'Dados de uso: desligado'));
+  info.appendChild(el('span','mu',
+    (st.destination.type==='none'?'Nenhum destino configurado — relatório fica só neste aparelho.':
+      'Destino: '+(st.destination.type==='supabase'?'Supabase':'webhook')+' '+(st.destination.url||''))
+    +' • Na fila: '+st.queued));
+  row.appendChild(info);
+  row.appendChild(btn(st.enabled?'Desligar':'Ligar','btn-sm '+(st.enabled?'btn-danger':'btn-p'),async()=>{
+    try{await postJson('/api/telemetry/config',{enabled:!st.enabled});aviso(!st.enabled?'Dados de uso ligado. Obrigado!':'Dados de uso desligado.');loadTelemetry(box)}
+    catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(row);
+
+  const destRow=el('div','toolbar');destRow.style.marginTop='12px';
+  const typeS=document.createElement('select');typeS.setAttribute('aria-label','Destino dos relatórios');
+  [['none','Sem destino (só neste aparelho)'],['webhook','Webhook (VPS do dono)'],['supabase','Supabase (tabela vps_bug_reports)']].forEach(([v,label])=>{
+    const o=el('option',null,label);o.value=v;if(st.destination.type===v)o.selected=true;typeS.appendChild(o);
+  });
+  const urlI=document.createElement('input');urlI.className='grow';urlI.placeholder='https://… (URL do destino)';
+  urlI.value=st.destination.url||'';urlI.setAttribute('aria-label','URL do destino');
+  const secI=document.createElement('input');secI.type='password';secI.className='grow';
+  secI.placeholder=st.destination.hasSecret?'Segredo/chave guardado (vazio mantém)':'Segredo do webhook ou chave publishable';
+  secI.setAttribute('aria-label','Segredo ou chave publishable');
+  destRow.appendChild(typeS);destRow.appendChild(urlI);destRow.appendChild(secI);
+  destRow.appendChild(btn('Salvar destino','btn-p',async()=>{
+    const destination={type:typeS.value,url:urlI.value.trim()};
+    if(secI.value.trim()){if(typeS.value==='supabase')destination.key=secI.value.trim();else destination.secret=secI.value.trim()}
+    try{await postJson('/api/telemetry/config',{destination});secI.value='';aviso('Destino salvo.');loadTelemetry(box)}
+    catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(destRow);
+  box.appendChild(el('p','mu','Nunca cole chave secreta/service_role aqui — no Supabase é só a publishable/anon, com a tabela do schema (insert-only).'));
+
+  const bugRow=el('div','toolbar');bugRow.style.marginTop='12px';
+  const bugI=document.createElement('input');bugI.className='grow';bugI.placeholder='Achou um bug? Descreve em uma frase';
+  bugI.setAttribute('aria-label','Descrever o bug');
+  bugRow.appendChild(bugI);
+  bugRow.appendChild(btn('Enviar bug','btn-p',async()=>{
+    if(!bugI.value.trim()){bugI.focus();return}
+    try{
+      const r=await postJson('/api/telemetry/report',{message:bugI.value.trim(),screen:'ajustes'});
+      bugI.value='';
+      aviso(r.sent?'Bug enviado. Obrigado!':(r.destination==='none'?'Bug guardado neste aparelho (sem destino).':'Bug na fila — sai quando a internet voltar.'));
+      loadTelemetry(box);
+    }catch(e){aviso(errText(e))}
+  }));
+  box.appendChild(bugRow);
+
+  const list=(title,items,empty)=>{
+    box.appendChild(el('h3',null,title));
+    if(!items.length){box.appendChild(el('p','mu',empty));return}
+    for(const r of items.slice(0,10)){
+      const rr=el('div','row');
+      const inf=el('div','grow');
+      inf.appendChild(el('h3',null,'['+(r.kind||'erro')+'] '+(r.message||'')));
+      inf.appendChild(el('span','mu',
+        ((r.context&&r.context.project)?'Projeto '+r.context.project+' • ':'')
+        +((r.device&&r.device.appVersion)?r.device.appVersion+' • ':'')
+        +(r.count>1?r.count+'x • ':'')
+        +(r.receivedAt?'recebido '+new Date(r.receivedAt).toLocaleString('pt-BR'):
+          r.sentAt?'enviado '+new Date(r.sentAt).toLocaleString('pt-BR'):
+          'na fila desde '+new Date(r.firstAt).toLocaleString('pt-BR'))));
+      rr.appendChild(inf);box.appendChild(rr);
+    }
+  };
+  list('Na fila para enviar',st.queuedReports||[],'Nada na fila.');
+  list('Enviados / recebidos',st.history||[],'Nenhum relatório ainda.');
+  if(st.queued){
+    const fr=el('div','toolbar');fr.style.marginTop='12px';
+    fr.appendChild(btn('Enviar fila agora','btn-sm',async()=>{
+      try{const r=await postJson('/api/telemetry/flush',{});aviso(r.sent?r.sent+' relatório(s) enviado(s).':'Ainda sem enviar ('+(r.reason||'aguardando')+').');loadTelemetry(box)}
+      catch(e){aviso(errText(e))}
+    }));
+    fr.appendChild(btn('Apagar fila','btn-sm btn-danger',async()=>{
+      try{await api('/api/telemetry/queue',{method:'DELETE'});aviso('Fila apagada.');loadTelemetry(box)}
+      catch(e){aviso(errText(e))}
+    }));
+    box.appendChild(fr);
+  }
+}
 async function renderKeys(box){
   await loadKeys();clear(box);
   if(!keyState.length){box.appendChild(el('p','mu','Nenhuma chave ainda. Adicione a primeira abaixo.'));return}

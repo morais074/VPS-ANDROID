@@ -924,6 +924,7 @@ async function applyTarball(ctx, token) {
   } catch (e) {
     const detail = cleanUpdateText(e.message, token);
     writeUpdateErrorLog(ctx.ROOT, { stage: progress.stage, message: detail, httpStatus: e.httpStatus || null });
+    try { if (ctx.onTelemetry) ctx.onTelemetry('atualizacao', new Error(detail), { stage: progress.stage }); } catch (err) {}
     const friendly = friendlyUpdateError(e, token);
     failProgress(friendly);
     setStage('erro', { error: friendly, errorDetail: friendly });
