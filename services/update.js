@@ -31,7 +31,7 @@ const UPDATE_BRANCH = process.env.VPS_UPDATE_BRANCH || 'main';
 // Só código troca na atualização tarball. Estado do usuário NUNCA entra:
 // data/ (contas, conexões, Supabase), projects/, logs/, .vps/ ficam.
 const CODE_ENTRIES = ['server.js', 'services', 'panel', 'scripts', 'supabase',
-  'tests', 'install.sh', 'vps.sh'];
+  'tests', 'install.sh', 'vps.sh', 'supabase-public.json'];
 const CODE_MD = /^[A-Za-z0-9._-]+\.md$/;
 
 const FETCH_TIMEOUT_MS = 30 * 1000;
@@ -202,7 +202,8 @@ function githubTokenUrl(remote, token) {
   if (!remote || !token) return null;
   const m = String(remote).match(/^https:\/\/(?:[^@\s/]+@)?github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
   if (!m) return null;
-  return 'https://' + token + '@github.com/' + m[1] + '.git';
+  // x-access-token: funciona com PAT clássico E fine-grained.
+  return 'https://x-access-token:' + token + '@github.com/' + m[1] + '.git';
 }
 
 async function headOf(root) {
@@ -390,7 +391,11 @@ function codeEntriesPresent(root) {
   return out;
 }
 function backupCode(root, onProgress) {
-  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14) +
+  // Stamp com milissegundos: dois backups no mesmo segundo continuam
+  // ordenáveis pelo nome (antes o sufixo aleatório embaralhava e o
+  // rollback restaurava a versão errada).
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[-:TZ.]/g, '') +
     '-' + Math.random().toString(16).slice(2, 6);
   const dir = path.join(root, 'data', 'code-backups', stamp);
   fs.mkdirSync(dir, { recursive: true });
@@ -408,10 +413,12 @@ function backupCode(root, onProgress) {
   fs.writeFileSync(path.join(dir, '.backup.json'), JSON.stringify({
     createdAt: new Date().toISOString(), commit: st.commit || localCommit(root),
   }, null, 2));
-  // Mantém os 2 backups de código mais novos.
+  // Mantém os 2 backups de código mais novos (mtime, nunca o nome).
   const base = path.join(root, 'data', 'code-backups');
-  const olds = fs.readdirSync(base).sort().reverse().slice(2);
-  for (const o of olds) fs.rmSync(path.join(base, o), { recursive: true, force: true });
+  const olds = fs.readdirSync(base)
+    .map((n) => ({ n, m: fs.statSync(path.join(base, n)).mtimeMs }))
+    .sort((a, b) => b.m - a.m).slice(2);
+  for (const o of olds) fs.rmSync(path.join(base, o.n), { recursive: true, force: true });
   return dir;
 }
 function swapCode(root, staging, onProgress) {
@@ -501,7 +508,10 @@ async function applyFromTarball(root, buffer, commit, opts) {
 async function rollbackCode(root) {
   const base = path.join(root, 'data', 'code-backups');
   if (!fs.existsSync(base)) throw new Error('nenhum backup de código para restaurar');
-  const dirs = fs.readdirSync(base).sort().reverse();
+  // Mais novo de verdade = maior mtime (nome errava no mesmo segundo).
+  const dirs = fs.readdirSync(base)
+    .map((n) => ({ n, m: fs.statSync(path.join(base, n)).mtimeMs }))
+    .sort((a, b) => b.m - a.m).map((x) => x.n);
   if (!dirs.length) throw new Error('nenhum backup de código para restaurar');
   const backupDir = path.join(base, dirs[0]);
   let meta = {};
@@ -513,7 +523,11 @@ async function rollbackCode(root) {
     rolledBackAt: new Date().toISOString(),
   };
   writeState(root, state);
-  if (meta.commit) fs.writeFileSync(path.join(root, '.code-commit'), meta.commit + '\n');
+  if (meta.commit) {
+    fs.writeFileSync(path.join(root, '.code-commit'), meta.commit + '\n');
+    fs.writeFileSync(path.join(root, '.code-version'),
+      'panel:' + String(meta.commit).slice(0, 12) + '\n');
+  }
   fs.rmSync(backupDir, { recursive: true, force: true });
   return { restoredCommit: meta.commit || null, backup: dirs[0] };
 }
@@ -522,7 +536,7 @@ function updateRemoteUrl(ctx, token) {
   if (ctx && ctx.updateRemoteUrl) return ctx.updateRemoteUrl;
   if (process.env.VPS_UPDATE_REMOTE) return process.env.VPS_UPDATE_REMOTE;
   return token
-    ? 'https://' + token + '@github.com/' + UPDATE_REPO + '.git'
+    ? 'https://x-access-token:' + token + '@github.com/' + UPDATE_REPO + '.git'
     : 'https://github.com/' + UPDATE_REPO + '.git';
 }
 function cleanRemoteUrl(ctx) {
@@ -795,15 +809,19 @@ async function downloadCodeGit(ctx, token, commit) {
   report(resumed ? 1 : 0, null, null);
   const url = updateRemoteUrl(ctx, token);
   const sparsePatterns = [...CODE_ENTRIES.map((e) => '/' + e), '/*.md'];
+  // Git leve: aparelho de 1,75 GB — clone da atualização não pode
+  // estourar memória e derrubar o painel no meio (igual ao Reparar).
+  const light = ['-c', 'pack.threads=1', '-c', 'index.threads=1',
+    '-c', 'core.deltaBaseCacheLimit=16m'];
   let r;
   if (!resumed) {
     fs.rmSync(repoDir, { recursive: true, force: true });
-    r = await runGitProgress(cacheDir, [
+    r = await runGitProgress(cacheDir, [...light,
       'clone', '--depth', '1', '--filter=blob:none', '--sparse', '--no-checkout',
       '--progress', '--branch', UPDATE_BRANCH, url, repoDir,
     ], 10 * 60 * 1000, report);
   } else {
-    r = await runGitProgress(repoDir, [
+    r = await runGitProgress(repoDir, [...light,
       'fetch', '--depth', '1', '--filter=blob:none', '--progress', url,
       '+refs/heads/' + UPDATE_BRANCH + ':refs/remotes/origin/' + UPDATE_BRANCH,
     ], 10 * 60 * 1000, report);
@@ -818,11 +836,11 @@ async function downloadCodeGit(ctx, token, commit) {
   await runGit(repoDir, ['remote', 'set-url', 'origin', cleanRemoteUrl(ctx)]);
   await runGit(repoDir, ['sparse-checkout', 'set', '--no-cone', ...sparsePatterns]);
   // Checkout do commit conferido: busca só os blobs do sparse (código).
-  r = await runGitProgress(repoDir, ['checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
+  r = await runGitProgress(repoDir, [...light, 'checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
   if (r.code !== 0) {
     // Branch andou entre o check e o clone: busca o commit exato e tenta 1x.
-    const f = await runGitProgress(repoDir, ['fetch', '--depth', '1', '--filter=blob:none', '--progress', url, commit], 10 * 60 * 1000, report);
-    if (f.code === 0) r = await runGitProgress(repoDir, ['checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
+    const f = await runGitProgress(repoDir, [...light, 'fetch', '--depth', '1', '--filter=blob:none', '--progress', url, commit], 10 * 60 * 1000, report);
+    if (f.code === 0) r = await runGitProgress(repoDir, [...light, 'checkout', '--progress', '-f', commit], 10 * 60 * 1000, report);
   }
   if (r.code !== 0) {
     const e = new Error(gitErrorText(r, token));
@@ -890,12 +908,10 @@ async function checkUpdate(ctx) {
     behind: 0, ahead: 0, updateAvailable: false, remote: null,
     checkedAt: new Date().toISOString(), error: null,
   };
-  // Boot saudável depois de atualizar pelo painel: limpa o pendingHealth
-  // (o shell Android usa isso + loop de queda para rollback automático).
-  try {
-    const st = readState(root);
-    if (st.pendingHealth) writeState(root, { ...st, pendingHealth: false, healthyAt: new Date().toISOString() });
-  } catch (e) {}
+  // pendingHealth NÃO limpa aqui: o check roda 3s depois do boot e
+  // limpar cedo demais desarmava o rollback automático do shell
+  // Android se o código novo caísse em loop depois disso. Quem limpa
+  // é markHealthy(), chamado pelo servidor após 65s de pé.
   try {
     const chk = await runGit(root, ['rev-parse', '--is-inside-work-tree']);
     if (chk.code !== 0 || chk.stdout.trim() !== 'true') {
@@ -1200,8 +1216,21 @@ function createRoutes(ctx) {
   };
 }
 
+// Servidor ficou de pé tempo suficiente depois de atualizar: desarma
+// o rollback automático do shell Android.
+function markHealthy(root) {
+  try {
+    const st = readState(root);
+    if (st.pendingHealth) {
+      writeState(root, { ...st, pendingHealth: false, healthyAt: new Date().toISOString() });
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
 module.exports = {
-  createRoutes, checkUpdate, getProgress,
+  createRoutes, checkUpdate, getProgress, markHealthy,
   _test: {
     applyFromTarball, rollbackCode, extractCodeTarball, checkTarball, applyTarball, readState,
     getProgress, resetProgress, beginProgress, setStage, downloadCodeSparse, downloadCodeGit, downloadTarball, friendlyUpdateError, cleanUpdateText,

@@ -204,7 +204,7 @@ function getGithubToken() {
 function githubCloneUrl(repo, token) {
   const m = repo.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/);
   if (!m) return null;
-  return token ? 'https://' + token + '@github.com/' + m[1] + '.git' : repo;
+  return token ? 'https://x-access-token:' + token + '@github.com/' + m[1] + '.git' : repo;
 }
 function validName(name) {
   return typeof name === 'string' && /^[A-Za-z0-9._-]+$/.test(name) && name !== '.' && name !== '..';
@@ -667,6 +667,21 @@ function repairProject(name) {
 function requestRestart() {
   try {
     const restart = () => {
+      // DENTRO DO APK quem religa é o ServerService (ele espera este
+      // processo sair e sobe outro). Gerar um filho aqui criava DOIS
+      // servidores brigando pela porta 8080: o do serviço caía em loop
+      // EADDRINUSE e o rollback desfazia a atualização recém-aplicada —
+      // era o "atualização nunca funciona" no aparelho. No APK: marca
+      // restart limpo (serviço não conta como queda) e só sai.
+      if (process.env.VPS_APK === '1') {
+        try {
+          ensureDir(DATA_DIR);
+          fs.writeFileSync(path.join(DATA_DIR, '.restart-requested'),
+            new Date().toISOString() + '\n');
+        } catch (e) {}
+        process.exit(0);
+        return;
+      }
       try {
         ensureDir(LOGS_DIR);
         const logFd = fs.openSync(path.join(LOGS_DIR, 'server.log'), 'a');
@@ -1871,7 +1886,10 @@ server.listen(PORT, () => {
   // O painel lê o cache em /api/update/status e mostra o banner se houver update.
   const check = () => { Promise.resolve(updateSvc.checkUpdate(routeCtx)).catch(() => {}); };
   setTimeout(check, 3000).unref();
-  setInterval(check, 6 * 60 * 60 * 1000).unref();
+  setInterval(check, 30 * 60 * 1000).unref(); // banner não fica 6h cego
+  // Atualizou e ficou 65s de pé: código novo provado, desarma o
+  // rollback automático do shell Android.
+  setTimeout(() => { try { updateSvc.markHealthy(ROOT); } catch (e) {} }, 65000).unref();
   // Central de Atualizações: escuta o GitHub dos apps no boot e a cada 15 min.
   updatesSvc.startPolling();
   // Supabase (se conectado): ping anti-pausa + sync do registro a cada 12h.

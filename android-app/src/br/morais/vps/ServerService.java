@@ -48,7 +48,16 @@ public class ServerService extends Service {
         acquireWakeLock();
         if (ACTION_RESTART.equals(action)) {
             stopping = false;
-            killProcess(); // worker percebe a queda e sobe de novo
+            // Restart manual tambem e limpo: marcador faz o loop religar
+            // na hora sem contar como queda.
+            try {
+                File mark = new File(Bootstrap.serverDir(this),
+                        "data/.restart-requested");
+                mark.getParentFile().mkdirs();
+                java.nio.file.Files.write(mark.toPath(),
+                        "manual\n".getBytes("UTF-8"));
+            } catch (Exception ignored) {}
+            killProcess(); // worker percebe a saida e sobe de novo
         }
         if (worker == null || !worker.isAlive()) {
             stopping = false;
@@ -78,6 +87,18 @@ public class ServerService extends Service {
                 int code = process.waitFor();
                 long livedMs = System.currentTimeMillis() - startedAt;
                 if (livedMs > 60000) failures = 0; // rodou bem: zera o contador
+                // Restart pedido pelo painel (atualizacao aplicada): o
+                // servidor marca data/.restart-requested e sai. Isso NAO
+                // e queda: religa na hora, sem contador de falha, sem
+                // mensagem de "caiu" e sem rollback.
+                File restartMark = new File(Bootstrap.serverDir(this),
+                        "data/.restart-requested");
+                if (!stopping && restartMark.exists()) {
+                    restartMark.delete();
+                    failures = 0;
+                    BootLog.status(this, "Reiniciando o servidor (atualizacao)...");
+                    continue;
+                }
                 // Rollback automatico: atualizou pelo painel (pendingHealth)
                 // e o servidor novo cai em loop -> restaura o backup de
                 // codigo anterior. Dados/projetos/conexoes nao sao tocados.
@@ -126,10 +147,15 @@ public class ServerService extends Service {
             File base = new File(vps, "data/code-backups");
             File[] dirs = base.listFiles();
             if (dirs == null || dirs.length == 0) return false;
-            java.util.Arrays.sort(dirs, (a, b) -> b.getName().compareTo(a.getName()));
+            // Mais novo de verdade = maior mtime. Ordenar pelo nome
+            // errava quando dois backups caiam no mesmo segundo
+            // (sufixo aleatorio) e restaurava a versao errada.
+            java.util.Arrays.sort(dirs,
+                    (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
             File backup = dirs[0];
             String[] entries = {"server.js", "services", "panel", "scripts",
-                    "supabase", "tests", "install.sh", "vps.sh"};
+                    "supabase", "tests", "install.sh", "vps.sh",
+                    "supabase-public.json"};
             for (String e : entries) {
                 File src = new File(backup, e);
                 if (!src.exists()) continue;
@@ -137,6 +163,21 @@ public class ServerService extends Service {
                 Bootstrap.deleteTree(dest);
                 copyTree(src, dest);
             }
+            // Carimbos voltam junto: sem isso o check achava que ainda
+            // estava no commit novo e nunca oferecia atualizar de novo.
+            try {
+                File meta = new File(backup, ".backup.json");
+                String metaText = meta.isFile() ? new String(
+                        java.nio.file.Files.readAllBytes(meta.toPath()), "UTF-8") : "";
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\"commit\"\\s*:\\s*\"([0-9a-f]{40})\"").matcher(metaText);
+                if (m.find()) {
+                    java.nio.file.Files.write(new File(vps, ".code-commit").toPath(),
+                            (m.group(1) + "\n").getBytes("UTF-8"));
+                    java.nio.file.Files.write(new File(vps, ".code-version").toPath(),
+                            ("panel:" + m.group(1).substring(0, 12) + "\n").getBytes("UTF-8"));
+                }
+            } catch (Exception ignored) {}
             java.nio.file.Files.write(state.toPath(),
                     text.replace("\"pendingHealth\": true", "\"pendingHealth\": false")
                         .replace("\"pendingHealth\":true", "\"pendingHealth\":false")

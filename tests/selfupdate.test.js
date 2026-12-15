@@ -137,5 +137,28 @@ const codeFiles = (marker) => ({
   ok(/^[0-9a-f]{40}/.test(fs.readFileSync(path.join(root, '.code-commit'), 'utf8')),
     'ponte registra commit (banner passa a funcionar)');
 
+  // regressao auditoria 2026-12-14: dois updates seguidos (mesmo
+  // segundo) e rollback tem que voltar o MAIS NOVO backup, nao o
+  // primeiro pelo nome; carimbos voltam junto.
+  await update._test.applyFromTarball(root, makeTarGz(codeFiles('V-A')), 'a'.repeat(40));
+  await update._test.applyFromTarball(root, makeTarGz(codeFiles('V-B')), 'b'.repeat(40));
+  await update._test.applyFromTarball(root, makeTarGz(codeFiles('V-C')), 'c'.repeat(40));
+  const rb2 = await update._test.rollbackCode(root);
+  ok(fs.readFileSync(path.join(root, 'server.js'), 'utf8').includes('V-B'),
+    'rollback volta o backup mais novo (V-B), nao o mais velho');
+  ok(rb2.restoredCommit === 'b'.repeat(40), 'rollback reporta commit restaurado');
+  ok(fs.readFileSync(path.join(root, '.code-commit'), 'utf8').trim() === 'b'.repeat(40),
+    'rollback restaura .code-commit');
+  ok(fs.readFileSync(path.join(root, '.code-version'), 'utf8').includes('panel:bbbb'),
+    'rollback restaura .code-version');
+
+  // pendingHealth: check no boot nao desarma; markHealthy desarma.
+  await update._test.applyFromTarball(root, makeTarGz(codeFiles('V-D')), 'd'.repeat(40));
+  ok(update._test.readState(root).pendingHealth === true,
+    'update aplicado marca pendingHealth');
+  ok(update.markHealthy(root) === true &&
+    update._test.readState(root).pendingHealth === false,
+    'markHealthy desarma pendingHealth apos tempo de pe');
+
   console.log(`\n${n} PASS`);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

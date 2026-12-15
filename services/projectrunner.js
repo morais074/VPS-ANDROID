@@ -533,21 +533,37 @@ function createProjectRunner(ctx) {
     });
   }
 
-  // Porta livre a partir de 3000 (painel fica no 8080).
-  function pickPort(name) {
+  // Porta livre a partir de 3000 (painel fica no 8080). Confere o estado
+  // dos outros projetos E testa bind de verdade: processo orfao de uma
+  // ligacao anterior segurando a 3000 fazia o projeto novo morrer
+  // EADDRINUSE na largada sem ninguem entender.
+  function portFree(port) {
+    return new Promise((resolve) => {
+      const srv = require('net').createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, '0.0.0.0', () => srv.close(() => resolve(true)));
+    });
+  }
+  async function pickPort(name) {
     const used = new Set();
     try {
       for (const f of fs.readdirSync(VPS_DIR)) {
         if (f.endsWith('.state.json') && f !== name + '.state.json') {
           try {
             const st = JSON.parse(fs.readFileSync(path.join(VPS_DIR, f), 'utf8'));
-            if (st && st.port && st.phase === 'online') used.add(st.port);
+            if (st && st.port && ['online', 'ligando', 'instalando', 'compilando'].includes(st.phase)) {
+              used.add(st.port);
+            }
           } catch (e) {}
         }
       }
     } catch (e) {}
     let port = 3000;
-    while (used.has(port) || port === Number(process.env.PORT || 8080)) port++;
+    while (port < 3100) {
+      if (!used.has(port) && port !== Number(process.env.PORT || 8080) &&
+          await portFree(port)) return port;
+      port++;
+    }
     return port;
   }
 
@@ -571,7 +587,7 @@ function createProjectRunner(ctx) {
     }
     const token = { cancelled: false, child: null };
     running.set(name, token);
-    const port = pickPort(name);
+    const port = await pickPort(name);
     const stepTotal = p.steps.length + 1; // + ligando
     const pipeline = (async () => {
       try {
@@ -616,7 +632,12 @@ function createProjectRunner(ctx) {
     const token = running.get(name);
     if (token) {
       token.cancelled = true;
-      if (token.child) { try { token.child.kill('SIGTERM'); } catch (e) {} }
+      if (token.child) {
+        // Grupo inteiro: matar so o npm deixava o node do projeto orfao
+        // segurando a porta (proxima ligacao morria EADDRINUSE).
+        try { process.kill(-token.child.pid, 'SIGTERM'); }
+        catch (e) { try { token.child.kill('SIGTERM'); } catch (e2) {} }
+      }
     }
     writeState(name, { phase: 'parado', error: null });
   }

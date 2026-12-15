@@ -277,7 +277,9 @@ function openDb(dataDir, opts = {}) {
     countUsers() { return db.prepare('SELECT COUNT(*) c FROM users WHERE deleted_at IS NULL').get().c; },
     countAdmins() { return db.prepare("SELECT COUNT(*) c FROM users WHERE role='admin' AND deleted_at IS NULL").get().c; },
     getUserByUsername(username) {
-      return db.prepare('SELECT * FROM users WHERE username=? AND deleted_at IS NULL').get(username) || null;
+      // COLLATE NOCASE: "Wenderson" no tablet e "wenderson" da nuvem
+      // sao a mesma conta; login nao falha por maiuscula.
+      return db.prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE AND deleted_at IS NULL').get(username) || null;
     },
     getUserById(id) {
       return db.prepare('SELECT * FROM users WHERE id=? AND deleted_at IS NULL').get(id) || null;

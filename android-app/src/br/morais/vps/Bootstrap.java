@@ -69,24 +69,35 @@ public final class Bootstrap {
         File marker = new File(usr, ".bootstrap-version");
         String installed = readSmall(marker);
         if (!BOOTSTRAP_VERSION.equals(installed) || !new File(usr, "bin/node").exists()) {
-            progress.onProgress("Preparando o ambiente da VPS (primeira vez, pode levar 1 minuto)...");
             File tmp = new File(ctx.getFilesDir(), "usr.tmp");
-            deleteTree(tmp);
-            tmp.mkdirs();
-            try {
-                extractTarGz(ctx.getAssets().open("bootstrap-" + arch + ".tar.gz"), tmp,
-                        progress, usr.getAbsolutePath());
-            } catch (java.io.FileNotFoundException e) {
-                throw new IOException("APK de arquitetura errada para este aparelho (" + arch
-                        + "). Instale o morais-vps-" + arch + ".apk");
+            // Reaproveita extracao completa de uma tentativa anterior:
+            // se a troca falhou, o proximo boot NAO reextrai 9 mil arquivos.
+            boolean tmpReady = BOOTSTRAP_VERSION.equals(
+                    readSmall(new File(tmp, ".bootstrap-version")))
+                    && new File(tmp, "bin/node").exists();
+            if (!tmpReady) {
+                progress.onProgress("Preparando o ambiente… 0%");
+                deleteTree(tmp);
+                tmp.mkdirs();
+                try {
+                    long total = -1;
+                    try (android.content.res.AssetFileDescriptor fd = ctx.getAssets()
+                            .openFd("bootstrap-" + arch + ".tar.gz")) {
+                        total = fd.getLength();
+                    } catch (Exception ignored) {}
+                    extractTarGz(ctx.getAssets().open("bootstrap-" + arch + ".tar.gz"), tmp,
+                            progress, usr.getAbsolutePath(), total);
+                } catch (java.io.FileNotFoundException e) {
+                    throw new IOException("APK de arquitetura errada para este aparelho (" + arch
+                            + "). Instale o morais-vps-" + arch + ".apk");
+                }
+                fixTextConfigs(tmp, usr.getAbsolutePath());
+                // Marcador DENTRO do tmp, antes da troca: se o app morrer
+                // no meio, o proximo boot reaproveita ou reextrai limpo.
+                writeSmall(new File(tmp, ".bootstrap-version"), BOOTSTRAP_VERSION);
             }
-            fixTextConfigs(tmp, usr.getAbsolutePath());
-            // Marcador DENTRO do tmp, antes do rename: se o app morrer
-            // entre rename e marcador, o proximo boot reextraia tudo e
-            // apagava os pacotes que o pkg tinha instalado.
-            writeSmall(new File(tmp, ".bootstrap-version"), BOOTSTRAP_VERSION);
-            deleteTree(usr);
-            if (!tmp.renameTo(usr)) throw new IOException("Nao consegui mover o ambiente extraido");
+            progress.onProgress("Preparando o ambiente… 100%");
+            swapPrefix(ctx, tmp, usr);
             File node = new File(usr, "bin/node");
             if (!node.exists()) throw new IOException(
                     "Ambiente extraido mas bin/node nao existe (arquitetura " + arch + ")");
@@ -101,21 +112,35 @@ public final class Bootstrap {
         new File(ctx.getFilesDir(), "tmp").mkdirs();
         ensureRuntimeFiles(ctx, usr);
 
-        // Codigo do servidor: sempre sincroniza com o APK, preservando dados.
+        // Codigo do servidor: sincroniza com o APK, preservando dados.
         File vps = serverDir(ctx);
         String codeVersion = readSmall(new File(vps, ".code-version"));
         String apkVersion = apkVersion(ctx);
         // Codigo atualizado DENTRO do app pelo painel (banner Agora):
         // .code-version = "panel:<sha>". Reextrair o vps-server.tar.gz do
-        // APK reverteria a atualizacao a cada restart — nunca fazer isso.
-        // O painel confere o GitHub no boot e atualiza o codigo sozinho.
+        // MESMO APK reverteria a atualizacao a cada restart — nunca.
+        // MAS instalar um APK NOVO por cima e intencional: o codigo dele
+        // vence o panel: antigo. Antes, panel: travava o codigo para
+        // sempre e APK novo rodava servidor velho ("nunca atualiza").
+        // .apk-seen guarda a ultima versao de APK ja sincronizada.
+        String apkSeen = readSmall(new File(vps, ".apk-seen"));
+        boolean apkNovo = !apkVersion.equals(apkSeen);
         boolean panelUpdated = codeVersion.startsWith("panel:")
                 && new File(vps, "server.js").exists();
-        if (!panelUpdated && (!apkVersion.equals(codeVersion) || !new File(vps, "server.js").exists())) {
+        if (apkNovo || !panelUpdated && (!apkVersion.equals(codeVersion)
+                || !new File(vps, "server.js").exists())) {
             progress.onProgress("Atualizando o servidor da VPS...");
             vps.mkdirs();
+            // Limpa as entradas de codigo antes de extrair: arquivo
+            // removido na versao nova nao fica orfao rodando.
+            for (String e : new String[]{"server.js", "services", "panel",
+                    "scripts", "supabase", "tests", "install.sh", "vps.sh",
+                    "supabase-public.json", ".code-commit"}) {
+                deleteTree(new File(vps, e));
+            }
             extractTarGz(ctx.getAssets().open("vps-server.tar.gz"), vps, null, null);
             writeSmall(new File(vps, ".code-version"), apkVersion);
+            writeSmall(new File(vps, ".apk-seen"), apkVersion);
             Log.i(TAG, "servidor sincronizado " + apkVersion);
         }
         for (String d : new String[]{"data", "projects", "logs", ".vps"}) {
@@ -324,13 +349,100 @@ public final class Bootstrap {
         }
     }
 
+    /**
+     * Troca usr.tmp -> usr sem loop: mata processos velhos rodando do
+     * prefixo (node/projetos travavam a exclusao e o rename falhava com
+     * usr nao-vazio), renomeia o usr velho pra usr.old, renomeia o novo
+     * pra usr; se rename falhar, copia preservando symlink/executavel e
+     * apaga a origem. usr.old que nao apaga fica pra limpeza do proximo
+     * boot — nunca bloqueia a troca.
+     */
+    private static void swapPrefix(Context ctx, File tmp, File usr) throws IOException {
+        killPrefixProcesses(ctx);
+        File old = new File(ctx.getFilesDir(), "usr.old");
+        deleteTree(old);
+        if (usr.exists() && !usr.renameTo(old)) {
+            // Rename do velho falhou: tenta apagar direto (com retries).
+            if (!deleteTree(usr) && usr.exists()) {
+                throw new IOException("Nao consegui liberar o ambiente antigo");
+            }
+        }
+        if (!tmp.renameTo(usr)) {
+            Log.w(TAG, "rename usr.tmp falhou, copiando");
+            copyTreePreserve(tmp, usr);
+            deleteTree(tmp);
+        }
+        if (!new File(usr, "bin/node").exists()) {
+            // Troca quebrou: volta o ambiente antigo se ele ainda existe.
+            if (old.exists()) {
+                deleteTree(usr);
+                if (!old.renameTo(usr)) copyTreePreserve(old, usr);
+            }
+            throw new IOException("Ambiente novo incompleto, antigo restaurado");
+        }
+        new Thread(() -> deleteTree(old), "usr-old-clean").start();
+    }
+
+    /** Mata filhos/velhos processos executando de dentro do app (usr/vps). */
+    static void killPrefixProcesses(Context ctx) {
+        String base = ctx.getFilesDir().getAbsolutePath();
+        int me = android.os.Process.myPid();
+        File[] procs = new File("/proc").listFiles();
+        if (procs == null) return;
+        for (File p : procs) {
+            try {
+                int pid = Integer.parseInt(p.getName());
+                if (pid == me) continue;
+                String cmd = new String(java.nio.file.Files.readAllBytes(
+                        new File(p, "cmdline").toPath()), StandardCharsets.UTF_8);
+                if (cmd.contains(base + "/usr/") || cmd.contains(base + "/vps/")) {
+                    android.os.Process.killProcess(pid);
+                    Log.i(TAG, "processo velho morto pid=" + pid);
+                }
+            } catch (Exception ignored) {}
+        }
+        try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+    }
+
+    /** Copia arvore preservando symlink e bit executavel (fallback do rename). */
+    private static void copyTreePreserve(File src, File dest) throws IOException {
+        if (isSymlink(src)) {
+            dest.getParentFile().mkdirs();
+            deleteQuiet(dest);
+            try {
+                Os.symlink(Os.readlink(src.getAbsolutePath()), dest.getAbsolutePath());
+            } catch (android.system.ErrnoException e) {
+                throw new IOException("symlink " + src + ": " + e.getMessage());
+            }
+            return;
+        }
+        if (src.isDirectory()) {
+            dest.mkdirs();
+            File[] kids = src.listFiles();
+            if (kids != null) for (File k : kids) {
+                copyTreePreserve(k, new File(dest, k.getName()));
+            }
+            return;
+        }
+        dest.getParentFile().mkdirs();
+        copyFile(src, dest);
+        if (src.canExecute()) dest.setExecutable(true, false);
+    }
+
     // ---------- tar.gz (ustar) minimo, com symlink/hardlink ----------
     static void extractTarGz(InputStream raw, File dest, Progress progress,
                              String finalPrefix) throws IOException {
+        extractTarGz(raw, dest, progress, finalPrefix, -1);
+    }
+
+    static void extractTarGz(InputStream raw, File dest, Progress progress,
+                             String finalPrefix, long totalBytes) throws IOException {
         int entries = 0;
+        int lastPct = -1;
         dest.mkdirs();
         String destPath = dest.getCanonicalPath();
-        try (InputStream in = new BufferedInputStream(new GZIPInputStream(raw), 65536)) {
+        CountingInputStream counting = new CountingInputStream(raw);
+        try (InputStream in = new BufferedInputStream(new GZIPInputStream(counting), 65536)) {
             byte[] header = new byte[512];
             String longName = null;
             while (readFully(in, header) == 512) {
@@ -350,9 +462,12 @@ public final class Bootstrap {
                 }
                 if (longName != null) { name = longName; longName = null; }
                 entries++;
-                if (progress != null && entries % 1000 == 0) {
-                    progress.onProgress("Preparando o ambiente da VPS... "
-                            + entries + " arquivos extraidos");
+                if (progress != null && totalBytes > 0) {
+                    int pct = (int) Math.min(99, counting.count * 100 / totalBytes);
+                    if (pct != lastPct) {
+                        lastPct = pct;
+                        progress.onProgress("Preparando o ambiente… " + pct + "%");
+                    }
                 }
                 if (type == 'x' || type == 'g') { skipFully(in, size); skipPad(in, size); continue; }
                 File out = new File(dest, name);
@@ -476,12 +591,38 @@ public final class Bootstrap {
         try { return Long.parseLong(s, 8); } catch (NumberFormatException e) { return 0; }
     }
 
-    static void deleteTree(File f) {
-        if (f == null || !f.exists()) return;
+    private static final class CountingInputStream extends java.io.FilterInputStream {
+        long count;
+        CountingInputStream(InputStream in) { super(in); }
+        @Override public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0) count++;
+            return b;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) count += n;
+            return n;
+        }
+    }
+
+    /** Apaga arvore com chmod + retries (arquivo travado/sem permissao). */
+    static boolean deleteTree(File f) {
+        if (f == null || !f.exists()) return true;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            deleteTreeOnce(f);
+            if (!f.exists()) return true;
+            try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+        }
+        return !f.exists();
+    }
+
+    private static void deleteTreeOnce(File f) {
         if (f.isDirectory() && !isSymlink(f)) {
             File[] kids = f.listFiles();
-            if (kids != null) for (File k : kids) deleteTree(k);
+            if (kids != null) for (File k : kids) deleteTreeOnce(k);
         }
+        f.setWritable(true, false);
         deleteQuiet(f);
     }
 

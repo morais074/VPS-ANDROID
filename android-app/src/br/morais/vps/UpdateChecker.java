@@ -117,13 +117,11 @@ public final class UpdateChecker {
                     if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ").");
                     return;
                 }
-                String known = prefs.getString("last_known_sha", "");
-                if (known.isEmpty() && applied == null) {
-                    prefs.edit().putString("last_known_sha", sha).apply();
-                    if (manual) cb.onUpToDate("Você já está na versão mais recente (" + installed + ").");
-                    return;
-                }
-                if (!sha.equals(known)) {
+                // Commit da main != commit aplicado = atualizacao pronta.
+                // (Antes comparava com last_known_sha e um check manual
+                // depois de falhar dizia "ja esta atualizado" sem estar.)
+                // Quem cala o alerta: aplicar ou tocar "Depois".
+                {
                     String key = "commit:" + sha;
                     if (manual || !key.equals(prefs.getString("dismissed_update", ""))) {
                         cb.onUpdate("Nova Atualização Disponível",

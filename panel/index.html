@@ -536,6 +536,8 @@ body{overscroll-behavior-y:auto}
    Só aparece em Android (classe no body) ou ?island=teste. iOS/desktop: nada. */
 #dynIsland{display:none;position:fixed;top:max(10px,env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:120;background:#171512;color:#f5f3ef;border-radius:999px;padding:9px 16px;align-items:center;gap:9px;max-width:min(92vw,430px);box-shadow:0 10px 30px rgba(23,21,18,.28);cursor:pointer;transition:max-width .32s cubic-bezier(.22,1,.36,1),padding .32s cubic-bezier(.22,1,.36,1);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden}
 body.android-island #dynIsland.show{display:flex}
+/* Island web (navegador Android) nao cobre o conteudo do topo. */
+body.android-island .page{padding-top:64px}
 #dynIsland .di-dot{width:8px;height:8px;border-radius:50%;background:#7a8b6f;flex:none}
 #dynIsland[data-state="atualizando"] .di-dot{background:#c9a86a}
 #dynIsland[data-state="offline"] .di-dot,#dynIsland[data-state="erro"] .di-dot{background:#c2410c}
@@ -974,6 +976,8 @@ function showApp(){
   $('whoRole').textContent=u.role||(legacyMode?'modo sem login':'usuário');
   $('whoAvatar').textContent=(u.username||'?').slice(0,1).toUpperCase();
   buildNav();go();checkUpdateBanner();updateQueueBar();flushQueue();
+  /* Banner nao fica cego com painel aberto: recheca a cada 5 min. */
+  setInterval(checkUpdateBanner,5*60*1000);
   loadProjectsCache().then(()=>{if(LOADERS[currentScreen])LOADERS[currentScreen]()});
 }
 let loginMode='login'; /* 'cloud' conta existente | 'setup' criar neste aparelho | 'login' local */

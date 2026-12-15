@@ -18,10 +18,41 @@ fi
 # Codigo do servidor SEMPRE do fonte atual: antes o vps-server.tar.gz era
 # gerado a mao e o APK saia com codigo velho sem ninguem perceber.
 echo "==> vps-server.tar.gz (do fonte atual)"
-tar -czf assets/vps-server.tar.gz -C "$APP_DIR/.." \
-  server.js services panel scripts supabase tests install.sh vps.sh supabase-public.json \
-  CUSTOS-LIMITES.md MIGRACAO.md README.md RESEARCH-LINK-FIXO.md \
-  RESTAURACAO.md SUPABASE.md TESTE.md
+# Carimbo do commit do codigo: sem ele o painel nao sabe em que versao
+# esta, o banner de atualizacao fica eterno e o check sempre diz
+# "desatualizado". CODE_COMMIT explicito vence; senao, ultimo head do
+# registro de sync do GitHub ao lado da pasta do projeto.
+CODE_COMMIT="${CODE_COMMIT:-}"
+if [ -z "$CODE_COMMIT" ] && [ -f "$APP_DIR/../../vps-android.muse-github-snapshot-sync.json" ]; then
+  CODE_COMMIT="$(python3 -c "
+import json,sys
+try:
+    data=json.load(open(sys.argv[1]))
+    print(data[-1].get('commit_sha','') if data else '')
+except Exception:
+    print('')
+" "$APP_DIR/../../vps-android.muse-github-snapshot-sync.json")"
+fi
+STAMP_DIR="$(mktemp -d)"
+if echo "$CODE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
+  echo "$CODE_COMMIT" > "$STAMP_DIR/.code-commit"
+  echo "    .code-commit: $CODE_COMMIT"
+else
+  echo "    AVISO: sem CODE_COMMIT valido, APK sai sem carimbo de versao"
+fi
+if [ -f "$STAMP_DIR/.code-commit" ]; then
+  tar -czf assets/vps-server.tar.gz -C "$APP_DIR/.." \
+    server.js services panel scripts supabase tests install.sh vps.sh supabase-public.json \
+    CUSTOS-LIMITES.md MIGRACAO.md README.md RESEARCH-LINK-FIXO.md \
+    RESTAURACAO.md SUPABASE.md TESTE.md \
+    -C "$STAMP_DIR" .code-commit
+else
+  tar -czf assets/vps-server.tar.gz -C "$APP_DIR/.." \
+    server.js services panel scripts supabase tests install.sh vps.sh supabase-public.json \
+    CUSTOS-LIMITES.md MIGRACAO.md README.md RESEARCH-LINK-FIXO.md \
+    RESTAURACAO.md SUPABASE.md TESTE.md
+fi
+rm -rf "$STAMP_DIR"
 case "$(tar -tzf assets/vps-server.tar.gz)" in
   *'services/termuxpkg.js'*) ;;
   *) echo "vps-server.tar.gz sem services/termuxpkg.js"; exit 1 ;;

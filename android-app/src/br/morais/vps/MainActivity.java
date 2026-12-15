@@ -49,6 +49,10 @@ public class MainActivity extends Activity {
     private LinearLayout root;
     private ScrollView statusScroll;
     private TextView statusText;
+    private LinearLayout waitView;
+    private TextView waitLine;
+    private ProgressBar waitBar;
+    private String lastWaitLine = "";
     private volatile int waitGeneration;
     private volatile boolean panelUp;
     private ValueCallback<Uri[]> fileCallback;
@@ -134,6 +138,31 @@ public class MainActivity extends Activity {
         statusScroll = new ScrollView(this);
         statusScroll.addView(statusText);
         root.addView(statusScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Espera limpa: UMA linha de status + barra de %. Log completo
+        // so no botao Log (antes despejava 60 linhas atualizando a cada
+        // segundo e a tela virava uma sopa de texto sobreposto).
+        waitView = new LinearLayout(this);
+        waitView.setOrientation(LinearLayout.VERTICAL);
+        waitView.setGravity(Gravity.CENTER);
+        waitView.setPadding(dp(32), dp(32), dp(32), dp(32));
+        waitLine = new TextView(this);
+        waitLine.setTextColor(Color.parseColor("#171512"));
+        waitLine.setTextSize(16);
+        waitLine.setGravity(Gravity.CENTER);
+        waitLine.setText("Ligando a VPS…");
+        waitView.addView(waitLine, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        waitBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        waitBar.setMax(100);
+        waitBar.setIndeterminate(true);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        barLp.topMargin = dp(20);
+        waitView.addView(waitBar, barLp);
+        waitView.setVisibility(View.GONE);
+        root.addView(waitView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         web = new WebView(this);
@@ -487,8 +516,26 @@ public class MainActivity extends Activity {
         panelUp = true;
         islandSet("projeto", "VPS online", -1, false);
         statusScroll.setVisibility(View.GONE);
+        waitView.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
         web.loadUrl(url);
+    }
+
+    /** Uma linha so: status atual + barra com o % real quando houver. */
+    private void updateWaitLine() {
+        String status = BootLog.readStatus(this);
+        if (status.isEmpty()) status = "Ligando a VPS…";
+        if (status.equals(lastWaitLine)) return;
+        lastWaitLine = status;
+        waitLine.setText(status);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d{1,3})%").matcher(status);
+        if (m.find()) {
+            waitBar.setIndeterminate(false);
+            waitBar.setProgress(Integer.parseInt(m.group(1)));
+        } else {
+            waitBar.setIndeterminate(true);
+        }
     }
 
     /** Tela de log: status atual + log de inicializacao + log do servidor. */
@@ -510,6 +557,7 @@ public class MainActivity extends Activity {
     private void showLogScreen() {
         panelUp = false;
         web.setVisibility(View.GONE);
+        waitView.setVisibility(View.GONE);
         statusScroll.setVisibility(View.VISIBLE);
         statusText.setText(logScreenText());
     }
@@ -520,8 +568,10 @@ public class MainActivity extends Activity {
         final int gen = ++waitGeneration;
         panelUp = false;
         web.setVisibility(View.GONE);
-        statusScroll.setVisibility(View.VISIBLE);
-        statusText.setText(logScreenText());
+        statusScroll.setVisibility(View.GONE);
+        waitView.setVisibility(View.VISIBLE);
+        lastWaitLine = "";
+        updateWaitLine();
         new Thread(() -> {
             for (int i = 0; i < 600; i++) {
                 if (gen != waitGeneration) return;
@@ -538,10 +588,7 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception ignored) {}
                 runOnUiThread(() -> {
-                    if (gen == waitGeneration && !panelUp) {
-                        statusText.setText(logScreenText());
-                        statusScroll.post(() -> statusScroll.fullScroll(View.FOCUS_DOWN));
-                    }
+                    if (gen == waitGeneration && !panelUp) updateWaitLine();
                 });
                 try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
             }
@@ -589,7 +636,9 @@ public class MainActivity extends Activity {
                         .setTitle(title)
                         .setMessage(message)
                         .setPositiveButton("Agora", (d, w) -> {
-                            prefs.edit().putString("dismissed_update", seenKey).apply();
+                            // NAO dispensa no Agora: se a atualizacao
+                            // falhar, o aviso precisa voltar. Depois de
+                            // aplicar, o commit aplicado cala o alerta.
                             if (apkAssetUrl != null) {
                                 // APK novo: baixa dentro do app e abre o
                                 // instalador do Android. Nada de caçar arquivo.
@@ -628,13 +677,28 @@ public class MainActivity extends Activity {
                             } else {
                                 // Só código novo: o painel aplica pelo banner,
                                 // dentro do app e com os dados preservados.
+                                // O toque em "Agora" aqui JA e o consentimento:
+                                // o script espera o painel carregar/logar (ate
+                                // 60s, aparelho fraco demora), clica em Agora
+                                // no banner e confirma o dialogo sozinho.
+                                // Antes era um clique unico aos 4s: painel
+                                // lento = clique no vazio = nada acontecia.
                                 if (web != null) {
                                     web.loadUrl(prefs.getString("panel_url", DEFAULT_URL));
-                                    web.postDelayed(() -> web.evaluateJavascript(
-                                            "(function(){var b=document.getElementById('updateNow');"
+                                    String js = "(function(){var n=0;"
+                                            + "var t=setInterval(function(){n++;"
+                                            + "var yes=document.getElementById('confirmYes');"
+                                            + "var dlg=document.getElementById('confirmDlg');"
+                                            + "if(dlg&&dlg.open&&yes){yes.click();clearInterval(t);return}"
+                                            + "var b=document.getElementById('updateNow');"
                                             + "var bar=document.getElementById('updateBar');"
-                                            + "if(bar)bar.classList.add('show');"
-                                            + "if(b)b.click();})()", null), 4000);
+                                            + "var app=document.getElementById('app');"
+                                            + "var logged=app&&app.style.display!=='none';"
+                                            + "if(b&&logged&&!b.disabled){"
+                                            + "if(bar)bar.classList.add('show');b.click();}"
+                                            + "if(n>120)clearInterval(t);"
+                                            + "},500);})()";
+                                    web.postDelayed(() -> web.evaluateJavascript(js, null), 1500);
                                 }
                             }
                         })
