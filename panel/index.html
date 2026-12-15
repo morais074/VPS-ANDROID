@@ -181,6 +181,12 @@ textarea{height:auto;padding:12px;line-height:1.6}
 .sw[aria-checked=true]::before{transform:translateX(20px)}
 .bar{height:10px;background:var(--md-bg-hover);border-radius:999px;overflow:hidden;margin:12px 0 8px}
 .bar i{display:block;height:100%;border-radius:999px;background:var(--k);transition:width 240ms var(--md-ease)}
+.bar.indet i{width:38%;animation:wbSlide 1s ease-in-out infinite alternate}
+.proj-prog{margin-top:8px;max-width:520px}
+.proj-prog .bar{margin:6px 0 4px}
+.proj-prog .pp-head{display:flex;justify-content:space-between;gap:12px;font-size:13px;font-weight:600}
+.proj-prog .pp-pct{font-variant-numeric:tabular-nums}
+.proj-prog .pp-detail{font-size:12.5px;color:var(--md-text-secondary)}
 pre.term{background:var(--code-bg);color:var(--code-fg);border-radius:16px;padding:16px;overflow:auto;height:320px;white-space:pre-wrap;word-break:break-word;font:12.5px/1.7 var(--mono);border:1px solid var(--code-border)}
 table.tbl{width:100%;border-collapse:collapse;font-size:13px}
 table.tbl th{text-align:left;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--md-text-muted);padding:8px 10px;border-bottom:1px solid var(--md-border-primary);white-space:nowrap}
@@ -1264,12 +1270,57 @@ async function loadProjectsCache(){
     // status e projects são independentes: em paralelo, não um atrás do outro
     const [st,d]=await Promise.all([api('/api/status'),api('/api/projects')]);
     statusCache=st;
-    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,nested:p.nested||null}));
+    projects=(d.projects||[]).map(p=>({name:p.name,memoryMB:p.memoryMB,online:!!p.online,busy:!!p.busy,phase:p.phase||null,error:p.error||null,port:p.port||null,device:p.device||'Este aparelho',incomplete:!!p.incomplete,repairAvailable:!!p.repairAvailable,nested:p.nested||null,progress:p.progress||null}));
     online(statusCache.hostname,statusCache.version);
-    const on=projects.filter(x=>x.online).length;islandSet('projeto',on?on+' projeto(s) online':'VPS online');
+    const on=projects.filter(x=>x.online).length;
+    const busyP=projects.find(x=>x.busy);
+    if(busyP){const pr=busyP.progress||{};
+      islandSet('atualizando',busyP.name+': '+(pr.stageLabel||'Trabalhando')+'…',
+        typeof pr.percent==='number'?pr.percent:null,true);ensureProjectPoll()}
+    else islandSet('projeto',on?on+' projeto(s) online':'VPS online');
     cacheSave('inicio',{status:{hostname:st.hostname,version:st.version,freeMB:st.freeMB,availableMB:st.availableMB,totalMB:st.totalMB,uptimeSec:st.uptimeSec,projectsOnline:st.projectsOnline,projectsTotal:st.projectsTotal},projects:projects});
     return true;
   }catch(e){if(e.code!==401)offline();return false}
+}
+
+/* Progresso REAL do projeto (instalar/compilar/baixar/ligar): poll de 1s
+   enquanto algo está ocupado, atualizando barra+% no lugar (sem redesenhar
+   a tela e perder o cartão aberto). Terminou: redesenha uma vez. */
+let projPollTimer=null;
+function projProgText(p){
+  const pr=p.progress||{};
+  const stage=pr.stageLabel||({instalando:'Instalando dependências',compilando:'Compilando',ligando:'Ligando',reparando:'Baixando de novo',baixando:'Baixando'})[p.phase]||'Trabalhando';
+  const step=pr.stepTotal>1?' • etapa '+pr.stepIndex+' de '+pr.stepTotal:'';
+  return {stage:stage+step,percent:typeof pr.percent==='number'?Math.max(0,Math.min(100,Math.round(pr.percent))):null,detail:pr.detail||''};
+}
+function paintProjectProgress(){
+  for(const p of projects){
+    const row=document.querySelector('[data-proj="'+p.name+'"]');
+    if(!row)continue;
+    const box=row.querySelector('.proj-prog');if(!box)continue;
+    if(!p.busy){box.style.display='none';continue}
+    const t=projProgText(p);box.style.display='';
+    box.querySelector('.pp-stage').textContent=t.stage+'…';
+    box.querySelector('.pp-pct').textContent=t.percent!=null?t.percent+'%':'';
+    box.querySelector('.pp-detail').textContent=t.detail;
+    const bar=box.querySelector('.bar'),fill=box.querySelector('.bar i');
+    if(t.percent!=null){bar.classList.remove('indet');fill.style.width=t.percent+'%';bar.setAttribute('aria-valuenow',String(t.percent))}
+    else{bar.classList.add('indet');fill.style.width='';bar.removeAttribute('aria-valuenow')}
+    const pillEl=row.querySelector('.pill');
+    if(pillEl)pillEl.textContent=t.percent!=null?t.stage.split(' •')[0]+' '+t.percent+'%':t.stage.split(' •')[0]+'…';
+  }
+}
+function ensureProjectPoll(){
+  if(projPollTimer)return;
+  projPollTimer=setInterval(async()=>{
+    if(document.hidden)return;
+    await loadProjectsCache();
+    paintProjectProgress();
+    if(!projects.some(x=>x.busy)){
+      clearInterval(projPollTimer);projPollTimer=null;
+      if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+    }
+  },1000);
 }
 function hydrateProjectsCache(){
   const c=cacheLoad('inicio');if(!c||!c.data)return null;
@@ -1296,29 +1347,36 @@ async function toggleProject(p,sw){
   loadProjectsCache().then(()=>{if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()});
 }
 function projectRow(p,full){
-  const row=el('div','row');
+  const row=el('div','row');row.dataset.proj=p.name;
   const info=el('div','grow');
   const title=el('div');title.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap';
   const nameBtn=el('button',null,p.name);nameBtn.style.cssText='background:none;border:0;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:0;text-align:left';nameBtn.setAttribute('aria-expanded','false');
   title.appendChild(nameBtn);
-  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',reparando:'Baixando de novo…',incompleto:'Incompleto',erro:'Erro'};
+  const phaseLabel={instalando:'Instalando…',compilando:'Compilando…',ligando:'Ligando…',reparando:'Baixando de novo…',baixando:'Baixando…',incompleto:'Incompleto',erro:'Erro'};
   title.appendChild(pill(p.online?'pill-ok':((p.phase==='erro'||p.phase==='incompleto')?'pill-err':(p.busy?'pill-info':'pill-mut')),p.online?'Online':(phaseLabel[p.phase]||'Parado')));
   info.appendChild(title);
   info.appendChild(el('span','mu',(p.memoryMB!=null?p.memoryMB+' MB • ':'')+p.device+(p.online&&p.port?' • porta '+p.port:'')));
   if(p.error)info.appendChild(el('div','mu',p.error));
+  /* Barra + etapa + % real enquanto instala/compila/baixa/liga. */
+  const progBox=el('div','proj-prog');
+  const ppHead=el('div','pp-head');
+  ppHead.appendChild(el('span','pp-stage',''));
+  ppHead.appendChild(el('span','pp-pct',''));
+  progBox.appendChild(ppHead);
+  const ppBar=el('div','bar');ppBar.setAttribute('role','progressbar');
+  ppBar.setAttribute('aria-label','Progresso de '+p.name);
+  ppBar.setAttribute('aria-valuemin','0');ppBar.setAttribute('aria-valuemax','100');
+  ppBar.appendChild(el('i'));progBox.appendChild(ppBar);
+  progBox.appendChild(el('div','pp-detail',''));
+  progBox.style.display=p.busy?'':'none';
+  info.appendChild(progBox);
+  if(p.busy)requestAnimationFrame(paintProjectProgress);
   if(p.incomplete&&p.repairAvailable){
     const rb=btn('Reparar','btn-p btn-sm',async()=>{
       rb.disabled=true;rb.textContent='Baixando de novo…';
       try{const r=await api('/api/projects/'+encodeURIComponent(p.name)+'/repair',{method:'POST'});
         aviso(r.message||'Baixando de novo…');p.phase='reparando';p.busy=true;p.incomplete=false;p.error=null;
-        /* acompanha até sair de "reparando" sem esperar o poll de 30s */
-        const iv=setInterval(async()=>{await loadProjectsCache();
-          const cur=projects.find(x=>x.name===p.name);
-          if(!cur||cur.phase!=='reparando'){clearInterval(iv);
-            aviso(cur&&cur.incomplete?'Não consegui baixar de novo. Toque em Reparar outra vez.':p.name+' reparado. Pode ligar.');
-            if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()}
-          else if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]()},4000);
-        if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+        ensureProjectPoll();
       }catch(e){rb.disabled=false;rb.textContent='Reparar';if(e.code!==401)aviso(errText(e))}
     });
     rb.style.cssText='margin-top:8px;min-height:44px';
@@ -1345,7 +1403,7 @@ function projectRow(p,full){
   }
   const sw=el('button','sw');sw.setAttribute('role','switch');sw.setAttribute('aria-checked',String(!!(p.online||p.busy)));
   sw.setAttribute('aria-label','Ligar '+p.name);
-  if(p.incomplete||p.phase==='reparando'){sw.disabled=true;sw.style.opacity='.4'}
+  if(p.incomplete||p.phase==='reparando'||p.phase==='baixando'){sw.disabled=true;sw.style.opacity='.4'}
   sw.addEventListener('click',()=>toggleProject(p,sw));
   row.appendChild(sw);
   /* 2) expandir o próprio cartão em vez de trocar de tela. */
@@ -1504,9 +1562,10 @@ $('add').addEventListener('click',async()=>{
   const n=$('nome').value.trim();
   if(!/^[A-Za-z0-9._-]+$/.test(n)){aviso('Nome inválido: use letras, números, - e _');$('nome').focus();return}
   try{
-    await postJson('/api/projects',{name:n,repo:$('repo').value.trim()});
-    $('folha').close();aviso('Projeto adicionado');await loadProjectsCache();
-    if(currentScreen==='projetos')LOADERS.projetos();
+    const r=await postJson('/api/projects',{name:n,repo:$('repo').value.trim()});
+    $('folha').close();aviso(r.message||'Projeto adicionado');await loadProjectsCache();
+    if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+    ensureProjectPoll();
   }catch(e){if(e.code!==401)aviso(errText(e))}
 });
 

@@ -312,7 +312,7 @@ function listProjects() {
     const pid = readPid(name);
     const online = isAlive(pid);
     const st = projectRunner.readState(name) || {};
-    const busy = ['instalando', 'compilando', 'ligando', 'reparando'].includes(st.phase);
+    const busy = ['instalando', 'compilando', 'ligando', 'reparando', 'baixando'].includes(st.phase);
     // Clone incompleto (1 MB, sem nada que ligue) é detectado sozinho:
     // o painel mostra "Incompleto" + botão Reparar, sem erro técnico.
     const info = projectRunner.inspect(path.join(PROJECTS_DIR, name));
@@ -322,8 +322,9 @@ function listProjects() {
       name,
       online,
       busy,
-      phase: online ? 'online'
-        : (busy ? st.phase : (incomplete ? 'incompleto' : (st.phase === 'erro' ? 'erro' : 'parado'))),
+      phase: busy ? st.phase
+        : (online ? 'online' : (incomplete ? 'incompleto' : (st.phase === 'erro' ? 'erro' : 'parado'))),
+      progress: busy ? (st.progress || null) : null,
       error: incomplete
         ? (repo ? 'Projeto incompleto. Toque em Reparar para baixar de novo.'
           : 'Projeto incompleto. Adicione de novo com o link do repositório.')
@@ -542,6 +543,53 @@ function startProject(name) { return projectRunner.start(name); }
 // (clone limpo ao lado), confere que liga, preserva .env/data locais,
 // guarda a pasta velha em data/project-backups/ (nada é apagado) e só
 // então troca. Falhou em qualquer ponto: pasta velha fica como estava.
+
+// Clone com % REAL do git --progress gravada no estado do projeto:
+// o painel mostra barra + etapa + contagem de objetos enquanto baixa
+// (adicionar projeto e Reparar). Resolve null ou mensagem de erro curta.
+function cloneWithProgress(name, cloneUrl, destDir, token, phase) {
+  return new Promise((resolve) => {
+    try { fs.mkdirSync(path.dirname(destDir), { recursive: true }); } catch (e) {}
+    projectRunner.writeState(name, { phase, error: null,
+      progress: { percent: null, stageLabel: 'Baixando', detail: 'conectando…',
+        stepIndex: 1, stepTotal: 1 } });
+    // Git leve: aparelho fraco (1,75 GB) — 1 thread de pack/index e
+    // janela pequena pra clone não estourar memória e derrubar o painel.
+    const child = spawn('git', ['-c', 'pack.threads=1', '-c', 'index.threads=1',
+      '-c', 'core.deltaBaseCacheLimit=16m',
+      'clone', '--progress', '--depth', '1', '--single-branch', '--no-tags',
+      cloneUrl, destDir], {
+      timeout: 1800000,
+      env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
+    });
+    let errOut = '';
+    let lastWrite = 0;
+    let lastPercent = null;
+    child.stderr.on('data', (d) => {
+      const text = d.toString();
+      if (errOut.length < 8192) errOut += text;
+      const hit = projectRunner.parseGitProgress(text);
+      if (!hit) return;
+      if (hit.percent != null) {
+        lastPercent = Math.max(lastPercent || 0, hit.percent);
+        hit.percent = lastPercent;
+      }
+      const now = Date.now();
+      if (now - lastWrite < 400) return;
+      lastWrite = now;
+      projectRunner.writeState(name, { phase, error: null,
+        progress: { ...hit, stepIndex: 1, stepTotal: 1 } });
+    });
+    child.on('error', (e) => resolve(e.message));
+    child.on('close', (code) => {
+      if (code === 0) return resolve(null);
+      let msg = errOut.split(/[\r\n]+/).find((l) => l.includes('fatal') || l.includes('error')) || 'clone falhou';
+      if (token) msg = msg.split(token).join('***');
+      resolve(msg.trim().slice(0, 300));
+    });
+  });
+}
+
 const repairingProjects = new Set();
 function repairProject(name) {
   if (repairingProjects.has(name)) {
@@ -564,26 +612,7 @@ function repairProject(name) {
     const tmpDir = path.join(DATA_DIR, 'repair-tmp', name + '-' + stamp);
     const backupDir = path.join(DATA_DIR, 'project-backups', name + '-' + stamp);
     try {
-      const cloneErr = await new Promise((resolve) => {
-        fs.mkdirSync(path.dirname(tmpDir), { recursive: true });
-        // Git leve: aparelho fraco (1,75 GB) — 1 thread de pack/index e
-        // janela pequena pra clone não estourar memória e derrubar o painel.
-        const child = spawn('git', ['-c', 'pack.threads=1', '-c', 'index.threads=1',
-          '-c', 'core.deltaBaseCacheLimit=16m',
-          'clone', '--depth', '1', '--single-branch', '--no-tags', cloneUrl, tmpDir], {
-          timeout: 1800000,
-          env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
-        });
-        let errOut = '';
-        child.stderr.on('data', (d) => { if (errOut.length < 8192) errOut += d; });
-        child.on('error', (e) => resolve(e.message));
-        child.on('close', (code) => {
-          if (code === 0) return resolve(null);
-          let msg = errOut.split('\n').find((l) => l.includes('fatal') || l.includes('error')) || 'clone falhou';
-          if (token) msg = msg.split(token).join('***');
-          resolve(msg.trim().slice(0, 300));
-        });
-      });
+      const cloneErr = await cloneWithProgress(name, cloneUrl, tmpDir, token, 'reparando');
       if (cloneErr) throw new Error(cloneErr);
       const info = projectRunner.inspect(tmpDir);
       if (info.incomplete) throw new Error('o repositório baixado também não tem como ligar');
@@ -1496,35 +1525,10 @@ const server = http.createServer(async (req, res) => {
       const dir = path.join(PROJECTS_DIR, name);
       if (fs.existsSync(dir)) return send(res, 400, { error: 'Projeto já existe' });
       const repo = (body.repo || '').trim();
-      if (repo) {
-        if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(repo)) {
-          return send(res, 400, { error: 'Link do GitHub inválido (use https://github.com/dono/repo)' });
-        }
-        const token = getGithubToken();
-        const cloneUrl = githubCloneUrl(repo, token);
-        // spawn com argumentos (sem shell): o link não pode injetar comandos.
-        const errMsg = await new Promise((resolve) => {
-          const child = spawn('git', ['clone', '--depth', '1', cloneUrl, dir], {
-            timeout: 600000,
-            env: { ...terminalSvc.termuxEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
-          });
-          let errOut = '';
-          child.stderr.on('data', (d) => { errOut += d; });
-          child.on('error', (e) => resolve('Falha ao rodar git: ' + e.message));
-          child.on('close', (code) => {
-            if (code === 0) return resolve(null);
-            let msg = errOut.split('\n').find((l) => l.includes('fatal') || l.includes('error')) || 'verifique o link e a conexão';
-            if (token) msg = msg.split(token).join('***'); // o token nunca aparece numa resposta
-            resolve('Falha ao clonar: ' + msg.trim());
-          });
-        });
-        if (errMsg) {
-          try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
-          return send(res, 400, { error: errMsg });
-        }
-      } else {
-        fs.mkdirSync(dir, { recursive: true });
+      if (repo && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+?(\.git)?\/?$/.test(repo)) {
+        return send(res, 400, { error: 'Link do GitHub inválido (use https://github.com/dono/repo)' });
       }
+      fs.mkdirSync(dir, { recursive: true });
       dirSizeCache.delete(dir);
       // Repo salvo (sem credencial) pro Reparar baixar de novo um dia.
       saveProjectMeta(name, {
@@ -1532,9 +1536,31 @@ const server = http.createServer(async (req, res) => {
         repo: repo ? normalizeGithubRepo(repo) : null,
       });
       db.upsertProject(name, authUser.id, body.device || 'Este aparelho');
-      audit(authUser, 'project_create', name, 'ok', body.repo ? 'git clone' : 'pasta vazia');
+      audit(authUser, 'project_create', name, 'ok', repo ? 'git clone' : 'pasta vazia');
+      if (repo) {
+        // Baixa em background com % real no cartão do projeto; a tela
+        // não fica presa esperando o clone inteiro.
+        const token = getGithubToken();
+        const cloneUrl = githubCloneUrl(repo, token);
+        projectRunner.appendLog(name,
+          '\n[' + new Date().toISOString() + '] Baixando ' + repo + '…\n');
+        cloneWithProgress(name, cloneUrl, dir, token, 'baixando').then((errMsg) => {
+          dirSizeCache.delete(dir);
+          if (errMsg) {
+            projectRunner.appendLog(name,
+              '[' + new Date().toISOString() + '] Download falhou: ' + errMsg + '\n');
+            projectRunner.writeState(name, { phase: 'erro',
+              error: 'Não consegui baixar o projeto. Confira o link e toque em Reparar.' });
+          } else {
+            projectRunner.writeState(name, { phase: 'parado', error: null });
+            projectRunner.appendLog(name,
+              '[' + new Date().toISOString() + '] Baixado. Pode ligar.\n');
+          }
+        }).catch(() => {});
+      }
       const created = listProjects().find((p) => p.name === name);
-      return send(res, 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' } });
+      return send(res, repo ? 202 : 201, { project: created || { name, online: false, memoryMB: 1, device: 'Este aparelho' },
+        message: repo ? 'Baixando projeto…' : 'Projeto adicionado' });
     }
 
     const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair)$/);
@@ -1816,11 +1842,16 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
       if (!e.isDirectory() || e.name.startsWith('.')) continue;
       const st = projectRunner.readState(e.name) || {};
-      if (st.phase === 'reparando' && !repairingProjects.has(e.name)) {
-        projectRunner.writeState(e.name, { phase: 'erro',
-          error: 'O reparo foi interrompido. Toque em Reparar outra vez.' });
+      const busyPhases = ['reparando', 'baixando', 'instalando', 'compilando', 'ligando'];
+      if (busyPhases.includes(st.phase) && !repairingProjects.has(e.name)
+          && !(st.pid && isAlive(st.pid))) {
+        const msg = st.phase === 'reparando' || st.phase === 'baixando'
+          ? 'O download foi interrompido. Toque em Reparar outra vez.'
+          : 'A preparação foi interrompida. Toque no interruptor para tentar de novo.';
+        projectRunner.writeState(e.name, { phase: 'erro', error: msg });
         projectRunner.appendLog(e.name,
-          '[' + new Date().toISOString() + '] Reparo interrompido (painel reiniciou); estado liberado.\n');
+          '[' + new Date().toISOString() + '] ' + st.phase +
+          ' interrompido (painel reiniciou); estado liberado.\n');
       }
     }
   } catch (e) { console.error('[vps] recuperação de reparo falhou:', e && e.message || e); }

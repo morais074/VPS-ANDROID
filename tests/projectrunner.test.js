@@ -103,5 +103,72 @@ const keepAlive=setInterval(()=>{},1000);
     npm.error ? /npm/.test(npm.error)
       : (npm.cmd === process.execPath && /npm-cli\.js$/.test(npm.args[0]) && npm.cmd !== 'npm'));
 
+  // 8) Vite Permission denied: .bin sem +x e shebang /usr/bin/env
+  //    (inexistente no Android) é reparado pro node real e executa.
+  const viteProj = path.join(PROJECTS_DIR, 'vite-sim');
+  const viteBin = path.join(viteProj, 'node_modules', 'vite', 'bin');
+  fs.mkdirSync(path.join(viteProj, 'node_modules', '.bin'), { recursive: true });
+  fs.mkdirSync(viteBin, { recursive: true });
+  fs.writeFileSync(path.join(viteBin, 'vite.js'),
+    "#!/usr/bin/env node\nconsole.log('vite-ok');\n", { mode: 0o644 });
+  fs.symlinkSync(path.join('..', 'vite', 'bin', 'vite.js'),
+    path.join(viteProj, 'node_modules', '.bin', 'vite'));
+  const fixed = runner.fixBins(viteProj);
+  ok('fixBins reparou shebang do vite', fixed >= 1 &&
+    fs.readFileSync(path.join(viteBin, 'vite.js'), 'utf8').startsWith('#!' + process.execPath));
+  ok('vite.js executável depois do reparo',
+    (fs.statSync(path.join(viteBin, 'vite.js')).mode & 0o111) !== 0);
+  const viteOut = require('child_process').execFileSync(
+    path.join(viteProj, 'node_modules', '.bin', 'vite'), [], { encoding: 'utf8' });
+  ok('.bin/vite executa direto', /vite-ok/.test(viteOut));
+
+  // 9) % real do git e marcos do build.
+  const gp = runner.parseGitProgress('Receiving objects:  40% (400/1000), 2.00 MiB');
+  ok('git receiving % + contagem', gp.percent === 30 && /400 de 1000/.test(gp.detail));
+  const gd = runner.parseGitProgress('Resolving deltas: 100% (50/50)');
+  ok('git deltas fecha 90', gd.percent === 90);
+  ok('build módulos transformados', runner.parseBuildLine('✓ 1234 modules transformed.').percent === 70);
+  ok('build built in 100', runner.parseBuildLine('✓ built in 3.21s').percent === 100);
+
+  // 10) node_modules existe mas faltam dependências: plano reinstala.
+  const partial = path.join(PROJECTS_DIR, 'parcial');
+  fs.mkdirSync(path.join(partial, 'node_modules', 'express'), { recursive: true });
+  fs.writeFileSync(path.join(partial, 'node_modules', 'express', 'package.json'), '{}');
+  fs.writeFileSync(path.join(partial, 'package.json'), JSON.stringify({
+    name: 'parcial', scripts: { start: 'node server.js' },
+    dependencies: { express: '^4', vite: '^5' } }));
+  fs.writeFileSync(path.join(partial, 'server.js'), 'setInterval(()=>{},1000);\n');
+  ok('instalação parcial reinstala', runner.plan(partial).steps[0].phase === 'instalando');
+
+  // 11) Pipeline compilando grava % real no estado (marcos da saída).
+  const builder = path.join(PROJECTS_DIR, 'compila');
+  fs.mkdirSync(builder);
+  fs.writeFileSync(path.join(builder, 'package.json'), JSON.stringify({
+    name: 'compila', scripts: { start: 'node server.js', build: 'node build.js' } }));
+  fs.writeFileSync(path.join(builder, 'build.js'),
+    "console.log('transforming...');" +
+    "setTimeout(()=>console.log('✓ 321 modules transformed.'),700);" +
+    "setTimeout(()=>{require('fs').mkdirSync('dist',{recursive:true});" +
+    "console.log('✓ built in 1.40s')},1400);\n");
+  fs.writeFileSync(path.join(builder, 'server.js'),
+    "require('http').createServer((q,s)=>s.end('built-ok')).listen(process.env.PORT);\n");
+  const rBuild = await runner.start('compila');
+  ok('start compila em background', rBuild.ok && rBuild.phase === 'compilando');
+  const seen = [];
+  for (let i = 0; i < 40; i++) {
+    const st = runner.readState('compila') || {};
+    if (st.progress && typeof st.progress.percent === 'number') {
+      seen.push(st.phase + ':' + st.progress.percent + ':' + (st.progress.detail || ''));
+    }
+    if (st.phase === 'online') break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  ok('progresso compilando com % e detalhe',
+    seen.some((x) => x.startsWith('compilando:70:') && /321 módulos/.test(x)));
+  const stFinal = runner.readState('compila');
+  ok('online com progresso 100', stFinal.phase === 'online' && stFinal.progress.percent === 100);
+  runner.cancel('compila');
+  try { process.kill(-stFinal.pid, 'SIGKILL'); } catch (e) { try { process.kill(stFinal.pid, 'SIGKILL'); } catch (e2) {} }
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

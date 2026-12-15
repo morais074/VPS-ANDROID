@@ -122,6 +122,114 @@ function createProjectRunner(ctx) {
     return { cmd: process.execPath, args: [cli, ...args] };
   }
 
+
+  // node_modules/.bin no Android: o alvo do symlink (ex.: vite/bin/vite.js)
+  // vem sem +x e com shebang #!/usr/bin/env node — /usr/bin/env não existe
+  // no aparelho, o sh responde "vite: Permission denied" (código 126, foto
+  // 2026-12-14). Repara na hora: chmod 755 no alvo e shebang apontando pro
+  // binário real do prefixo (node = process.execPath).
+  function fixBins(root) {
+    let fixed = 0;
+    const binDir = path.join(root, 'node_modules', '.bin');
+    let entries = [];
+    try { entries = fs.readdirSync(binDir); } catch (e) { return 0; }
+    for (const entry of entries) {
+      try {
+        const target = fs.realpathSync(path.join(binDir, entry));
+        if (!fs.statSync(target).isFile()) continue;
+        try { fs.chmodSync(target, 0o755); } catch (e) {}
+        const fd = fs.openSync(target, 'r');
+        const buf = Buffer.alloc(160);
+        const n = fs.readSync(fd, buf, 0, 160, 0);
+        fs.closeSync(fd);
+        const head = buf.slice(0, n).toString('utf8');
+        const m = head.match(/^#!\s*(?:\/usr\/bin\/env\s+|\/usr\/bin\/|\/bin\/)([\w.-]+)/);
+        if (m) {
+          const interp = m[1] === 'node' ? process.execPath : prefixBin(m[1]);
+          if (interp && interp !== m[1] && fs.existsSync(interp)) {
+            const rest = fs.readFileSync(target, 'utf8').replace(/^#![^\n]*/, '#!' + interp);
+            fs.writeFileSync(target, rest);
+            try { fs.chmodSync(target, 0o755); } catch (e) {}
+            fixed++;
+          }
+        }
+      } catch (e) {}
+    }
+    return fixed;
+  }
+
+  // Progresso REAL da instalação: pacotes presentes em node_modules
+  // sobre o total do package-lock (ou das dependências diretas).
+  function lockTotal(root) {
+    try {
+      const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+      if (lock.packages) {
+        const n = Object.keys(lock.packages).filter((k) => k).length;
+        if (n) return n;
+      }
+      if (lock.dependencies) return Object.keys(lock.dependencies).length;
+    } catch (e) {}
+    return null;
+  }
+  function countInstalled(root) {
+    const nm = path.join(root, 'node_modules');
+    let count = 0;
+    let entries = [];
+    try { entries = fs.readdirSync(nm, { withFileTypes: true }); } catch (e) { return 0; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      if (e.name.startsWith('@')) {
+        try { count += fs.readdirSync(path.join(nm, e.name)).filter((x) => !x.startsWith('.')).length; }
+        catch (err) {}
+      } else count++;
+    }
+    return count;
+  }
+  function missingDeps(root, pkg) {
+    const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+    return Object.keys(deps).filter(
+      (d) => !fs.existsSync(path.join(root, 'node_modules', d, 'package.json')));
+  }
+
+  // Progresso REAL do git clone --progress: Receiving objects é a parte
+  // pesada (0-75), Resolving deltas (75-90), Updating files (90-100).
+  // O detalhe mostra a contagem verdadeira de cada sub-etapa.
+  function parseGitProgress(text) {
+    const t = String(text || '');
+    let m = t.match(/Receiving objects:\s*(\d+)% \((\d+)\/(\d+)\)/);
+    if (m) return { percent: Math.round(Number(m[1]) * 0.75),
+      stageLabel: 'Baixando', detail: 'recebendo ' + m[2] + ' de ' + m[3] + ' objetos' };
+    m = t.match(/Resolving deltas:\s*(\d+)% \((\d+)\/(\d+)\)/);
+    if (m) return { percent: 75 + Math.round(Number(m[1]) * 0.15),
+      stageLabel: 'Baixando', detail: 'resolvendo ' + m[2] + ' de ' + m[3] };
+    m = t.match(/Updating files:\s*(\d+)% \((\d+)\/(\d+)\)/);
+    if (m) return { percent: 90 + Math.round(Number(m[1]) * 0.1),
+      stageLabel: 'Baixando', detail: 'gravando ' + m[2] + ' de ' + m[3] + ' arquivos' };
+    if (/Counting objects|Compressing objects/.test(t)) {
+      return { percent: null, stageLabel: 'Baixando', detail: 'preparando objetos…' };
+    }
+    if (/remote: Enumerating/.test(t)) {
+      return { percent: null, stageLabel: 'Baixando', detail: 'conectando…' };
+    }
+    return null;
+  }
+
+  // Marcos REAIS da saída do build (vite e genérico): a % só anda quando
+  // a ferramenta anuncia a sub-etapa; detalhe traz a contagem dela.
+  function parseBuildLine(line) {
+    const t = String(line || '').trim();
+    let m = t.match(/(\d+) modules transformed/);
+    if (m) return { percent: 70, detail: m[1] + ' módulos transformados' };
+    if (/transforming/.test(t)) return { percent: 10, detail: 'transformando módulos…' };
+    if (/rendering chunks/.test(t)) return { percent: 82, detail: 'montando os arquivos…' };
+    if (/computing gzip size/.test(t)) return { percent: 92, detail: 'comprimindo…' };
+    m = t.match(/built in ([\d.]+\s?m?s)/);
+    if (m) return { percent: 100, detail: 'compilado em ' + m[1] };
+    m = t.match(/(\d{1,3})\s?%/);
+    if (m && Number(m[1]) <= 100) return { percent: Number(m[1]), detail: t.slice(0, 80) };
+    return null;
+  }
+
   // Um diretório é "rodável" se tem como ligar: start.sh, package.json
   // com script start, server-app.js/server.js/index.js ou main.py/app.py.
   function runnableAt(dir) {
@@ -204,7 +312,7 @@ function createProjectRunner(ctx) {
     const steps = [];
     if (pkg) {
       const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-      if (Object.keys(deps).length && !has('node_modules')) {
+      if (Object.keys(deps).length && missingDeps(root, pkg).length) {
         const npm = npmCmd(['install', '--no-audit', '--no-fund']);
         if (npm.error) return npm;
         steps.push({ phase: 'instalando', label: 'Instalando dependências (npm install)', ...npm });
@@ -234,39 +342,94 @@ function createProjectRunner(ctx) {
   }
 
   // Roda um passo (install/build) até o fim. Nunca lança.
-  function runStep(name, dir, step, token) {
+  // Progresso medido, nunca inventado: instalar conta pacotes em
+  // node_modules sobre o total do lock; compilar segue os marcos que a
+  // ferramenta anuncia (módulos transformados etc.). Sem medida, percent
+  // null + detalhe da última linha — o painel mostra barra indeterminada.
+  function runStep(name, dir, step, token, prog) {
     return new Promise((resolve) => {
       appendLog(name, '\n[' + new Date().toISOString() + '] ' + step.label + '...\n');
+      const stageLabel = step.phase === 'instalando' ? 'Instalando dependências'
+        : step.phase === 'compilando' ? 'Compilando' : step.label;
+      let percent = null;
+      let detail = 'começando…';
+      let lastWrite = 0;
+      const report = (force) => {
+        const now = Date.now();
+        if (!force && now - lastWrite < 400) return;
+        lastWrite = now;
+        writeState(name, { phase: step.phase, error: null, port: prog.port,
+          progress: { percent, stageLabel, detail,
+            stepIndex: prog.stepIndex, stepTotal: prog.stepTotal } });
+      };
+      report(true);
       let child;
       try {
-        const logFd = fs.openSync(logFile(name), 'a');
         child = spawn(step.cmd, step.args, {
-          cwd: dir, stdio: ['ignore', logFd, logFd],
+          cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
           env: { ...terminalSvc.termuxEnv(process.env), CI: '1' },
         });
-        fs.closeSync(logFd);
       } catch (e) {
         appendLog(name, 'Falha ao rodar ' + step.label + ': ' + e.message + '\n');
         return resolve({ error: step.label + ' falhou: ' + e.message });
       }
       token.child = child;
+      const total = step.phase === 'instalando' ? lockTotal(dir) : null;
+      const poll = step.phase === 'instalando' ? setInterval(() => {
+        const count = countInstalled(dir);
+        if (total) {
+          percent = Math.max(percent || 0, Math.min(99, Math.round(count / total * 100)));
+          detail = count + ' de ' + total + ' pacotes';
+        } else if (count) {
+          detail = count + ' pacotes instalados';
+        }
+        report(false);
+      }, 800) : null;
+      if (poll && poll.unref) poll.unref();
+      let buf = '';
+      const onData = (d) => {
+        const text = d.toString();
+        appendLog(name, text);
+        buf += text;
+        const lines = buf.split(/[\r\n]+/);
+        buf = lines.pop() || '';
+        for (const line of lines) {
+          const t = line.trim();
+          if (!t) continue;
+          if (step.phase === 'compilando') {
+            const hit = parseBuildLine(t);
+            if (hit) {
+              percent = Math.max(percent || 0, hit.percent);
+              detail = hit.detail;
+            } else if (!/npm notice/.test(t)) detail = t.slice(0, 80);
+          } else if (step.phase === 'instalando') {
+            const added = t.match(/added (\d+) packages?/);
+            if (added) { percent = 100; detail = added[1] + ' pacotes instalados'; }
+            else if (/npm (warn|error)/.test(t)) detail = t.slice(0, 80);
+          } else detail = t.slice(0, 80);
+        }
+        report(false);
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
       const timer = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch (e) {}
       }, 30 * 60 * 1000);
+      const finish = (r) => { clearTimeout(timer); if (poll) clearInterval(poll); resolve(r); };
       child.on('error', (e) => {
-        clearTimeout(timer);
         appendLog(name, 'Erro em ' + step.label + ': ' + e.message + '\n');
-        resolve({ error: step.label + ' falhou: ' + e.message });
+        finish({ error: step.label + ' falhou: ' + e.message });
       });
       child.on('close', (code) => {
-        clearTimeout(timer);
-        if (token.cancelled) return resolve({ cancelled: true });
+        if (token.cancelled) return finish({ cancelled: true });
         if (code !== 0) {
           const why = lastErrorLine(name);
           appendLog(name, step.label + ' saiu com código ' + code + '\n');
-          return resolve({ error: step.label + ' falhou (código ' + code + ')' + (why ? ': ' + why : '') });
+          return finish({ error: step.label + ' falhou (código ' + code + ')' + (why ? ': ' + why : '') });
         }
-        resolve({ ok: true });
+        percent = 100;
+        report(true);
+        finish({ ok: true });
       });
     });
   }
@@ -295,7 +458,7 @@ function createProjectRunner(ctx) {
     } catch (e) { return {}; }
   }
 
-  function spawnStart(name, dir, start, port, token) {
+  function spawnStart(name, dir, start, port, token, prog) {
     return new Promise((resolve) => {
       let child;
       try {
@@ -338,13 +501,35 @@ function createProjectRunner(ctx) {
         fs.mkdirSync(VPS_DIR, { recursive: true });
         fs.writeFileSync(pidFile(name), String(child.pid), 'utf8');
       } catch (e) {}
-      writeState(name, { phase: 'online', pid: child.pid, port, error: null });
+      writeState(name, { phase: 'ligando', pid: child.pid, port, error: null,
+        progress: { percent: 0, stageLabel: 'Ligando', detail: 'subindo na porta ' + port,
+          stepIndex: prog ? prog.stepIndex : 1, stepTotal: prog ? prog.stepTotal : 1 } });
+      const t0 = Date.now();
+      const tick = setInterval(() => {
+        const st = readState(name);
+        if (!st || st.phase !== 'ligando' || st.pid !== child.pid) { clearInterval(tick); return; }
+        const pct = Math.min(99, Math.round((Date.now() - t0) / 3000 * 100));
+        writeState(name, { phase: 'ligando', pid: child.pid, port, error: null,
+          progress: { percent: pct, stageLabel: 'Ligando',
+            detail: 'confirmando que ficou de pé…',
+            stepIndex: prog ? prog.stepIndex : 1, stepTotal: prog ? prog.stepTotal : 1 } });
+      }, 400);
+      if (tick.unref) tick.unref();
       appendLog(name, '\n[' + new Date().toISOString() + '] ' + name +
         ' iniciado (pid ' + child.pid + ', porta ' + port + ')\n');
       child.unref();
       // Confirma que continua vivo; se morrer na largada, o 'exit' acima
       // resolve com o motivo em vez de fingir que ligou.
-      setTimeout(() => done({ ok: true, pid: child.pid, port, phase: 'online' }), 3000).unref();
+      setTimeout(() => {
+        clearInterval(tick);
+        const st = readState(name);
+        if (st && st.pid === child.pid && st.phase === 'ligando') {
+          writeState(name, { phase: 'online', pid: child.pid, port, error: null,
+            progress: { percent: 100, stageLabel: 'Online', detail: 'porta ' + port,
+              stepIndex: prog ? prog.stepTotal : 1, stepTotal: prog ? prog.stepTotal : 1 } });
+        }
+        done({ ok: true, pid: child.pid, port, phase: 'online' });
+      }, 3000).unref();
     });
   }
 
@@ -387,11 +572,15 @@ function createProjectRunner(ctx) {
     const token = { cancelled: false, child: null };
     running.set(name, token);
     const port = pickPort(name);
+    const stepTotal = p.steps.length + 1; // + ligando
     const pipeline = (async () => {
       try {
-        for (const step of p.steps) {
-          writeState(name, { phase: step.phase, error: null, port });
-          const r = await runStep(name, p.root || dir, step, token);
+        fixBins(p.root || dir);
+        for (let i = 0; i < p.steps.length; i++) {
+          const step = p.steps[i];
+          const r = await runStep(name, p.root || dir, step, token,
+            { port, stepIndex: i + 1, stepTotal });
+          fixBins(p.root || dir); // bins novos do install também reparados
           if (r.cancelled || token.cancelled) {
             writeState(name, { phase: 'parado', error: null, port });
             return { cancelled: true };
@@ -401,8 +590,11 @@ function createProjectRunner(ctx) {
             return r;
           }
         }
-        writeState(name, { phase: 'ligando', error: null, port });
-        return await spawnStart(name, p.root || dir, p.start, port, token);
+        writeState(name, { phase: 'ligando', error: null, port,
+          progress: { percent: 0, stageLabel: 'Ligando', detail: 'começando…',
+            stepIndex: stepTotal, stepTotal } });
+        return await spawnStart(name, p.root || dir, p.start, port, token,
+          { stepIndex: stepTotal, stepTotal });
       } catch (e) {
         writeState(name, { phase: 'erro', error: 'Falha inesperada: ' + e.message, port });
         return { error: e.message };
@@ -429,7 +621,7 @@ function createProjectRunner(ctx) {
     writeState(name, { phase: 'parado', error: null });
   }
 
-  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath };
+  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath, fixBins, parseGitProgress, parseBuildLine, countInstalled, lockTotal };
 }
 
 module.exports = { createProjectRunner };
