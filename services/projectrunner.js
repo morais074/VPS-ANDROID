@@ -324,10 +324,11 @@ function createProjectRunner(ctx) {
   function parseBuildLine(line) {
     const t = String(line || '').trim();
     let m = t.match(/(\d+) modules transformed/);
-    if (m) return { percent: 70, detail: m[1] + ' módulos transformados' };
-    if (/transforming/.test(t)) return { percent: 10, detail: 'transformando módulos…' };
-    if (/rendering chunks/.test(t)) return { percent: 82, detail: 'montando os arquivos…' };
-    if (/computing gzip size/.test(t)) return { percent: 92, detail: 'comprimindo…' };
+    // Sem total conhecido nao ha % real: detalhe medido, barra indeterminada.
+    if (m) return { percent: null, detail: m[1] + ' módulos transformados' };
+    if (/transforming/.test(t)) return { percent: null, detail: 'transformando módulos…' };
+    if (/rendering chunks/.test(t)) return { percent: null, detail: 'montando os arquivos…' };
+    if (/computing gzip size/.test(t)) return { percent: null, detail: 'comprimindo…' };
     m = t.match(/built in ([\d.]+\s?m?s)/);
     if (m) return { percent: 100, detail: 'compilado em ' + m[1] };
     m = t.match(/(\d{1,3})\s?%/);
@@ -536,7 +537,7 @@ function createProjectRunner(ctx) {
           if (step.phase === 'compilando') {
             const hit = parseBuildLine(t);
             if (hit) {
-              percent = Math.max(percent || 0, hit.percent);
+              if (hit.percent != null) percent = Math.max(percent || 0, hit.percent);
               detail = hit.detail;
             } else if (!/npm notice/.test(t)) detail = t.slice(0, 80);
           } else if (step.phase === 'instalando') {
@@ -721,16 +722,16 @@ function createProjectRunner(ctx) {
         fs.writeFileSync(pidFile(name), String(child.pid), 'utf8');
       } catch (e) {}
       writeState(name, { phase: 'ligando', pid: child.pid, port, error: null,
-        progress: { percent: 0, stageLabel: 'Ligando', detail: 'subindo na porta ' + port,
+        progress: { percent: null, stageLabel: 'Ligando', detail: 'subindo na porta ' + port,
           stepIndex: prog ? prog.stepIndex : 1, stepTotal: prog ? prog.stepTotal : 1 } });
       const t0 = Date.now();
       const tick = setInterval(() => {
         const st = readState(name);
         if (!st || st.phase !== 'ligando' || st.pid !== child.pid) { clearInterval(tick); return; }
-        const pct = Math.min(99, Math.round((Date.now() - t0) / 3000 * 100));
+        const secs = Math.max(1, Math.round((Date.now() - t0) / 1000));
         writeState(name, { phase: 'ligando', pid: child.pid, port, error: null,
-          progress: { percent: pct, stageLabel: 'Ligando',
-            detail: 'confirmando que ficou de pé…',
+          progress: { percent: null, stageLabel: 'Ligando',
+            detail: 'confirmando que ficou de pé… ' + secs + 's',
             stepIndex: prog ? prog.stepIndex : 1, stepTotal: prog ? prog.stepTotal : 1 } });
       }, 400);
       if (tick.unref) tick.unref();
@@ -832,7 +833,7 @@ function createProjectRunner(ctx) {
           // 23:10, esbuild Go no Redmi): tenta de novo leve, sozinho.
           if (r.error && step.phase === 'compilando' && step.retry &&
               !token.cancelled &&
-              /closed pipe|SIGPIPE|EPIPE|out of memory|heap|JavaScript heap|Killed/i
+              /closed pipe|SIGPIPE|EPIPE|out of memory|heap|JavaScript heap|Killed|código 137|code 137/i
                 .test(r.error + logTail(name, 4000))) {
             appendLog(name, 'Build pesado demais pro aparelho — nova tentativa leve (sem minify).\n');
             r = await runStep(name, p.root || dir,
@@ -850,7 +851,7 @@ function createProjectRunner(ctx) {
           }
         }
         writeState(name, { phase: 'ligando', error: null, port,
-          progress: { percent: 0, stageLabel: 'Ligando', detail: 'começando…',
+          progress: { percent: null, stageLabel: 'Ligando', detail: 'começando…',
             stepIndex: stepTotal, stepTotal } });
         return await spawnStart(name, p.root || dir, p.start, port, token,
           { stepIndex: stepTotal, stepTotal });

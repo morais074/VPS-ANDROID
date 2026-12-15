@@ -127,7 +127,7 @@ const keepAlive=setInterval(()=>{},1000);
   ok('git receiving % + contagem', gp.percent === 30 && /400 de 1000/.test(gp.detail));
   const gd = runner.parseGitProgress('Resolving deltas: 100% (50/50)');
   ok('git deltas fecha 90', gd.percent === 90);
-  ok('build módulos transformados', runner.parseBuildLine('✓ 1234 modules transformed.').percent === 70);
+  ok('build módulos transformados sem % inventada', runner.parseBuildLine('✓ 1234 modules transformed.').percent === null && runner.parseBuildLine('✓ 1234 modules transformed.').detail.includes('1234'));
   ok('build built in 100', runner.parseBuildLine('✓ built in 3.21s').percent === 100);
 
   // 10) node_modules existe mas faltam dependências: plano reinstala.
@@ -157,14 +157,14 @@ const keepAlive=setInterval(()=>{},1000);
   const seen = [];
   for (let i = 0; i < 40; i++) {
     const st = runner.readState('compila') || {};
-    if (st.progress && typeof st.progress.percent === 'number') {
+    if (st.progress) {
       seen.push(st.phase + ':' + st.progress.percent + ':' + (st.progress.detail || ''));
     }
     if (st.phase === 'online') break;
     await new Promise((r) => setTimeout(r, 250));
   }
-  ok('progresso compilando com % e detalhe',
-    seen.some((x) => x.startsWith('compilando:70:') && /321 módulos/.test(x)));
+  ok('progresso compilando com detalhe medido, sem % inventada',
+    seen.some((x) => x.startsWith('compilando:null:') && /321 módulos/.test(x)));
   const stFinal = runner.readState('compila');
   ok('online com progresso 100', stFinal.phase === 'online' && stFinal.progress.percent === 100);
   runner.cancel('compila');

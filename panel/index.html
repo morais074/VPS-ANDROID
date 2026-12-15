@@ -1090,7 +1090,7 @@ function offline(){
 function online(hostname,version){
   backendOnline=true;
   const dot=$('footDot');dot.classList.add('on');dot.classList.remove('warn');
-  $('footStatus').textContent='VPS online'+(version?' • v'+version:'');
+  $('footStatus').textContent='VPS online'+(version?' • '+version:'');
   $('offlineBar').classList.remove('show');
 }
 
@@ -1197,20 +1197,32 @@ function updFail(msg){
   $('updateLater').style.display='';
   aviso('Atualização falhou. '+msg);
 }
+let updBootBefore=null;
+async function updCaptureBoot(){
+  try{const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include',cache:'no-store'});
+    const j=await r.json().catch(()=>({}));updBootBefore=j.bootId||null}catch(e){updBootBefore=null}
+}
 function updWaitServerBack(){
   if(updPolling==='back')return;updPolling='back';
   updRender({stage:'reiniciando',stageLabel:UPD_STAGE.reiniciando,percent:null});
-  $('updateDetail').textContent='Aguardando o servidor voltar…';
-  const t0=Date.now();
+  $('updateDetail').textContent='Aguardando o servidor novo voltar…';
+  const t0=Date.now();let sawDown=false;
   const poll=async()=>{
     try{
-      const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include'});
-      if(r.ok||r.status===401){aviso('Servidor de volta. Recarregando o painel.');location.reload();return}
-    }catch(e){}
-    if(Date.now()-t0>120000){updFail('o servidor ainda não voltou depois de 2 minutos. Verifique o Log do app e recarregue a página.');return}
+      const r=await fetch('/api/auth/status',{headers:authToken?{'Authorization':'Bearer '+authToken}:{},credentials:'include',cache:'no-store'});
+      const j=await r.json().catch(()=>({}));
+      /* So recarrega quando o boot e NOVO (bootId diferente) ou depois
+         de ver o servidor cair e voltar. Antes recarregava no servidor
+         velho ainda de pe e mostrava a versao antiga (v1.1 nao aparecia). */
+      const isNew=j.bootId&&updBootBefore&&j.bootId!==updBootBefore;
+      if((r.ok||r.status===401)&&(isNew||sawDown||!updBootBefore)){
+        aviso('Atualização aplicada'+(j.appVersion?' — VPS Android '+j.appVersion:'')+'. Recarregando…');
+        location.replace(location.pathname+'?v='+(j.bootId||Date.now())+location.hash);return}
+    }catch(e){sawDown=true}
+    if(Date.now()-t0>180000){updFail('o servidor ainda não voltou depois de 3 minutos. Verifique o Log do app e recarregue a página.');return}
     setTimeout(poll,2000);
   };
-  setTimeout(poll,2500);
+  setTimeout(poll,1500);
 }
 async function updPollLoop(){
   if(updPolling)return;updPolling=true;
@@ -1253,7 +1265,7 @@ $('updateLater').addEventListener('click',()=>{updateDismissed=true;$('updateBar
 $('updateNow').addEventListener('click',async()=>{
   if(updPolling)return;
   if(!await confirmDlg('Atualizar a VPS','O servidor vai baixar a atualização e reiniciar. Projetos em execução podem parar durante o reinício.','Atualizar'))return;
-  updPostState=null;updFiredPost=true;
+  updPostState=null;updFiredPost=true;await updCaptureBoot();
   $('updateText').textContent='Atualizando a VPS — não feche o app.';
   updRender({stage:null,stageLabel:'Preparando atualização…',percent:null});
   updPollLoop();
@@ -1424,6 +1436,21 @@ function projectRow(p,full){
       logPre.textContent=(r.error?r.error+'\n\n':'')+(r.log||'(log vazio)');}
     catch(e){logPre.textContent=errText(e)}
   }));
+  const delBtn=btn('Excluir projeto','btn-sm btn-danger',async()=>{
+    const typed=await promptDlg('Excluir '+p.name,'Isso para o processo e apaga a pasta e os dados de '+p.name+' deste aparelho. Não tem volta. Digite o nome do projeto para confirmar:');
+    if(typed==null)return;
+    if(typed.trim()!==p.name){aviso('Nome não confere — nada foi apagado.');return}
+    delBtn.disabled=true;delBtn.textContent='Excluindo…';
+    try{
+      await postJson('/api/projects/'+encodeURIComponent(p.name)+'/delete',{confirm:true,confirmName:p.name});
+      projects=projects.filter(x=>x.name!==p.name);
+      aviso(p.name+' excluído.');
+      await loadProjectsCache();
+      if(currentScreen==='inicio'||currentScreen==='projetos')LOADERS[currentScreen]();
+    }catch(e){delBtn.disabled=false;delBtn.textContent='Excluir projeto';if(e.code!==401)aviso('Não consegui excluir: '+errText(e))}
+  });
+  delBtn.style.minHeight='44px';
+  acts.appendChild(delBtn);
   detail.appendChild(acts);detail.appendChild(logPre);row.appendChild(detail);
   nameBtn.addEventListener('click',()=>{const open=detail.style.display==='none';detail.style.display=open?'':'none';nameBtn.setAttribute('aria-expanded',String(open))});
   return row;
@@ -1491,7 +1518,7 @@ function renderInicio(box,staleAt){
   if(st.totalMB){
     const c=card('RAM do aparelho');const used=Math.max(0,st.totalMB-(ramAvail||0));
     const bar=el('div','bar');const i=el('i');i.style.width=Math.min(100,Math.round(used/st.totalMB*100))+'%';bar.appendChild(i);c.appendChild(bar);
-    c.appendChild(el('p','mu',fmtMB(used)+' em uso de '+fmtMB(st.totalMB)+' • '+fmtMB(ramAvail)+' disponível'+(st.version?' • painel v'+st.version:'')));
+    c.appendChild(el('p','mu',fmtMB(used)+' em uso de '+fmtMB(st.totalMB)+' • '+fmtMB(ramAvail)+' disponível'+(st.version?' • VPS Android '+st.version:'')));
     box.appendChild(c);
   }
   /* Armazenamento (storage do /api/monitor): card próprio, nunca misturado
@@ -1524,7 +1551,7 @@ function renderInicio(box,staleAt){
 }
 LOADERS.inicio=async()=>{
   const sec=$('inicio');clear(sec);
-  pageHead(sec,'Painel da VPS','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
+  pageHead(sec,'Painel da VPS • VPS Android v1.1','Início','Estado real do aparelho e dos projetos.',[btn('Atualizar','',()=>LOADERS.inicio())]);
   const box=el('div');sec.appendChild(box);
   const staleAt=hydrateProjectsCache();
   if(staleAt)renderInicio(box,staleAt);else loadingBox(box);

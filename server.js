@@ -65,6 +65,9 @@ const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
+const APP_VERSION = 'v1.1';
+const BOOT_ID = require('crypto').randomBytes(8).toString('hex');
+function codeCommitShort(){try{return fs.readFileSync(path.join(ROOT,'.code-commit'),'utf8').trim().slice(0,12)||null}catch(e){return null}}
 
 const PROVIDERS = ['NVIDIA NIM', 'Google', 'OpenRouter'];
 const PROVIDER_IDS = { 'NVIDIA NIM': 'nvidia', 'nvidia': 'nvidia', 'Google': 'google', 'google': 'google', 'OpenRouter': 'openrouter', 'openrouter': 'openrouter' };
@@ -945,8 +948,9 @@ const server = http.createServer(async (req, res) => {
           cloudLoginAvailable = Boolean(cfg);
         }
       } catch (e) { cloudLoginAvailable = false; }
-      if (authUser) return send(res, 200, { setup_required: setupRequired, authenticated: true, user: authUser, cloud_login_available: cloudLoginAvailable });
-      return send(res, 200, { setup_required: setupRequired, authenticated: false, cloud_login_available: cloudLoginAvailable });
+      const ident = { appVersion: APP_VERSION, bootId: BOOT_ID, codeCommit: codeCommitShort() };
+      if (authUser) return send(res, 200, { setup_required: setupRequired, authenticated: true, user: authUser, cloud_login_available: cloudLoginAvailable, ...ident });
+      return send(res, 200, { setup_required: setupRequired, authenticated: false, cloud_login_available: cloudLoginAvailable, ...ident });
     }
 
     if (pathname === '/api/auth/setup' && req.method === 'POST') {
@@ -1521,7 +1525,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/status' && req.method === 'GET') {
       const info = systemInfo();
       const projects = visibleProjects(authUser);
-      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length, auth_required: true, version: 'v5-ide' });
+      return send(res, 200, { ...info, projectsOnline: projects.filter((p) => p.online).length, projectsTotal: projects.length, auth_required: true, version: APP_VERSION, appVersion: APP_VERSION, bootId: BOOT_ID, codeCommit: codeCommitShort() });
     }
 
     if (pathname === '/api/projects' && req.method === 'GET') {
@@ -1578,7 +1582,7 @@ const server = http.createServer(async (req, res) => {
         message: repo ? 'Baixando projeto…' : 'Projeto adicionado' });
     }
 
-    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair)$/);
+    const m = pathname.match(/^\/api\/projects\/([^/]+)\/(start|stop|move|files|file|log|repair|delete)$/);
     if (m) {
       const name = decodeURIComponent(m[1]);
       const action = m[2];
@@ -1627,6 +1631,49 @@ const server = http.createServer(async (req, res) => {
         fs.appendFileSync(path.join(LOGS_DIR, name + '.log'), '\n[' + new Date().toISOString() + '] ' + name + ' parado\n');
         audit(authUser, 'project_stop', name, 'ok');
         return send(res, 200, { ok: true });
+      }
+
+      if (action === 'delete' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body || body.confirm !== true || body.confirmName !== name) {
+          return send(res, 400, { error: 'Confirme a exclusão digitando o nome do projeto.' });
+        }
+        // Para tudo antes de apagar: pipeline (install/build) + processo.
+        projectRunner.cancel(name);
+        repairingProjects.delete(name);
+        const pid = readPid(name);
+        if (pid && isAlive(pid)) {
+          try { process.kill(-pid, 'SIGTERM'); } catch (e) { try { process.kill(pid, 'SIGTERM'); } catch (e2) {} }
+          const t0 = Date.now();
+          while (isAlive(pid) && Date.now() - t0 < 3000) {
+            await new Promise((r) => setTimeout(r, 150));
+          }
+          if (isAlive(pid)) {
+            try { process.kill(-pid, 'SIGKILL'); } catch (e) { try { process.kill(pid, 'SIGKILL'); } catch (e2) {} }
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+        // Apaga pasta/dados do projeto + pid/estado/log/meta/DB.
+        // realpath confere que é filho direto de PROJECTS_DIR (symlink fora nao apaga).
+        try {
+          const baseReal = fs.realpathSync(PROJECTS_DIR);
+          const dirReal = fs.realpathSync(dir);
+          if (path.dirname(dirReal) !== baseReal) {
+            return send(res, 400, { error: 'Pasta do projeto inválida — nada foi apagado.' });
+          }
+          fs.rmSync(dirReal, { recursive: true, force: true });
+        } catch (e) {
+          return send(res, 500, { error: 'Não consegui apagar a pasta: ' + e.message });
+        }
+        for (const f of [pidFile(name), path.join(VPS_DIR, name + '.state.json'),
+          path.join(LOGS_DIR, name + '.log')]) {
+          try { fs.unlinkSync(f); } catch (e) {}
+        }
+        try { const map = projectDeviceMap(); delete map[name]; writeJsonFile(DEVICES_FILE, map); } catch (e) {}
+        try { db.deleteProject(name, { hard: true }); } catch (e) {}
+        dirSizeCache.delete(dir);
+        audit(authUser, 'project_delete', name, 'ok', 'pasta e dados apagados');
+        return send(res, 200, { ok: true, deleted: name });
       }
       if (action === 'move' && req.method === 'POST') {
         const body = await readBody(req);

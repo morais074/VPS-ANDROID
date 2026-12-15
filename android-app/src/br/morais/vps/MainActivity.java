@@ -419,6 +419,9 @@ public class MainActivity extends Activity {
     private void setupWebView() {
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
+        // Painel e local (localhost): sem cache, atualizacao aplicada
+        // aparece na hora em vez de HTML velho da WebView.
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setLoadWithOverviewMode(true);

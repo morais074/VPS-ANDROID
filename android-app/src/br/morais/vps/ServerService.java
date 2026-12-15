@@ -114,7 +114,7 @@ public class ServerService extends Service {
                 // Rollback automatico: atualizou pelo painel (pendingHealth)
                 // e o servidor novo cai em loop -> restaura o backup de
                 // codigo anterior. Dados/projetos/conexoes nao sao tocados.
-                if (!stopping && livedMs < 60000 && failures >= 2 && rollbackIfPending()) {
+                if (!stopping && code != 137 && livedMs < 30000 && failures >= 3 && rollbackIfPending()) {
                     failures = 0;
                     BootLog.status(this, "Atualizacao quebrou o servidor: codigo anterior restaurado (rollback). Religando...");
                     continue;
@@ -258,6 +258,7 @@ public class ServerService extends Service {
         env.put("TERMUX_APP_PACKAGE_MANAGER", "apt");
         env.put("PIP_BREAK_SYSTEM_PACKAGES", "1");
         env.put("VPS_APK", "1");
+        env.put("UV_THREADPOOL_SIZE", "2");
     }
 
     /**
@@ -318,6 +319,7 @@ public class ServerService extends Service {
 
         ProcessBuilder pb = new ProcessBuilder(
                 new File(usr, "bin/node").getAbsolutePath(),
+                "--max-old-space-size=256",
                 new File(vps, "server.js").getAbsolutePath());
         pb.directory(vps);
         pb.redirectErrorStream(true);
@@ -388,7 +390,7 @@ public class ServerService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
-        return b.setContentTitle("VPS MORAIS")
+        return b.setContentTitle("VPS Android v1.1")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_upload_done)
                 .setContentIntent(openPi)
