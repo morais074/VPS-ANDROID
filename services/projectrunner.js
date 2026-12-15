@@ -158,6 +158,86 @@ function createProjectRunner(ctx) {
     return fixed;
   }
 
+  // Dependência nativa sem binário pra plataforma (foto 2026-12-14:
+  // Fábrica no Redmi arm32 -> "Cannot find module
+  // '../lightningcss.android-arm.node'"). lightningcss e
+  // @tailwindcss/oxide (Tailwind v4) NÃO publicam binário android-arm
+  // (32-bit), só android-arm64 — npm install "passa" pulando o optional
+  // e o build morre. Saída real: versão WASM dos dois (lightningcss-wasm
+  // roda síncrono no Node; oxide já cai pro oxide-wasm32-wasi sozinho
+  // quando o pacote está presente). Onde o binário nativo existe
+  // (android-arm64 etc.) mas o npm pulou, instala o pacote da plataforma.
+  function pkgVersion(root, name) {
+    try {
+      return JSON.parse(fs.readFileSync(
+        path.join(root, 'node_modules', name, 'package.json'), 'utf8')).version || null;
+    } catch (e) { return null; }
+  }
+  function nativeSuffix(platform, arch) {
+    if (platform === 'linux') return arch === 'arm' ? 'linux-arm-gnueabihf' : 'linux-' + arch + '-gnu';
+    if (platform === 'win32') return 'win32-' + arch + '-msvc';
+    return platform + '-' + arch;
+  }
+  // Plataformas com binário nativo publicado (lightningcss/oxide).
+  const NATIVE_OK = new Set(['android-arm64', 'darwin-arm64', 'darwin-x64',
+    'linux-arm64-gnu', 'linux-x64-gnu', 'linux-arm-gnueabihf',
+    'win32-arm64-msvc', 'win32-x64-msvc', 'freebsd-x64']);
+  function nativeNeeds(root, platform, arch) {
+    platform = platform || process.platform;
+    arch = arch || process.arch;
+    const suffix = nativeSuffix(platform, arch);
+    const nm = path.join(root, 'node_modules');
+    const has = (p) => fs.existsSync(path.join(nm, p));
+    const needs = { suffix, nativeOk: NATIVE_OK.has(suffix), lightning: null, oxide: null };
+    const lcVer = pkgVersion(root, 'lightningcss');
+    if (lcVer) {
+      let shimmed = false;
+      try {
+        shimmed = /lightningcss-wasm/.test(fs.readFileSync(
+          path.join(nm, 'lightningcss', 'node', 'index.js'), 'utf8'));
+      } catch (e) {}
+      const present = has('lightningcss-' + suffix) ||
+        has(path.join('lightningcss', 'lightningcss.' + suffix + '.node')) ||
+        (shimmed && has('lightningcss-wasm'));
+      if (!present) needs.lightning = { version: lcVer, shimmed };
+    }
+    const oxVer = pkgVersion(root, '@tailwindcss/oxide');
+    if (oxVer) {
+      const present = has(path.join('@tailwindcss', 'oxide-' + suffix)) ||
+        has('@tailwindcss/oxide-wasm32-wasi');
+      if (!present) needs.oxide = { version: oxVer };
+    }
+    needs.any = !!(needs.lightning || needs.oxide);
+    return needs;
+  }
+  // Aponta o lightningcss pro pacote WASM (mesma API: transform/Features).
+  function applyLightningWasmShim(root) {
+    const dir = path.join(root, 'node_modules', 'lightningcss', 'node');
+    if (!fs.existsSync(dir)) return false;
+    const cjs = path.join(dir, 'index.js');
+    try {
+      const cur = fs.readFileSync(cjs, 'utf8');
+      if (!/lightningcss-wasm/.test(cur) && !fs.existsSync(cjs + '.orig')) {
+        fs.writeFileSync(cjs + '.orig', cur);
+      }
+    } catch (e) {}
+    fs.writeFileSync(cjs,
+      '// Shim VPS: sem binário nativo nesta plataforma, usa a versão WASM.\n' +
+      "module.exports = require('lightningcss-wasm');\n");
+    try {
+      fs.writeFileSync(path.join(dir, 'index.mjs'),
+        "export * from 'lightningcss-wasm';\n" +
+        "import def from 'lightningcss-wasm';\nexport default def;\n");
+    } catch (e) {}
+    return true;
+  }
+  function validDist(root) {
+    try {
+      const f = path.join(root, 'dist', 'index.html');
+      return fs.statSync(f).size > 0;
+    } catch (e) { return false; }
+  }
+
   // Progresso REAL da instalação: pacotes presentes em node_modules
   // sobre o total do package-lock (ou das dependências diretas).
   function lockTotal(root) {
@@ -317,7 +397,10 @@ function createProjectRunner(ctx) {
         if (npm.error) return npm;
         steps.push({ phase: 'instalando', label: 'Instalando dependências (npm install)', ...npm });
       }
-      if (pkg.scripts && pkg.scripts.build && !has('dist')) {
+      // dist pré-compilado válido (index.html de verdade) pula o build:
+      // é o caminho rápido em aparelho fraco. Pasta dist vazia/cortada
+      // não conta — compila.
+      if (pkg.scripts && pkg.scripts.build && !validDist(root)) {
         const npm = npmCmd(['run', 'build']);
         if (npm.error) return npm;
         steps.push({ phase: 'compilando', label: 'Compilando (npm run build)', ...npm });
@@ -434,6 +517,65 @@ function createProjectRunner(ctx) {
     });
   }
 
+
+  // Antes de compilar: se falta binário nativo (lightningcss/oxide),
+  // instala o pacote da plataforma (quando existe) ou a versão WASM e
+  // aponta o shim. Nunca lança; se o preparo falhar, o build tenta do
+  // mesmo jeito e o erro dele é o que aparece.
+  async function prepareNativeFallback(name, root, token, prog, force) {
+    const needs = nativeNeeds(root);
+    if (!needs.any && !force) return { ok: true, skipped: true };
+    const pkgs = [];
+    let useWasm = !needs.nativeOk;
+    if (needs.nativeOk && !force) {
+      if (needs.lightning) pkgs.push('lightningcss-' + needs.suffix + '@' + needs.lightning.version);
+      if (needs.oxide) pkgs.push('@tailwindcss/oxide-' + needs.suffix + '@' + needs.oxide.version);
+    } else {
+      useWasm = true;
+      const lcVer = pkgVersion(root, 'lightningcss');
+      const oxVer = pkgVersion(root, '@tailwindcss/oxide');
+      if (lcVer && (needs.lightning || force)) pkgs.push('lightningcss-wasm@' + lcVer);
+      if (oxVer && (needs.oxide || force)) pkgs.push('@tailwindcss/oxide-wasm32-wasi@' + oxVer);
+    }
+    if (!pkgs.length) return { ok: true, skipped: true };
+    appendLog(name, '\n[' + new Date().toISOString() + '] Sem binário nativo pra ' +
+      needs.suffix + ' — preparando ' + (useWasm ? 'fallback WASM' : 'pacote da plataforma') +
+      ': ' + pkgs.join(' ') + '\n');
+    // Instala numa pasta separada e copia pra node_modules: rodar
+    // npm install na raiz reifica a árvore e pode podar dependência
+    // transitiva (lightningcss some) — aqui o projeto não é tocado.
+    const staging = path.join(root, '.vps-native');
+    const npm = npmCmd(['install', '--prefix', staging, '--no-save',
+      '--no-audit', '--no-fund', '--force', ...pkgs]);
+    if (npm.error) return npm;
+    let r = await runStep(name, root,
+      { phase: 'instalando', label: 'Preparando compilação (' + (useWasm ? 'WASM' : needs.suffix) + ')', ...npm },
+      token, prog);
+    if (!r.error) {
+      try {
+        for (const spec of pkgs) {
+          const pkgName = spec.replace(/@[^@]+$/, '');
+          const from = path.join(staging, 'node_modules', pkgName);
+          const to = path.join(root, 'node_modules', pkgName);
+          fs.rmSync(to, { recursive: true, force: true });
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          fs.cpSync(from, to, { recursive: true });
+        }
+      } catch (e) {
+        r = { error: 'Preparando compilação falhou ao copiar: ' + e.message };
+      }
+      try { fs.rmSync(staging, { recursive: true, force: true }); } catch (e) {}
+    }
+    if ((r.error || nativeNeeds(root).any) && !useWasm && !token.cancelled) {
+      // Pacote da plataforma não resolveu: cai pro WASM.
+      return prepareNativeFallback(name, root, token, prog, true);
+    }
+    if (r.error) return r;
+    if (useWasm && pkgVersion(root, 'lightningcss')) applyLightningWasmShim(root);
+    fixBins(root);
+    appendLog(name, 'Fallback pronto: ' + pkgs.join(' ') + '\n');
+    return { ok: true, pkgs };
+  }
 
   // Conta única: projeto que roda dentro da VPS (Fábrica) recebe endereço +
   // token do registro de usuários sozinho, sem o dono configurar nada.
@@ -594,8 +736,21 @@ function createProjectRunner(ctx) {
         fixBins(p.root || dir);
         for (let i = 0; i < p.steps.length; i++) {
           const step = p.steps[i];
-          const r = await runStep(name, p.root || dir, step, token,
-            { port, stepIndex: i + 1, stepTotal });
+          const prog = { port, stepIndex: i + 1, stepTotal };
+          if (step.phase === 'compilando') {
+            await prepareNativeFallback(name, p.root || dir, token, prog, false);
+          }
+          let r = await runStep(name, p.root || dir, step, token, prog);
+          // Build morreu em binário nativo que a detecção não pegou:
+          // prepara o fallback WASM e tenta compilar mais uma vez.
+          if (r.error && step.phase === 'compilando' && !token.cancelled &&
+              /lightningcss|oxide|native binding|\.node['")]/i.test(r.error + logTail(name, 4000))) {
+            appendLog(name, 'Build falhou em binário nativo — fallback WASM e nova tentativa.\n');
+            const prep = await prepareNativeFallback(name, p.root || dir, token, prog, true);
+            if (!prep.error && !token.cancelled) {
+              r = await runStep(name, p.root || dir, step, token, prog);
+            }
+          }
           fixBins(p.root || dir); // bins novos do install também reparados
           if (r.cancelled || token.cancelled) {
             writeState(name, { phase: 'parado', error: null, port });
@@ -642,7 +797,7 @@ function createProjectRunner(ctx) {
     writeState(name, { phase: 'parado', error: null });
   }
 
-  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath, fixBins, parseGitProgress, parseBuildLine, countInstalled, lockTotal };
+  return { start, cancel, readState, writeState, appendLog, logTail, plan, inspect, npmCmd, npmCliPath, fixBins, parseGitProgress, parseBuildLine, countInstalled, lockTotal, nativeNeeds, applyLightningWasmShim, validDist, prepareNativeFallback };
 }
 
 module.exports = { createProjectRunner };

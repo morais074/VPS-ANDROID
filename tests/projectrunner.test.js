@@ -170,5 +170,37 @@ const keepAlive=setInterval(()=>{},1000);
   runner.cancel('compila');
   try { process.kill(-stFinal.pid, 'SIGKILL'); } catch (e) { try { process.kill(stFinal.pid, 'SIGKILL'); } catch (e2) {} }
 
+  // 12) lightningcss/oxide sem binário android-arm (Redmi 32-bit):
+  //     detecção aponta WASM; shim aponta pro pacote WASM; dist válido
+  //     pula o build, dist vazio não.
+  const tw = path.join(PROJECTS_DIR, 'tailwind-sim');
+  fs.mkdirSync(path.join(tw, 'node_modules', 'lightningcss', 'node'), { recursive: true });
+  fs.mkdirSync(path.join(tw, 'node_modules', '@tailwindcss', 'oxide'), { recursive: true });
+  fs.writeFileSync(path.join(tw, 'node_modules', 'lightningcss', 'package.json'),
+    JSON.stringify({ name: 'lightningcss', version: '1.33.0' }));
+  fs.writeFileSync(path.join(tw, 'node_modules', 'lightningcss', 'node', 'index.js'),
+    "require('../lightningcss.android-arm.node');\n");
+  fs.writeFileSync(path.join(tw, 'node_modules', '@tailwindcss', 'oxide', 'package.json'),
+    JSON.stringify({ name: '@tailwindcss/oxide', version: '4.3.5' }));
+  const needsArm = runner.nativeNeeds(tw, 'android', 'arm');
+  ok('android-arm sem nativo detectado', needsArm.any && needsArm.nativeOk === false &&
+    needsArm.lightning.version === '1.33.0' && needsArm.oxide.version === '4.3.5');
+  const needsArm64 = runner.nativeNeeds(tw, 'android', 'arm64');
+  ok('android-arm64 tem pacote nativo', needsArm64.any && needsArm64.nativeOk === true);
+  ok('shim WASM aplicado com backup', runner.applyLightningWasmShim(tw) &&
+    /lightningcss-wasm/.test(fs.readFileSync(
+      path.join(tw, 'node_modules', 'lightningcss', 'node', 'index.js'), 'utf8')) &&
+    fs.existsSync(path.join(tw, 'node_modules', 'lightningcss', 'node', 'index.js.orig')));
+  fs.mkdirSync(path.join(tw, 'node_modules', 'lightningcss-wasm'), { recursive: true });
+  fs.mkdirSync(path.join(tw, 'node_modules', '@tailwindcss', 'oxide-wasm32-wasi'), { recursive: true });
+  ok('com WASM instalado não falta nada', runner.nativeNeeds(tw, 'android', 'arm').any === false);
+  fs.writeFileSync(path.join(tw, 'package.json'), JSON.stringify({
+    name: 'tailwind-sim', scripts: { start: 'node server.js', build: 'vite build' } }));
+  fs.writeFileSync(path.join(tw, 'server.js'), 'setInterval(()=>{},1000);\n');
+  fs.mkdirSync(path.join(tw, 'dist'), { recursive: true });
+  ok('dist vazio compila', runner.plan(tw).steps.some((s) => s.phase === 'compilando'));
+  fs.writeFileSync(path.join(tw, 'dist', 'index.html'), '<html>ok</html>');
+  ok('dist válido pula build', !runner.plan(tw).steps.some((s) => s.phase === 'compilando'));
+
   clearInterval(keepAlive);console.log('\nprojectrunner: ' + pass + ' PASS');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
