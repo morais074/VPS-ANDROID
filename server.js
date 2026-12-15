@@ -66,7 +66,7 @@ const GITHUB_FILE = path.join(DATA_DIR, 'github.json');
 const STRIPE_FILE = path.join(DATA_DIR, 'stripe.json');
 let ghStatusCache = { at: 0, data: null };
 const STARTED_AT = Date.now();
-const APP_VERSION = 'v1.1.3';
+const APP_VERSION = 'v1.1.4';
 const BOOT_ID = require('crypto').randomBytes(8).toString('hex');
 function codeCommitShort(){try{return fs.readFileSync(path.join(ROOT,'.code-commit'),'utf8').trim().slice(0,12)||null}catch(e){return null}}
 

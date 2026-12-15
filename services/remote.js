@@ -51,8 +51,12 @@ function validTailscaleHost(host) {
   return second >= 64 && second <= 127 && Number(m[2]) <= 255 && Number(m[3]) <= 255;
 }
 function installCommandFor(env = process.env, platform = process.platform) {
-  if (env.PREFIX && String(env.PREFIX).includes('com.termux')) {
-    return { label: 'Termux: pkg install cloudflared', argv: ['pkg', ['install', '-y', 'cloudflared']] };
+  // APK embutido: PREFIX e filesDir/usr de outro app (nao com.termux).
+  // O binario Linux oficial nao roda no Android (linker/glibc) — era por
+  // isso que o tunel nunca subia no Redmi. O certo e o pacote do repo
+  // Termux (arm/aarch64), instalado pelo nosso gerenciador com relocacao.
+  if (env.PREFIX && String(env.PREFIX) !== '/usr') {
+    return { label: 'App: instalar cloudflared do repositório Termux (certo pro aparelho)', argv: ['pkg', ['install', '-y', 'cloudflared']], embedded: true };
   }
   if (platform === 'linux') {
     return { label: 'Linux: baixar binário oficial da Cloudflare', script: 'scripts/install-cloudflared.sh' };
@@ -61,6 +65,24 @@ function installCommandFor(env = process.env, platform = process.platform) {
     return { label: 'macOS: brew install cloudflared', argv: ['brew', ['install', 'cloudflared']] };
   }
   return { label: 'instale o cloudflared manualmente', argv: null };
+}
+
+// Erro do cloudflared em portugues curto, sem despejar ingles na tela.
+function friendlyTunnelError(line) {
+  const s = String(line || '');
+  if (/exec format|syntax error|linker|cannot execute|permission denied/i.test(s)) {
+    return 'O túnel instalado não serve pra este aparelho — toque em Subir túnel de novo que ele troca pelo certo.';
+  }
+  if (/no such host|dial tcp|i\/o timeout|connection refused|network is unreachable/i.test(s)) {
+    return 'Sem rede pra falar com a Cloudflare agora — confira o Wi-Fi/dados e tente de novo.';
+  }
+  if (/tls|certificate|x509/i.test(s)) {
+    return 'Falha de certificado ao ligar o túnel — confira a data/hora do aparelho e tente de novo.';
+  }
+  if (/429|too many|rate/i.test(s)) {
+    return 'A Cloudflare pediu pra esperar um pouco — tente de novo em 1 minuto.';
+  }
+  return s.replace(/^\S+\s+(ERR|INF|WRN)\s+/i, '').trim().slice(0, 220);
 }
 
 function createRemote(ctx, opts = {}) {
@@ -308,16 +330,28 @@ function createRemote(ctx, opts = {}) {
     const isPanel = key === 'panel';
     let args;
     const childEnv = { ...env };
+    // Ambiente do APK: Go precisa de HOME/TMPDIR gravaveis e do CA bundle
+    // do prefixo (sem isso o TLS pra Cloudflare falha no Android).
+    if (env.PREFIX && String(env.PREFIX) !== '/usr') {
+      const prefix = String(env.PREFIX);
+      if (!childEnv.HOME) childEnv.HOME = path.join(prefix, '..', 'home');
+      childEnv.TMPDIR = path.join(prefix, 'tmp');
+      try { fs.mkdirSync(childEnv.TMPDIR, { recursive: true }); } catch (e) {}
+      const ca = path.join(prefix, 'etc', 'tls', 'cert.pem');
+      if (!childEnv.SSL_CERT_FILE && fs.existsSync(ca)) childEnv.SSL_CERT_FILE = ca;
+    }
+    // http2 em vez de QUIC/UDP: rede movel/NAT do Redmi derruba UDP e o
+    // tunel ficava ligando pra sempre sem gerar link.
     if (isPanel && cfg.mode === 'named') {
       if (!cfg.tunnelToken || !validHostname(cfg.hostname)) {
         t.lastError = 'Modo nomeado precisa de token e hostname configurados.';
         return t;
       }
-      args = ['tunnel', '--no-autoupdate', 'run'];
+      args = ['tunnel', '--no-autoupdate', '--protocol', 'http2', 'run'];
       childEnv.TUNNEL_TOKEN = cfg.tunnelToken; // nunca no argv/log
       t.url = 'https://' + cfg.hostname.toLowerCase();
     } else {
-      args = ['tunnel', '--no-autoupdate', '--url', target];
+      args = ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', target];
       t.url = null;
     }
     t.target = target;
@@ -347,7 +381,7 @@ function createRemote(ctx, opts = {}) {
         }
       }
       const errLine = text.split('\n').find((l) => /\b(ERR|error|failed)\b/i.test(l));
-      if (errLine && !t.url) t.lastError = errLine.trim().slice(0, 300);
+      if (errLine && !t.url) t.lastError = friendlyTunnelError(errLine);
     };
     if (child.stdout) child.stdout.on('data', onData);
     if (child.stderr) child.stderr.on('data', onData);
@@ -430,13 +464,26 @@ function createRemote(ctx, opts = {}) {
 
   async function install(user) {
     if (installing) return { ok: false, error: 'Instalação já em andamento.' };
-    if (findBinary()) return { ok: true, already: true };
+    const existing = findBinary();
+    if (existing) {
+      versionCache = { at: 0, value: null };
+      if (await binaryVersion(existing)) return { ok: true, already: true };
+      // Binario presente mas nao roda (Linux glibc baixado no Android,
+      // arch errada, arquivo cortado): apaga o nosso e instala o certo.
+      log('cloudflared presente mas nao executa (' + existing + ') — trocando');
+      if (existing.startsWith(binDir)) { try { fs.unlinkSync(existing); } catch (e) {} }
+    }
     const cmd = installCommandFor(env);
     installing = true;
     installError = null;
     log('instalando cloudflared: ' + cmd.label);
     try {
-      await new Promise((resolve, reject) => {
+      if (cmd.embedded) {
+        // Direto pelo gerenciador proprio (reloca o .deb do Termux pro
+        // prefixo do APK) — sem depender de shim/PATH.
+        const termuxpkg = opts.termuxpkg || require('./termuxpkg');
+        await termuxpkg.installPackages(['cloudflared'], env, (m) => log('pkg: ' + m), { reinstall: true });
+      } else await new Promise((resolve, reject) => {
         const done = (err, stdout, stderr) => {
           if (err) reject(new Error(String(stderr || stdout || err.message).slice(-500)));
           else resolve();
@@ -450,7 +497,9 @@ function createRemote(ctx, opts = {}) {
         }
       });
       versionCache = { at: 0, value: null };
-      if (!findBinary()) throw new Error('instalador terminou, mas o cloudflared não foi encontrado no PATH');
+      const bin = findBinary();
+      if (!bin) throw new Error('instalador terminou, mas o cloudflared não foi encontrado');
+      if (!(await binaryVersion(bin))) throw new Error('cloudflared instalou mas não executa neste aparelho (' + bin + ')');
       ctx.audit(user, 'remote_install', 'cloudflared', 'ok', cmd.label);
       log('cloudflared instalado');
       syncTunnels();
@@ -495,11 +544,14 @@ function createRemote(ctx, opts = {}) {
       ...tunnelStatus(tunnels.get('project:' + s.project), cfg),
     }));
     const tailscaleUrl = cfg.tailscaleHost ? 'http://' + cfg.tailscaleHost + ':' + PORT : null;
+    const version = await binaryVersion(bin);
     return {
       provider: 'cloudflare',
-      installed: Boolean(bin),
+      // Presente mas nao executa = nao instalado (painel reinstala).
+      installed: Boolean(bin && version),
+      broken: Boolean(bin && !version),
       binary: bin,
-      version: await binaryVersion(bin),
+      version,
       installing,
       installError,
       installHint: installCommandFor(env).label,
@@ -703,4 +755,4 @@ function createRemote(ctx, opts = {}) {
   };
 }
 
-module.exports = { createRemote, parseTunnelUrl, validHostname, validTailscaleHost, installCommandFor, isLoopback };
+module.exports = { createRemote, parseTunnelUrl, validHostname, validTailscaleHost, installCommandFor, isLoopback, friendlyTunnelError };

@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const sec = require('../services/security');
-const { createRemote, parseTunnelUrl, validHostname, validTailscaleHost, installCommandFor } = require('../services/remote');
+const { createRemote, parseTunnelUrl, validHostname, validTailscaleHost, installCommandFor, friendlyTunnelError } = require('../services/remote');
 const { qrMatrix, qrSvg } = require('../services/qrcode');
 
 let pass = 0;
@@ -25,6 +25,9 @@ async function main() {
   ok('host Tailscale válido', validTailscaleHost('100.64.1.2') && validTailscaleHost('aparelho.tail123.ts.net'));
   ok('host Tailscale inválido recusado', !validTailscaleHost('8.8.8.8') && !validTailscaleHost('100.200.1.1'));
   ok('instalação Termux usa pkg', installCommandFor({ PREFIX: '/data/data/com.termux/files/usr' }).argv[0] === 'pkg');
+  ok('APK embutido (PREFIX outro app) usa pacote Termux, nao binario Linux', (() => { const c = installCommandFor({ PREFIX: '/data/user/0/br.morais.vps/files/usr' }, 'linux'); return c.embedded === true && c.argv[0] === 'pkg' && !c.script; })());
+  ok('erro exec format vira portugues curto', /não serve pra este aparelho/.test(friendlyTunnelError('ERR exec format error')));
+  ok('erro de rede vira portugues curto', /Sem rede/.test(friendlyTunnelError('ERR dial tcp: lookup api: no such host')));
   const qr = qrMatrix('https://quiet-marble-otter.trycloudflare.com');
   ok('QR gera matriz da versão certa', qr.version === 4 && qr.matrix.length === 33);
   ok('QR SVG gerado localmente, sem recurso externo', qrSvg('https://x.trycloudflare.com').startsWith('<svg') && !qrSvg('https://x.trycloudflare.com').includes('href='));
