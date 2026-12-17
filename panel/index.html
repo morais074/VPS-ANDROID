@@ -4824,4 +4824,43 @@ checkAuth();
 setInterval(()=>{if(authed&&!document.hidden&&(currentScreen==='inicio'||currentScreen==='projetos'))loadProjectsCache()},30000);
 /* polling pausa com a aba oculta (acima); ao voltar, atualiza na hora */
 document.addEventListener('visibilitychange',()=>{if(document.hidden||!authed)return;if(currentScreen==='monitor')pollMonitor(false);else if(currentScreen==='inicio'||currentScreen==='projetos')loadProjectsCache().then(()=>LOADERS[currentScreen]&&LOADERS[currentScreen]())});
-</script></body></html>
+</script>
+<style>
+.pro-badge{display:block;width:max-content;background:#111;color:#fff;font-size:8.5px;font-weight:800;letter-spacing:.08em;line-height:1;padding:2px 6px;border-radius:999px;margin:0 0 3px}
+.pro-name{display:block;line-height:1.2;text-align:left}
+.pro-lock{cursor:pointer}
+@media (max-width:760px){.page{padding:14px!important}button,.btn{min-height:44px}}
+img,video{max-width:100%;height:auto}html,body{overflow-x:hidden}
+</style>
+<script>
+(function(){
+  function assinatura(){ alert('Para desbloquear esta funcionalidade você deve adquirir uma assinatura Pro.'); }
+  window.__moraisAssinatura=assinatura;
+  async function montar(){
+    var sec=document.getElementById('inicio'); if(!sec||document.getElementById('cardOtimizadorAndroid'))return;
+    var card=document.createElement('div'); card.id='cardOtimizadorAndroid';
+    card.style.cssText='background:var(--md-surface,#fff);border:1px solid var(--md-border,#e5e0d5);border-radius:16px;padding:18px;margin:14px 0;text-align:left';
+    card.innerHTML='<h3 style="margin:0 0 6px">Otimizar Android</h3>'
+      +'<p style="margin:0 0 12px;opacity:.75">Limpa cache, lixo e temporários e aplica os ajustes ADB seguros. Sem apagar dados dos apps.</p>'
+      +'<button class="btn btn-p" id="btnOtimizarAndroid" style="min-height:44px">Otimizar agora</button> '
+      +'<span id="otimizarResultado" style="margin-left:8px"></span>'
+      +'<div id="planoLimites" style="margin-top:14px"></div>';
+    sec.appendChild(card);
+    document.getElementById('btnOtimizarAndroid').onclick=async function(){
+      var out=document.getElementById('otimizarResultado'); out.textContent='Otimizando…';
+      try{ var r=await fetch('/api/android/optimize',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        var d=await r.json(); out.textContent=d.ok?'Android otimizado.':(d.error||'Não deu para otimizar.');
+      }catch(e){ out.textContent='Servidor não respondeu.'; }
+    };
+    try{ var r=await fetch('/api/plan/limits'); var d=await r.json();
+      var box=document.getElementById('planoLimites');
+      if(d.free){ box.innerHTML='<strong>Plano Free</strong> — até '+d.maxProjects+' projetos, VPS ligada por '+d.sessionHours+'h. O resto é Pro:'
+        + d.proFeatures.map(function(f){return '<div class="pro-lock" style="padding:7px 0;border-top:1px solid #eee;text-align:left" onclick="__moraisAssinatura()"><span class="pro-badge">PRO</span><span class="pro-name">'+f+'</span></div>';}).join('');
+      } else box.innerHTML='<strong>Plano ativo</strong> — tudo liberado.';
+    }catch(e){}
+  }
+  new MutationObserver(montar).observe(document.getElementById('inicio'),{childList:true});
+  montar();
+})();
+</script>
+</body></html>

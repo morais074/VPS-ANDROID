@@ -52,6 +52,9 @@ const projectRunnerSvc = require('./services/projectrunner');
 const terminalSvc = require('./services/terminal');
 const termuxPkgSvc = require('./services/termuxpkg');
 const telemetrySvcModule = require('./services/telemetry');
+const freeLimits = require('./services/freelimits');
+const androidOptimizer = require('./services/androidOptimizer');
+const freeSessionTimers = new Map();
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = __dirname;
@@ -560,6 +563,11 @@ async function githubStatus() {
 // Motor em services/projectrunner.js: instala/compila se preciso, npm sem
 // shebang, spawn com handler de erro (projeto nunca derruba o painel).
 function startProject(name) { return projectRunner.start(name); }
+function currentTier(){ try{ const nowSec=Math.floor(Date.now()/1000);
+  const subs=db.billingListSubscriptions(null).filter(x=>['active','trialing'].includes(x.status)&&(!x.current_period_end||x.current_period_end>nowSec));
+  if(!subs.length) return 'free'; const best=subs.reduce((a,b)=>((b.amount||0)>(a.amount||0)?b:a));
+  const a=best.amount||0; return a>=5000?'master':a>=2000?'pro':a>=1000?'essencial':'free';
+ }catch(e){ return 'free'; } }
 
 // Reparar projeto incompleto: baixa o repositório conectado de novo
 // (clone limpo ao lado), confere que liga, preserva .env/data locais,
@@ -1596,6 +1604,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { projects: visibleProjects(authUser) });
     }
 
+    if (pathname === '/api/plan/limits' && req.method === 'GET') {
+      return send(res, 200, freeLimits.limitsPayload(currentTier(), authUser.role==='admin'));
+    }
+    if (pathname === '/api/android/optimize' && req.method === 'POST') {
+      const r = await androidOptimizer.optimize(ROOT);
+      audit(authUser, 'android_optimize', 'aparelho', r.ok?'ok':'error', r.error||'cache/lixo/temp limpos');
+      return send(res, r.ok?200:409, r);
+    }
     if (pathname === '/api/projects' && req.method === 'POST') {
       const body = await readBody(req);
       const name = (body.name || '').trim();
@@ -1605,6 +1621,8 @@ const server = http.createServer(async (req, res) => {
         audit(authUser, 'acesso_negado', name, 'denied', 'criar projeto');
         return send(res, 403, { error: 'acesso negado pela política' });
       }
+      const lim = freeLimits.checkCreateProject(currentTier(), visibleProjects(authUser).length, authUser.role==='admin');
+      if (!lim.ok) return send(res, 402, { error: lim.error, code: lim.code, upgrade: true });
       const dir = path.join(PROJECTS_DIR, name);
       if (fs.existsSync(dir)) return send(res, 400, { error: 'Projeto já existe' });
       const repo = (body.repo || '').trim();
@@ -1679,7 +1697,10 @@ const server = http.createServer(async (req, res) => {
           return send(res, 400, { error: r.error });
         }
         audit(authUser, 'project_start', name, 'ok', r.phase || ('pid ' + r.pid));
-        return send(res, 200, r);
+        const sessMs = freeLimits.sessionLimitMs(currentTier(), authUser.role==='admin');
+        if (sessMs) { clearTimeout(freeSessionTimers.get(name));
+          freeSessionTimers.set(name, setTimeout(()=>{ try{ stopProjectProcess(name); }catch(e){} }, sessMs)); }
+        return send(res, 200, { ...r, sessionLimitHours: sessMs ? freeLimits.FREE.sessionHours : null });
       }
       if (action === 'repair' && req.method === 'POST') {
         if (isAlive(readPid(name))) {
