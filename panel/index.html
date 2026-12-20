@@ -565,6 +565,50 @@ body.android-island .page{padding-top:64px}
 #dynIsland .di-track{width:64px;height:4px;border-radius:99px;background:rgba(245,243,239,.22);overflow:hidden;flex:none}
 #dynIsland .di-fill{height:100%;background:#c9a86a;border-radius:99px;transition:width .3s}
 @media (prefers-reduced-motion:reduce){#dynIsland{transition:none}}
+
+/* ===== MORAIS Motion — 10 truques de animação (ref. Pedro Pinto) =====
+   1 scale .97 entrada/botão · 2 shake erro senha · 3 slide passos
+   4 interpolate-size acordeão · 5 só transform/opacity · 6 tema sem transição
+   7 tooltip delay só primeira · 8 spring · 9 elástico carrossel · 10 reduced-motion */
+:root{
+  --ease-spring:cubic-bezier(.34,1.56,.64,1);
+  --ease-elastic:cubic-bezier(.68,-.55,.27,1.55);
+  --ease-out:cubic-bezier(.22,1,.36,1);
+  interpolate-size:allow-keywords;
+}
+/* 1+5+8 botão: scale .97 no toque, volta com spring; só transform */
+button,[role="button"],a.btn,.btn{transition:transform .35s var(--ease-spring),opacity .2s var(--ease-out)}
+button:active,[role="button"]:active,a.btn:active,.btn:active{transform:scale(.97);transition-duration:.08s}
+/* 1 entrada: nasce .97 e assenta com spring */
+@keyframes morais-enter{from{opacity:0;transform:scale(.97) translateY(6px)}to{opacity:1;transform:scale(1) translateY(0)}}
+.morais-enter,[data-enter]{animation:morais-enter .45s var(--ease-spring) both}
+/* 2 shake erro (senha/campo inválido): classe .shake ou aria-invalid */
+@keyframes morais-shake{10%,90%{transform:translateX(-1px)}20%,80%{transform:translateX(2px)}30%,50%,70%{transform:translateX(-4px)}40%,60%{transform:translateX(4px)}}
+.shake,input[aria-invalid="true"].shake{animation:morais-shake .45s var(--ease-out)}
+/* 3 slide entre passos (wizard/quiz/onboarding) */
+@keyframes morais-step-in{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:translateX(0)}}
+@keyframes morais-step-back{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:translateX(0)}}
+.step-in,[data-step].active{animation:morais-step-in .4s var(--ease-spring) both}
+.step-back{animation:morais-step-back .4s var(--ease-spring) both}
+/* 4 acordeão/details com interpolate-size: altura anima sem JS */
+details::details-content{block-size:0;overflow:hidden;transition:block-size .35s var(--ease-out),content-visibility .35s allow-discrete}
+details[open]::details-content{block-size:auto}
+.accordion-body{block-size:0;overflow:hidden;transition:block-size .35s var(--ease-out)}
+.accordion-body.open,.open>.accordion-body{block-size:auto}
+/* 6 troca de tema instantânea: sem transição de cor/fundo */
+html.theme-switching *,html.theme-switching *::before,html.theme-switching *::after{transition:none!important}
+/* 7 tooltip: delay só na primeira vez; depois de aberto um, os próximos são instantâneos */
+[data-tooltip]{position:relative}
+[data-tooltip]::after{content:attr(data-tooltip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%) scale(.97);opacity:0;pointer-events:none;background:#111;color:#fff;font-size:12px;line-height:1;padding:6px 8px;border-radius:6px;white-space:nowrap;transition:opacity .15s var(--ease-out) .6s,transform .25s var(--ease-spring) .6s;z-index:60}
+[data-tooltip]:hover::after,[data-tooltip]:focus-visible::after{opacity:1;transform:translateX(-50%) scale(1)}
+body.tooltip-warm [data-tooltip]::after{transition-delay:0s}
+/* 9 carrossel elástico: snap com overscroll elástico */
+.carousel,[data-carousel]{scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scroll-behavior:smooth;-webkit-overflow-scrolling:touch}
+.carousel>* ,[data-carousel]>*{scroll-snap-align:start;transition:transform .5s var(--ease-elastic)}
+/* 10 acessibilidade: sem movimento pra quem pediu */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
 </style></head>
 <body>
 
@@ -4863,4 +4907,20 @@ img,video{max-width:100%;height:auto}html,body{overflow-x:hidden}
   montar();
 })();
 </script>
-</body></html>
+<script>// MORAIS Motion helpers — tooltip delay só na primeira, tema sem transição, shake erro
+(function(){
+  if(window.__moraisMotion)return; window.__moraisMotion=true;
+  document.addEventListener('mouseover',function(e){
+    if(e.target.closest&&e.target.closest('[data-tooltip]')){
+      setTimeout(function(){document.body.classList.add('tooltip-warm')},650);
+    }
+  },{passive:true});
+  document.addEventListener('mouseout',function(e){
+    if(!e.relatedTarget||!e.relatedTarget.closest||!e.relatedTarget.closest('[data-tooltip]')){
+      setTimeout(function(){if(!document.querySelector('[data-tooltip]:hover'))document.body.classList.remove('tooltip-warm')},400);
+    }
+  },{passive:true});
+  window.moraisShake=function(el){if(!el)return;el.classList.remove('shake');void el.offsetWidth;el.classList.add('shake');};
+  window.moraisThemeSwitch=function(fn){document.documentElement.classList.add('theme-switching');fn&&fn();requestAnimationFrame(function(){requestAnimationFrame(function(){document.documentElement.classList.remove('theme-switching')})});};
+})();
+</script></body></html>
