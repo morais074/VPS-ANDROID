@@ -1016,8 +1016,13 @@ class ApiError extends Error{constructor(msg,code){super(msg);this.code=code}}
 async function api(p,opt){
   opt=opt||{};const headers=Object.assign({},opt.headers||{});
   if(authToken)headers['Authorization']='Bearer '+authToken;
-  let r;try{r=await fetch(p,Object.assign({},opt,{headers:headers,credentials:'include'}))}
+  /* Teto de espera: servidor reiniciando/atualizando nao trava a tela.
+     Quem precisa de mais tempo passa opt.timeoutMs. */
+  const ctl=('AbortController' in window)?new AbortController():null;
+  const timer=ctl?setTimeout(()=>ctl.abort(),opt.timeoutMs||15000):null;
+  let r;try{r=await fetch(p,Object.assign({},opt,{headers:headers,credentials:'include',signal:ctl?ctl.signal:undefined}))}
   catch(e){throw new ApiError('Falha de rede',0)}
+  finally{if(timer)clearTimeout(timer)}
   let j={};try{j=await r.json()}catch(e){}
   if(r.status===401&&authed){showLogin('login','Sua sessão expirou. Entre novamente.');throw new ApiError('Não autenticado',401)}
   if(!r.ok){const e=new ApiError(j.error||j.message||('HTTP '+r.status),r.status);e.bodyCode=j.code||null;throw e}
@@ -1331,8 +1336,8 @@ async function checkUpdateBanner(){
       const items=(d.changelog&&d.changelog.length)?d.changelog
         :((d.result&&d.result.changelog)||[]);
       $('updateText').textContent=items.length
-        ?'Corrigido nesta versão — Nova Atualização Disponível (v1.1.4), deseja atualizar?'
-        :'Nova Atualização Disponível (v1.1.4) — deseja atualizar?';
+        ?'Corrigido nesta versão — Nova Atualização Disponível, deseja atualizar?'
+        :'Nova Atualização Disponível — deseja atualizar?';
       renderChangelog(items);
       $('updateBar').classList.add('show');
     }else $('updateBar').classList.remove('show');
